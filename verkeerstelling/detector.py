@@ -7,6 +7,7 @@ zonder verdere wijzigingen kan worden ingehangen.
 from __future__ import annotations
 
 import os
+import sys
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,11 +36,20 @@ def models_dir() -> Path:
     return base
 
 
-def ensure_model(name: str, progress=None) -> Path:
-    """Geeft het pad naar het modelbestand; downloadt het bij eerste gebruik."""
-    if Path(name).is_file():
-        return Path(name)
-    path = models_dir() / f"{name}.onnx"
+def bundled_models_dir() -> Path | None:
+    """Map met modellen die met de installer zijn meegeleverd."""
+    for base in (getattr(sys, "_MEIPASS", None), Path(sys.executable).parent, Path(__file__).resolve().parent.parent):
+        if base and (Path(base) / "models").is_dir():
+            return Path(base) / "models"
+    return None
+
+
+def ensure_file(filename: str, url: str, progress=None) -> Path:
+    """Geeft het pad naar een modelbestand: meegeleverd, eerder gedownload, of nu downloaden."""
+    bundled = bundled_models_dir()
+    if bundled and (bundled / filename).exists():
+        return bundled / filename
+    path = models_dir() / filename
     if not path.exists():
         tmp = path.with_suffix(".part")
 
@@ -47,9 +57,42 @@ def ensure_model(name: str, progress=None) -> Path:
             if progress and total > 0:
                 progress(min(1.0, blocks * block_size / total))
 
-        urllib.request.urlretrieve(MODEL_URLS[name], tmp, hook)
+        urllib.request.urlretrieve(url, tmp, hook)
         tmp.replace(path)
     return path
+
+
+def ensure_model(name: str, progress=None) -> Path:
+    if Path(name).is_file():
+        return Path(name)
+    return ensure_file(f"{name}.onnx", MODEL_URLS[name], progress)
+
+
+def create_session(path: Path):
+    """Start het model op de snelste beschikbare rekenkern: TensorRT, CUDA, DirectML en anders de processor."""
+    if hasattr(ort, "preload_dlls"):
+        try:
+            ort.preload_dlls()   # NVIDIA-bibliotheken die met pip zijn meegeïnstalleerd
+        except Exception:
+            pass
+    available = ort.get_available_providers()
+    cache = str(models_dir() / "trt_cache")
+    wanted = [
+        ("TensorrtExecutionProvider", {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
+                                       "trt_engine_cache_path": cache}),
+        ("CUDAExecutionProvider", {"cudnn_conv_algo_search": "HEURISTIC"}),
+        ("DmlExecutionProvider", {}),
+        ("CPUExecutionProvider", {}),
+    ]
+    providers = [p for p in wanted if p[0] in available]
+    # Val netjes terug als een GPU-provider wel is geïnstalleerd maar niet wil starten.
+    while providers:
+        try:
+            session = ort.InferenceSession(str(path), providers=providers)
+            return session, session.get_providers()[0]
+        except Exception:
+            providers = providers[1:]
+    raise RuntimeError(f"Kon het model niet laden: {path.name}")
 
 
 @dataclass
@@ -83,39 +126,12 @@ class Detector:
         path = ensure_model(model, progress)
         self.conf, self.iou = conf, iou
         self.keep_classes = np.array(sorted(keep_classes)) if keep_classes else None
-        self.session, self.provider = self._create_session(path)
+        self.session, self.provider = create_session(path)
         inp = self.session.get_inputs()[0]
         self.input_name = inp.name
         self.size = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
         self.fp16 = "float16" in inp.type
         self._grid = self._make_grid(self.size)
-
-    @staticmethod
-    def _create_session(path: Path):
-        # Laadt de NVIDIA-bibliotheken die met pip zijn meegeïnstalleerd (onnxruntime-gpu[cuda,cudnn]).
-        if hasattr(ort, "preload_dlls"):
-            try:
-                ort.preload_dlls()
-            except Exception:
-                pass
-        available = ort.get_available_providers()
-        cache = str(models_dir() / "trt_cache")
-        wanted = [
-            ("TensorrtExecutionProvider", {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
-                                           "trt_engine_cache_path": cache}),
-            ("CUDAExecutionProvider", {"cudnn_conv_algo_search": "HEURISTIC"}),
-            ("DmlExecutionProvider", {}),
-            ("CPUExecutionProvider", {}),
-        ]
-        providers = [p for p in wanted if p[0] in available]
-        # Val netjes terug als een GPU-provider wel is geïnstalleerd maar niet wil starten.
-        while providers:
-            try:
-                session = ort.InferenceSession(str(path), providers=providers)
-                return session, session.get_providers()[0]
-            except Exception:
-                providers = providers[1:]
-        raise RuntimeError("Kon het detectiemodel niet laden.")
 
     @property
     def device_label(self) -> str:

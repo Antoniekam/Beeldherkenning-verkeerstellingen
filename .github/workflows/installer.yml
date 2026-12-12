@@ -1,0 +1,55 @@
+name: Windows-installer
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('test-{0}', github.run_number) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Afhankelijkheden
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-windows.txt pyinstaller pytest
+      - name: Tests
+        run: python -m pytest -q
+      - name: Modellen ophalen en omzetten
+        run: |
+          mkdir build_models
+          curl -L -o build_models/yolox_s.onnx https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx
+          curl -L -o build_models/yolox_m.onnx https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_m.onnx
+          python -m venv exportenv
+          exportenv\Scripts\pip install torch open_clip_torch onnx --extra-index-url https://download.pytorch.org/whl/cpu
+          exportenv\Scripts\python tools/export_clip.py build_models
+      - name: Programma bouwen
+        run: pyinstaller installer/verkeerstelling.spec --noconfirm
+      - name: Rooktest (start het programma zonder scherm)
+        run: |
+          $env:QT_QPA_PLATFORM = "offscreen"
+          dist\Verkeerstelling\Verkeerstelling.exe --zelftest
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Get-Content "$env:LOCALAPPDATA\Verkeerstelling\zelftest.txt"
+      - name: Installer maken
+        run: |
+          choco install innosetup --no-progress -y
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\verkeerstelling.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Verkeerstelling-Setup
+          path: dist/Verkeerstelling-Setup-*.exe
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Verkeerstelling-Setup-*.exe

@@ -50,6 +50,8 @@ class Event:
     snapshot: str = ""
     frame_start: int = 0
     frame_end: int = 0
+    crop: str = ""                # scherpste uitsnede, invoer voor het categoriemodel
+    votes: dict = field(default_factory=dict)   # klasse van het detectiemodel -> gewicht
 
     def to_dict(self):
         return asdict(self)
@@ -97,14 +99,14 @@ class Counter:
         share = votes[best] / sum(votes.values())
         mean_score = float(np.mean([o[2] for o in top if o[3] == best]))
         area = float(np.median([(o[1][2] - o[1][0]) * (o[1][3] - o[1][1]) for o in top]))
-        return best, share * mean_score, area, share
+        return best, share * mean_score, area, share, {str(k): round(v, 2) for k, v in votes.items()}
 
     def finish(self, track, fps: float) -> Event | None:
         """Maakt een telling van een afgelopen track, als die minstens één tellijn kruiste."""
         crossings = self.crossings.pop(track.id, [])
         if not crossings or track.hits < 3:
             return None
-        cls, conf, area, share = self._classify(track)
+        cls, conf, area, share, votes = self._classify(track)
         category = self.class_map.get(cls, cat.LICHT)
         reasons = []
 
@@ -138,7 +140,7 @@ class Counter:
             id=self._next_event, track_id=track.id, frame=first[0], time_s=first[0] / fps,
             stream=stream, category_auto=category, category=category,
             confidence=round(conf, 3), doubt=bool(reasons), reasons=reasons, box=[round(v, 1) for v in first[3]],
-            frame_start=track.history[0][0], frame_end=track.history[-1][0],
+            frame_start=track.history[0][0], frame_end=track.history[-1][0], votes=votes,
         )
         self._next_event += 1
         return ev

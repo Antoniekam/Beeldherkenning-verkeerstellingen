@@ -4,6 +4,8 @@ from __future__ import annotations
 import csv
 import os
 import shutil
+
+import numpy as np
 from pathlib import Path
 
 from .project import Project
@@ -15,10 +17,44 @@ def training_dir() -> Path:
     return base
 
 
+def load_examples():
+    """Alle beoordeelde voorbeelden: (embeddings, categorieën)."""
+    f = training_dir() / "voorbeelden.npz"
+    if not f.exists():
+        return np.zeros((0, 512), np.float32), []
+    d = np.load(f, allow_pickle=False)
+    return d["emb"], [str(x) for x in d["label"]]
+
+
+def _store_example(project: Project, ev, key: str, label: str) -> None:
+    """Bewaart het beeldkenmerk van deze uitsnede, zodat volgende video's ervan leren."""
+    names = project.folder / "embeddings.txt"
+    if not ev.crop or not names.exists():
+        return
+    crops = names.read_text(encoding="utf-8").split("\n")
+    if ev.crop not in crops:
+        return
+    vec = np.load(project.folder / "embeddings.npy")[crops.index(ev.crop)]
+    f = training_dir() / "voorbeelden.npz"
+    if f.exists():
+        d = np.load(f, allow_pickle=False)
+        emb, label_arr, keys = d["emb"], list(d["label"]), list(d["key"])
+    else:
+        emb, label_arr, keys = np.zeros((0, 512), np.float32), [], []
+    if key in keys:
+        i = keys.index(key)
+        emb[i], label_arr[i] = vec, label
+    else:
+        emb, label_arr, keys = np.vstack([emb, vec[None]]), label_arr + [label], keys + [key]
+    tmp = f.with_suffix(".tmp.npz")
+    np.savez(tmp, emb=emb.astype(np.float32), label=np.array(label_arr), key=np.array(keys))
+    tmp.replace(f)
+
+
 def record(project: Project, ev) -> None:
     """Legt vast welke categorie de gebruiker koos, met de uitsnede en de plek in de video."""
     root = training_dir()
-    src = project.folder / ev.snapshot if ev.snapshot else None
+    src = project.folder / (ev.crop or ev.snapshot) if (ev.crop or ev.snapshot) else None
     stem = f"{Path(project.video).stem}_f{ev.frame}_t{ev.track_id}"
     # Een eerdere beoordeling van hetzelfde voertuig vervangen.
     for old in root.glob(f"*/{stem}.jpg"):
@@ -27,6 +63,7 @@ def record(project: Project, ev) -> None:
     if src and src.exists():
         (root / label).mkdir(exist_ok=True)
         shutil.copy2(src, root / label / f"{stem}.jpg")
+    _store_example(project, ev, stem, label)
     log = root / "labels.csv"
     new = not log.exists()
     with open(log, "a", newline="", encoding="utf-8") as f:

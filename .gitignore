@@ -3,3 +3,6 @@ __pycache__/
 *.onnx
 *_telling/
 .pytest_cache/
+build_models/
+dist/
+build/

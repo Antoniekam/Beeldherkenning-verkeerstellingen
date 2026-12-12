@@ -20,6 +20,7 @@ class Progress:
     fps: float            # verwerkte videoframes per seconde
     counted: int
     preview: np.ndarray | None = None
+    phase: str = "tellen"
 
 
 def auto_stride(fps: float) -> int:
@@ -43,8 +44,46 @@ def save_snapshot(frame, box, path, pad: float = 0.6, size: int = 480):
     cv2.imwrite(str(path), crop, [cv2.IMWRITE_JPEG_QUALITY, 88])
 
 
+def best_crop(frame, box, pad: float = 0.08):
+    h, w = frame.shape[:2]
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    x1, y1 = int(max(0, box[0] - pad * bw)), int(max(0, box[1] - pad * bh))
+    x2, y2 = int(min(w, box[2] + pad * bw)), int(min(h, box[3] + pad * bh))
+    return frame[y1:y2, x1:x2].copy()
+
+
+def categorize(project: Project, classifier, on_progress=None):
+    """Bepaalt met het categoriemodel de categorie en de zekerheid van elke telling."""
+    from . import training
+    emb_ex, labels = training.load_examples()
+    classifier.set_examples(emb_ex, labels)
+    events = [e for e in project.events if e.crop and (project.folder / e.crop).exists()]
+    embs = []
+    for i in range(0, len(events), 16):
+        crops = [cv2.imread(str(project.folder / e.crop)) for e in events[i:i + 16]]
+        embs.append(classifier.embed(crops))
+        if on_progress:
+            on_progress(Progress(i, len(events), 0.0, len(project.events), phase="categorie"))
+    if not events:
+        return
+    emb = np.concatenate(embs)
+    names, probs = classifier.classify(emb, [e.votes for e in events])
+    thr = project.settings.doubt_threshold
+    for e, name, p in zip(events, names, probs):
+        order = np.argsort(-p)
+        e.category_auto = e.category = name
+        e.confidence = round(float(p[order[0]]), 3)
+        e.reasons = [r for r in e.reasons if r == "maar één tellijn gekruist"]
+        if e.confidence < thr:
+            from .categories import CATEGORIES
+            e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
+        e.doubt = bool(e.reasons)
+    np.save(project.folder / "embeddings.npy", emb)
+    (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
+
+
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
-        max_frames: int | None = None):
+        max_frames: int | None = None, classifier=None):
     """Verwerkt de video van het project en vult project.events. Geeft de gemiddelde snelheid (fps) terug."""
     s = project.settings
     cap = cv2.VideoCapture(project.video)
@@ -62,16 +101,23 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     counter = Counter(project.lines, s.doubt_threshold, s.junction)
     snap_dir = project.folder / "snapshots"
     snap_dir.mkdir(parents=True, exist_ok=True)
-    for old in snap_dir.glob("*.jpg"):
+    crop_dir = project.folder / "crops"
+    crop_dir.mkdir(parents=True, exist_ok=True)
+    for old in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
         old.unlink()
+    best: dict[int, tuple] = {}       # track_id -> (kwaliteit, uitsnede)
     project.events = []
     pending: dict[int, str] = {}      # track_id -> snapshotbestand, vastgelegd op het moment van kruisen
 
     def close(track):
         ev = counter.finish(track, fps)
         snap = pending.pop(track.id, "")
+        b = best.pop(track.id, None)
         if ev:
             ev.snapshot = snap
+            if b is not None:
+                ev.crop = f"crops/t{track.id:06d}.jpg"
+                cv2.imwrite(str(project.folder / ev.crop), b[1], [cv2.IMWRITE_JPEG_QUALITY, 92])
             project.events.append(ev)
 
     t0 = time.time()
@@ -89,7 +135,15 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
             break
         det = detector.detect(frame)
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
+        fh, fw = frame.shape[:2]
         for t in tracks:
+            if t.missed == 0 and t.history[-1][0] == idx:
+                # Onthoud de scherpste (grootste, zekerste, volledig in beeld) uitsnede van dit voertuig.
+                _, b, sc, _ = t.history[-1]
+                inside = b[0] > 4 and b[1] > 4 and b[2] < fw - 4 and b[3] < fh - 4
+                q = (b[2] - b[0]) * (b[3] - b[1]) * sc * (1.0 if inside else 0.3)
+                if t.id not in best or q > best[t.id][0] * 1.15:
+                    best[t.id] = (q, best_crop(frame, b))
             for (_, _, _, box) in counter.observe(t, idx):
                 if t.id not in pending:
                     name = f"snapshots/t{t.id:06d}.jpg"
@@ -113,6 +167,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     project.events.sort(key=lambda e: e.frame)
     for i, e in enumerate(project.events, 1):
         e.id = i
+    if classifier is not None:
+        categorize(project, classifier, on_progress)
     project.processed = True
     project.save()
     speed = idx / max(1e-6, time.time() - t0)

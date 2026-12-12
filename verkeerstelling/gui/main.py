@@ -1,6 +1,8 @@
 """Hoofdvenster: 1. Instellen, 2. Verwerken, 3. Controleren en exporteren."""
 from __future__ import annotations
 
+import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -11,14 +13,15 @@ from PySide6.QtCore import QDateTime, QPointF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QMainWindow, QMessageBox, QProgressBar,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
     QPushButton, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from .. import export, pipeline, training
 from ..categories import CATEGORIES, DESCRIPTIONS
 from ..counting import CountLine
-from ..detector import MODEL_LABELS, Detector
+from ..classifier import Classifier
+from ..detector import MODEL_LABELS, Detector, models_dir
 from ..project import Project
 
 LINE_COLORS = ["#ff4d4d", "#33cc66", "#3399ff", "#ffaa00", "#cc66ff", "#00cccc", "#ff66aa", "#aaaa00"]
@@ -123,23 +126,37 @@ class LineCanvas(QWidget):
 
 
 class Worker(QThread):
+    """Verwerkt een of meer video's na elkaar; de modellen worden één keer geladen."""
     progress = Signal(object)
-    done = Signal(float)
+    videoStarted = Signal(int, int, str)
+    videoDone = Signal(str)
+    done = Signal()
     failed = Signal(str)
 
-    def __init__(self, project: Project):
+    def __init__(self, projects: list[Project]):
         super().__init__()
-        self.project = project
+        self.projects = projects
         self.stop = False
         self.device = ""
 
     def run(self):
         try:
-            s = self.project.settings
-            det = Detector(s.model, conf=min(s.confidence, 0.1))
-            self.device = det.device_label
-            speed = pipeline.run(self.project, self.progress.emit, lambda: self.stop, det)
-            self.done.emit(speed)
+            detectors: dict[str, Detector] = {}
+            try:
+                classifier = Classifier()
+            except Exception:
+                classifier = None      # zonder categoriemodel valt het programma terug op eenvoudige regels
+            for i, p in enumerate(self.projects):
+                if self.stop:
+                    break
+                s = p.settings
+                if s.model not in detectors:
+                    detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
+                self.device = detectors[s.model].device_label
+                self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
+                pipeline.run(p, self.progress.emit, lambda: self.stop, detectors[s.model], classifier=classifier)
+                self.videoDone.emit(p.video)
+            self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
             self.failed.emit(str(e))
 
@@ -215,14 +232,143 @@ class MainWindow(QMainWindow):
         self.worker: Worker | None = None
         self.visible_events: list = []
 
+        self.projects: dict[str, Project] = {}
         self.tabs = QTabWidget()
-        self.setCentralWidget(self.tabs)
+        split = QSplitter()
+        split.addWidget(self._build_list())
+        split.addWidget(self.tabs)
+        split.setSizes([270, 1090])
+        self.setCentralWidget(split)
         self.tabs.addTab(self._build_setup(), "1. Instellen")
         self.tabs.addTab(self._build_run(), "2. Verwerken")
         self.tabs.addTab(self._build_review(), "3. Controleren en exporteren")
         self.tabs.setTabEnabled(1, False)
         self.tabs.setTabEnabled(2, False)
         self.setStyleSheet(STYLE)
+        self.load_list()
+
+    # ---------------------------------------------------------------- Lijst met video's
+    def _build_list(self):
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        title = QLabel("Video's")
+        title.setObjectName("big")
+        lay.addWidget(title)
+        self.video_list = QListWidget()
+        self.video_list.setWordWrap(True)
+        self.video_list.currentItemChanged.connect(self.on_video_selected)
+        lay.addWidget(self.video_list, 1)
+        add = QPushButton("Video's toevoegen…")
+        add.setObjectName("primary")
+        add.clicked.connect(self.open_video_dialog)
+        lay.addWidget(add)
+        rm = QPushButton("Uit de lijst halen")
+        rm.clicked.connect(self.remove_video)
+        lay.addWidget(rm)
+        self.run_all_btn = QPushButton("Verwerk alle klaarstaande video's")
+        self.run_all_btn.setObjectName("primary")
+        self.run_all_btn.clicked.connect(self.start_all)
+        lay.addWidget(self.run_all_btn)
+        return w
+
+    @staticmethod
+    def _list_file() -> Path:
+        return models_dir().parent / "videolijst.json"
+
+    def load_list(self):
+        f = self._list_file()
+        if f.exists():
+            for path in json.loads(f.read_text(encoding="utf-8")):
+                if Path(path).exists():
+                    self.add_video(path, select=False)
+        self.refresh_list()
+
+    def save_list(self):
+        self._list_file().write_text(json.dumps(list(self.projects)), encoding="utf-8")
+
+    @staticmethod
+    def status_of(p: Project) -> str:
+        if p.processed:
+            todo = sum(1 for e in p.events if e.doubt and e.status == "auto")
+            n = sum(1 for e in p.events if e.status != "verwijderd")
+            return f"Verwerkt: {n} geteld, {todo} te controleren" if todo else f"Klaar: {n} geteld, alles gecontroleerd"
+        return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
+
+    def refresh_list(self):
+        self.video_list.blockSignals(True)
+        current = self.project.video if self.project else None
+        self.video_list.clear()
+        for path, p in self.projects.items():
+            it = QListWidgetItem(f"{Path(path).name}\n{self.status_of(p)}")
+            it.setData(Qt.UserRole, path)
+            it.setForeground(QColor("#1a7f37") if p.processed else QColor("#9a6700") if p.lines else QColor("#b00020"))
+            self.video_list.addItem(it)
+            if path == current:
+                self.video_list.setCurrentItem(it)
+        self.video_list.blockSignals(False)
+        ready = sum(1 for p in self.projects.values() if p.lines and not p.processed)
+        self.run_all_btn.setText(f"Verwerk alle klaarstaande video's ({ready})")
+        self.run_all_btn.setEnabled(ready > 0 and not (self.worker and self.worker.isRunning()))
+
+    @staticmethod
+    def _camera(path: str) -> str:
+        """Cameranummer voor in de bestandsnaam, zoals '27' in '27-1109175557-148'."""
+        m = re.match(r"^(\d{1,4})-\d{6,}", Path(path).stem)
+        return m.group(1) if m else ""
+
+    def add_video(self, path: str, select: bool = True):
+        path = str(Path(path))
+        if path not in self.projects:
+            cap = cv2.VideoCapture(path)
+            ok = cap.isOpened() and cap.get(cv2.CAP_PROP_FRAME_COUNT) > 0
+            fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+            cap.release()
+            if not ok:
+                QMessageBox.warning(self, "Video", f"Deze video kan niet worden geopend:\n{path}")
+                return
+            p = Project.for_video(path)
+            p.fps = fps
+            cam = self._camera(path)
+            if not p.lines and cam:
+                # Zelfde camera als een eerder ingestelde video: tellijnen en instellingen overnemen.
+                for other in self.projects.values():
+                    if other.lines and self._camera(other.video) == cam:
+                        self.copy_setup(other, p)
+                        break
+            self.projects[path] = p
+            self.save_list()
+        if select:
+            self.refresh_list()
+            self.open_video(path)
+
+    @staticmethod
+    def copy_setup(src: Project, dst: Project):
+        dst.lines = [CountLine(l.name, l.p1, l.p2) for l in src.lines]
+        dst.settings = type(src.settings)(**src.settings.__dict__)
+
+    def remove_video(self):
+        it = self.video_list.currentItem()
+        if not it or (self.worker and self.worker.isRunning()):
+            return
+        path = it.data(Qt.UserRole)
+        self.projects.pop(path, None)
+        self.save_list()
+        if self.project and self.project.video == path:
+            self.project = None
+            self.canvas.pix = None
+            self.canvas.lines = []
+            self.canvas.update()
+            self.video_label.setText("Nog geen video gekozen")
+            self.tabs.setTabEnabled(2, False)
+            self.tabs.setCurrentIndex(0)
+        self.refresh_list()
+
+    def on_video_selected(self, item, _prev=None):
+        if item and not (self.worker and self.worker.isRunning()):
+            path = item.data(Qt.UserRole)
+            if not self.project or self.project.video != path:
+                self.store_setup()
+                self.open_video(path)
 
     # ---------------------------------------------------------------- 1. Instellen
     def _build_setup(self):
@@ -230,12 +376,12 @@ class MainWindow(QMainWindow):
         lay = QHBoxLayout(w)
         left = QVBoxLayout()
         top = QHBoxLayout()
-        b = QPushButton("Video openen…")
-        b.setObjectName("primary")
-        b.clicked.connect(self.open_video_dialog)
-        self.video_label = QLabel("Nog geen video gekozen")
-        top.addWidget(b)
+        self.video_label = QLabel("Voeg links een video toe om te beginnen")
         top.addWidget(self.video_label, 1)
+        self.copy_btn = QPushButton("Tellijnen overnemen van…")
+        self.copy_btn.setToolTip("Neem de tellijnen en instellingen over van een andere video van dezelfde camera.")
+        self.copy_btn.clicked.connect(self.copy_from_menu)
+        top.addWidget(self.copy_btn)
         left.addLayout(top)
         self.canvas = LineCanvas()
         self.canvas.lineDrawn.connect(self.add_line)
@@ -302,7 +448,7 @@ class MainWindow(QMainWindow):
         f3.addRow("Twijfelgeval", dr)
         right.addWidget(g3)
         right.addStretch(1)
-        self.start_btn = QPushButton("Start verwerking")
+        self.start_btn = QPushButton("Verwerk deze video")
         self.start_btn.setObjectName("primary")
         self.start_btn.setEnabled(False)
         self.start_btn.clicked.connect(self.start_processing)
@@ -311,11 +457,44 @@ class MainWindow(QMainWindow):
         return w
 
     def open_video_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Video kiezen", "", "Video (*.mp4 *.m4v *.avi *.mov *.mkv *.ts);;Alle bestanden (*)")
-        if path:
-            self.open_video(path)
+        paths, _ = QFileDialog.getOpenFileNames(self, "Video's kiezen", "", "Video (*.mp4 *.m4v *.avi *.mov *.mkv *.ts);;Alle bestanden (*)")
+        for i, path in enumerate(paths):
+            self.add_video(path, select=(i == len(paths) - 1))
+        self.refresh_list()
+
+    def copy_from_menu(self):
+        if not self.project:
+            return
+        menu = QMenu(self)
+        for path, p in self.projects.items():
+            if p.lines and p is not self.project:
+                menu.addAction(Path(path).name, lambda p=p: self._copy_from(p))
+        if menu.isEmpty():
+            menu.addAction("Er is nog geen andere video met tellijnen").setEnabled(False)
+        menu.exec(self.copy_btn.mapToGlobal(self.copy_btn.rect().bottomLeft()))
+
+    def _copy_from(self, src: Project):
+        self.copy_setup(src, self.project)
+        self.open_video(self.project.video)
+
+    def store_setup(self):
+        """Neemt de instellingen uit het scherm over in het huidige project en bewaart ze."""
+        p = self.project
+        if not p or (self.worker and self.worker.isRunning()):
+            return
+        s = p.settings
+        s.model, s.frame_stride = self.model.currentData(), self.stride.currentData()
+        s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
+        s.doubt_threshold = self.doubt.value() / 100
+        p.start = self.start_edit.dateTime().toPython().isoformat()
+        if p.lines or p.file.exists():
+            p.save()
 
     def open_video(self, path: str):
+        path = str(Path(path))
+        if path not in self.projects:
+            self.add_video(path)
+            return
         cap = cv2.VideoCapture(path)
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         cap.set(cv2.CAP_PROP_POS_FRAMES, min(n // 2, 250))
@@ -325,8 +504,7 @@ class MainWindow(QMainWindow):
         if not ok:
             QMessageBox.warning(self, "Video", "Deze video kan niet worden geopend.")
             return
-        self.project = Project.for_video(path)
-        self.project.fps = fps
+        self.project = self.projects[path]
         p = self.project
         self.video_label.setText(f"{Path(path).name}   ({n / fps / 60:.0f} min, {frame.shape[1]}×{frame.shape[0]})")
         self.canvas.set_frame(frame)
@@ -344,6 +522,9 @@ class MainWindow(QMainWindow):
         if p.processed:
             self.load_review()
             self.tabs.setCurrentIndex(2)
+        else:
+            self.tabs.setCurrentIndex(0)
+        self.refresh_list()
 
     def refresh_lines(self):
         self.line_list.clear()
@@ -351,6 +532,7 @@ class MainWindow(QMainWindow):
             self.line_list.addItem(l.name)
         self.canvas.update()
         self.start_btn.setEnabled(bool(self.project.lines))
+        self.refresh_list()
 
     def add_line(self, a, b):
         if not self.project:
@@ -415,26 +597,41 @@ class MainWindow(QMainWindow):
             if QMessageBox.question(self, "Opnieuw verwerken", "Deze video is al verwerkt en er zijn tellingen "
                                     "gecontroleerd. Opnieuw verwerken wist die controles. Doorgaan?") != QMessageBox.Yes:
                 return
-        s = p.settings
-        s.model, s.frame_stride = self.model.currentData(), self.stride.currentData()
-        s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
-        s.doubt_threshold = self.doubt.value() / 100
-        p.start = self.start_edit.dateTime().toPython().isoformat()
-        p.processed = False
-        p.save()
+        self.store_setup()
+        self._start([p])
+
+    def start_all(self):
+        self.store_setup()
+        todo = [p for p in self.projects.values() if p.lines and not p.processed]
+        if todo:
+            self._start(todo)
+
+    def _start(self, projects: list[Project]):
+        for p in projects:
+            p.processed = False
+            p.save()
         self.player.timer.stop()
+        self.player.close_video()
         self.tabs.setTabEnabled(1, True)
         self.tabs.setTabEnabled(0, False)
         self.tabs.setTabEnabled(2, False)
         self.tabs.setCurrentIndex(1)
-        self.run_status.setText("Model laden… (de eerste keer wordt het model gedownload en geoptimaliseerd)")
+        self.video_list.setEnabled(False)
+        self.run_title = ""
+        self.run_status.setText("Modellen laden…")
         self.bar.setValue(0)
         self.stop_btn.setEnabled(True)
-        self.worker = Worker(p)
+        self.worker = Worker(projects)
         self.worker.progress.connect(self.on_progress)
+        self.worker.videoStarted.connect(self.on_video_started)
+        self.worker.videoDone.connect(lambda _: self.refresh_list())
         self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
         self.worker.start()
+        self.refresh_list()
+
+    def on_video_started(self, i, n, name):
+        self.run_title = f"Video {i} van {n}: {name}" if n > 1 else name
 
     def stop_processing(self):
         if self.worker:
@@ -444,21 +641,34 @@ class MainWindow(QMainWindow):
     def on_progress(self, pr):
         self.bar.setMaximum(max(1, pr.total))
         self.bar.setValue(pr.frame)
+        if pr.phase == "categorie":
+            self.run_status.setText(f"{self.run_title}: categorieën bepalen ({pr.frame} van {pr.total})")
+            return
+        fps = self.worker.projects[0].fps if self.worker else 25.0
         left = (pr.total - pr.frame) / max(pr.fps, 1e-6)
-        self.run_status.setText(f"Bezig met verwerken: {pr.counted} voertuigen geteld")
-        self.run_detail.setText(f"{self.worker.device}   |   {pr.fps / self.project.fps:.1f}× afspeelsnelheid "
+        self.run_status.setText(f"{self.run_title}: {pr.counted} voertuigen geteld")
+        self.run_detail.setText(f"{self.worker.device}   |   {pr.fps / fps:.1f}× afspeelsnelheid "
                                 f"({pr.fps:.0f} beelden per seconde)   |   nog ongeveer {int(left // 60)} min {int(left % 60)} s")
         if pr.preview is not None:
             self.preview.setPixmap(to_pixmap(pr.preview).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
 
-    def on_done(self, speed):
+    def _after_run(self):
         self.tabs.setTabEnabled(0, True)
-        self.tabs.setTabEnabled(2, True)
-        self.load_review()
-        self.tabs.setCurrentIndex(2)
+        self.video_list.setEnabled(True)
+        self.refresh_list()
+
+    def on_done(self):
+        self._after_run()
+        target = self.project if (self.project and self.project.processed) else next(
+            (p for p in self.worker.projects if p.processed), None)
+        if target:
+            self.project = None
+            self.open_video(target.video)
+        else:
+            self.tabs.setCurrentIndex(0)
 
     def on_failed(self, msg):
-        self.tabs.setTabEnabled(0, True)
+        self._after_run()
         self.tabs.setCurrentIndex(0)
         QMessageBox.critical(self, "Verwerken mislukt", msg)
 
@@ -582,6 +792,7 @@ class MainWindow(QMainWindow):
             self.table.setItem(r, c, it)
 
     def update_status(self):
+        self.refresh_list()
         ev = self.project.events
         valid = sum(1 for e in ev if e.status != "verwijderd")
         todo = sum(1 for e in ev if e.doubt and e.status == "auto")
@@ -660,6 +871,7 @@ class MainWindow(QMainWindow):
         self._export(export.export_csv, ".csv", "CSV (*.csv)")
 
     def closeEvent(self, e):
+        self.store_setup()
         if self.worker and self.worker.isRunning():
             self.worker.stop = True
             self.worker.wait(5000)
@@ -667,12 +879,36 @@ class MainWindow(QMainWindow):
         super().closeEvent(e)
 
 
+def self_test() -> int:
+    """Controleert zonder venster dat de modellen laden en rekenen (gebruikt bij het bouwen van de installer)."""
+    from ..classifier import Classifier
+    from ..detector import models_dir
+    lines = []
+    try:
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        det = Detector("yolox_s")
+        det.detect(frame)
+        lines.append(f"detectie: {det.device_label}")
+        clf = Classifier()
+        emb = clf.embed([frame[:200, :300]])
+        lines.append(f"categoriemodel: {clf.provider}, {emb.shape}")
+        code = 0
+    except Exception as e:
+        lines.append(f"FOUT: {e!r}")
+        code = 1
+    (models_dir().parent / "zelftest.txt").write_text("\n".join(lines), encoding="utf-8")
+    return code
+
+
 def main():
+    if "--zelftest" in sys.argv:
+        sys.exit(self_test())
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()
-    if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():
-        win.open_video(sys.argv[1])
+    for arg in sys.argv[1:]:
+        if Path(arg).is_file():
+            win.add_video(arg)
     sys.exit(app.exec())
 
 
