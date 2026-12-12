@@ -1,0 +1,172 @@
+"""Objectdetectie via ONNX Runtime (GPU waar beschikbaar).
+
+Standaardmodel: YOLOX (Apache 2.0), officiële ONNX-export. De klasse `Detector` is de
+enige plek die het model kent, zodat een bijgetraind model (bv. RF-DETR, 9 klassen) later
+zonder verdere wijzigingen kan worden ingehangen.
+"""
+from __future__ import annotations
+
+import os
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+import cv2
+import numpy as np
+import onnxruntime as ort
+
+from .categories import COCO_RELEVANT
+
+MODEL_URLS = {
+    "yolox_s": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_s.onnx",
+    "yolox_m": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_m.onnx",
+    "yolox_l": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_l.onnx",
+}
+MODEL_LABELS = {
+    "yolox_s": "Snel (YOLOX-S)",
+    "yolox_m": "Gebalanceerd (YOLOX-M)",
+    "yolox_l": "Nauwkeurig (YOLOX-L)",
+}
+
+
+def models_dir() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Verkeerstelling" / "models"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def ensure_model(name: str, progress=None) -> Path:
+    """Geeft het pad naar het modelbestand; downloadt het bij eerste gebruik."""
+    if Path(name).is_file():
+        return Path(name)
+    path = models_dir() / f"{name}.onnx"
+    if not path.exists():
+        tmp = path.with_suffix(".part")
+
+        def hook(blocks, block_size, total):
+            if progress and total > 0:
+                progress(min(1.0, blocks * block_size / total))
+
+        urllib.request.urlretrieve(MODEL_URLS[name], tmp, hook)
+        tmp.replace(path)
+    return path
+
+
+@dataclass
+class Detections:
+    boxes: np.ndarray    # (N, 4) x1, y1, x2, y2 in pixels van het originele frame
+    scores: np.ndarray   # (N,)
+    classes: np.ndarray  # (N,) klasse-index van het model
+
+
+def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
+    order = scores.argsort()[::-1]
+    areas = (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+    keep = []
+    while order.size:
+        i = order[0]
+        keep.append(i)
+        rest = order[1:]
+        xx1 = np.maximum(boxes[i, 0], boxes[rest, 0])
+        yy1 = np.maximum(boxes[i, 1], boxes[rest, 1])
+        xx2 = np.minimum(boxes[i, 2], boxes[rest, 2])
+        yy2 = np.minimum(boxes[i, 3], boxes[rest, 3])
+        inter = np.clip(xx2 - xx1, 0, None) * np.clip(yy2 - yy1, 0, None)
+        iou = inter / (areas[i] + areas[rest] - inter + 1e-9)
+        order = rest[iou <= iou_thr]
+    return np.array(keep, dtype=int)
+
+
+class Detector:
+    def __init__(self, model: str = "yolox_s", conf: float = 0.25, iou: float = 0.5,
+                 keep_classes=COCO_RELEVANT, progress=None):
+        path = ensure_model(model, progress)
+        self.conf, self.iou = conf, iou
+        self.keep_classes = np.array(sorted(keep_classes)) if keep_classes else None
+        self.session, self.provider = self._create_session(path)
+        inp = self.session.get_inputs()[0]
+        self.input_name = inp.name
+        self.size = int(inp.shape[2]) if isinstance(inp.shape[2], int) else 640
+        self.fp16 = "float16" in inp.type
+        self._grid = self._make_grid(self.size)
+
+    @staticmethod
+    def _create_session(path: Path):
+        # Laadt de NVIDIA-bibliotheken die met pip zijn meegeïnstalleerd (onnxruntime-gpu[cuda,cudnn]).
+        if hasattr(ort, "preload_dlls"):
+            try:
+                ort.preload_dlls()
+            except Exception:
+                pass
+        available = ort.get_available_providers()
+        cache = str(models_dir() / "trt_cache")
+        wanted = [
+            ("TensorrtExecutionProvider", {"trt_fp16_enable": True, "trt_engine_cache_enable": True,
+                                           "trt_engine_cache_path": cache}),
+            ("CUDAExecutionProvider", {"cudnn_conv_algo_search": "HEURISTIC"}),
+            ("DmlExecutionProvider", {}),
+            ("CPUExecutionProvider", {}),
+        ]
+        providers = [p for p in wanted if p[0] in available]
+        # Val netjes terug als een GPU-provider wel is geïnstalleerd maar niet wil starten.
+        while providers:
+            try:
+                session = ort.InferenceSession(str(path), providers=providers)
+                return session, session.get_providers()[0]
+            except Exception:
+                providers = providers[1:]
+        raise RuntimeError("Kon het detectiemodel niet laden.")
+
+    @property
+    def device_label(self) -> str:
+        return {"TensorrtExecutionProvider": "NVIDIA GPU (TensorRT)",
+                "CUDAExecutionProvider": "NVIDIA GPU (CUDA)",
+                "DmlExecutionProvider": "GPU (DirectML)",
+                "CPUExecutionProvider": "Processor (geen GPU gevonden, traag)"}.get(self.provider, self.provider)
+
+    @staticmethod
+    def _make_grid(size: int):
+        grids, strides = [], []
+        for s in (8, 16, 32):
+            n = size // s
+            ys, xs = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+            grids.append(np.stack([xs, ys], -1).reshape(-1, 2))
+            strides.append(np.full((n * n, 1), s))
+        return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
+
+    def _preprocess(self, frame: np.ndarray):
+        h, w = frame.shape[:2]
+        r = min(self.size / h, self.size / w)
+        resized = cv2.resize(frame, (int(round(w * r)), int(round(h * r))), interpolation=cv2.INTER_LINEAR)
+        canvas = np.full((self.size, self.size, 3), 114, dtype=np.uint8)
+        canvas[: resized.shape[0], : resized.shape[1]] = resized
+        blob = canvas.transpose(2, 0, 1)[None].astype(np.float16 if self.fp16 else np.float32)
+        return blob, r
+
+    def detect(self, frame: np.ndarray) -> Detections:
+        if frame.ndim == 2:  # zwart-witbeeld
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        blob, r = self._preprocess(frame)
+        out = self.session.run(None, {self.input_name: blob})[0][0].astype(np.float32)
+        grid, stride = self._grid
+        xy = (out[:, :2] + grid) * stride
+        wh = np.exp(out[:, 2:4]) * stride
+        cls_scores = out[:, 5:] * out[:, 4:5]
+        if self.keep_classes is not None:
+            sub = cls_scores[:, self.keep_classes]
+            classes = self.keep_classes[sub.argmax(1)]
+            scores = sub.max(1)
+        else:
+            classes, scores = cls_scores.argmax(1), cls_scores.max(1)
+        m = scores >= self.conf
+        if not m.any():
+            return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, int))
+        xy, wh, scores, classes = xy[m], wh[m], scores[m], classes[m]
+        boxes = np.concatenate([xy - wh / 2, xy + wh / 2], 1) / r
+        # NMS over alle klassen heen: één voertuig mag maar één kader krijgen.
+        keep = _nms(boxes, scores, self.iou)
+        h, w = frame.shape[:2]
+        boxes = boxes[keep]
+        boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, w)
+        boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, h)
+        return Detections(boxes, scores[keep], classes[keep])

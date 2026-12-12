@@ -1,0 +1,88 @@
+"""Opslag van een telling: instellingen, tellijnen en alle getelde passages in één map."""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from .counting import CountLine, Event
+
+
+def parse_start_from_filename(name: str, year: int | None = None) -> datetime | None:
+    """Haalt datum en tijd uit bestandsnamen als '27-1109175557-148' of '0201083038_hb' (MMDDuummss)."""
+    m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)", Path(name).stem)
+    if not m:
+        return None
+    mo, d, h, mi, s = map(int, m.groups())
+    try:
+        return datetime(year or datetime.now().year, mo, d, h, mi, s)
+    except ValueError:
+        return None
+
+
+@dataclass
+class Settings:
+    model: str = "yolox_s"
+    confidence: float = 0.25
+    doubt_threshold: float = 0.6
+    frame_stride: int = 0          # 0 = automatisch (ongeveer 10 analyses per seconde)
+    interval_min: int = 15
+    junction: bool = False         # kruispunt: stroom = van lijn naar lijn
+
+
+@dataclass
+class Project:
+    video: str
+    lines: list[CountLine] = field(default_factory=list)
+    settings: Settings = field(default_factory=Settings)
+    start: str = ""                # ISO-tijdstip van het begin van de opname
+    fps: float = 25.0
+    events: list[Event] = field(default_factory=list)
+    processed: bool = False
+
+    @property
+    def folder(self) -> Path:
+        v = Path(self.video)
+        return v.parent / f"{v.stem}_telling"
+
+    @property
+    def file(self) -> Path:
+        return self.folder / "telling.json"
+
+    def start_dt(self) -> datetime | None:
+        return datetime.fromisoformat(self.start) if self.start else None
+
+    def clock(self, ev: Event) -> str:
+        s = self.start_dt()
+        if s:
+            return (s + timedelta(seconds=ev.time_s)).strftime("%d-%m-%Y %H:%M:%S")
+        return str(timedelta(seconds=int(ev.time_s)))
+
+    def save(self):
+        self.folder.mkdir(parents=True, exist_ok=True)
+        data = {
+            "video": self.video, "start": self.start, "fps": self.fps, "processed": self.processed,
+            "settings": self.settings.__dict__,
+            "lines": [{"name": l.name, "p1": list(l.p1), "p2": list(l.p2)} for l in self.lines],
+            "events": [e.to_dict() for e in self.events],
+        }
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.file)
+
+    @classmethod
+    def for_video(cls, video: str) -> "Project":
+        """Opent de bestaande telling bij een video, of begint een nieuwe."""
+        p = cls(video=str(video))
+        if p.file.exists():
+            d = json.loads(p.file.read_text(encoding="utf-8"))
+            p.start, p.fps, p.processed = d.get("start", ""), d.get("fps", 25.0), d.get("processed", False)
+            p.settings = Settings(**d.get("settings", {}))
+            p.lines = [CountLine(l["name"], tuple(l["p1"]), tuple(l["p2"])) for l in d.get("lines", [])]
+            p.events = [Event(**e) for e in d.get("events", [])]
+        else:
+            dt = parse_start_from_filename(video)
+            p.start = dt.isoformat() if dt else ""
+        return p
