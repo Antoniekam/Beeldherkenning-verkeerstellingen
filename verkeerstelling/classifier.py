@@ -76,31 +76,51 @@ class Classifier:
             out[:, k] = p[:, self.text_cat == k].sum(1)
         return out
 
-    def from_examples(self, emb: np.ndarray, k: int = 7):
-        """Kans per categorie op basis van de meest gelijkende beoordeelde voorbeelden, plus een gewicht."""
+    def from_examples(self, emb: np.ndarray, k: int = 5):
+        """Kans per categorie op basis van de meest gelijkende beoordeelde voorbeelden, plus per voertuig
+        hoe zwaar die mogen meetellen (alleen als er echt gelijkende voorbeelden zijn)."""
         n = len(self.examples)
         out = np.zeros((len(emb), len(cat.CATEGORIES)), np.float32)
-        if n < 20:
-            return out, 0.0
+        if n < 5:
+            return out, np.zeros(len(emb), np.float32)
         sim = emb @ self.examples.T
         idx = np.argsort(-sim, 1)[:, :k]
+        # Zeldzame categorieën zwaarder laten wegen, anders overstemmen de vele auto's alles.
+        counts = np.bincount(self.example_cat, minlength=len(cat.CATEGORIES)).astype(np.float32)
+        rarity = 1.0 / np.sqrt(np.maximum(counts, 1.0))
         for i in range(len(emb)):
-            w = np.exp(25.0 * (sim[i, idx[i]] - 1.0))
+            w = np.exp(30.0 * (sim[i, idx[i]] - 1.0)) * rarity[self.example_cat[idx[i]]]
             np.add.at(out[i], self.example_cat[idx[i]], w)
         out /= out.sum(1, keepdims=True) + 1e-9
-        return out, min(0.7, n / 600.0 + 0.2)
+        trust = 0.9 * np.clip((sim[np.arange(len(emb)), idx[:, 0]] - 0.80) / 0.15, 0.0, 1.0)
+        return out, trust.astype(np.float32)
 
-    def classify(self, emb: np.ndarray, coco_votes: list[dict]) -> tuple[list[str], np.ndarray]:
+    @staticmethod
+    def speed_prior(speed: float | None) -> dict:
+        """Voetganger, fietser en brommer verschillen sterk in snelheid (in lichaamslengtes per seconde)."""
+        if speed is None:
+            return {}
+        if speed < 1.2:
+            return {cat.VOETGANGER: 3.0, cat.FIETS: 0.7, cat.BROMFIETS: 0.2, cat.MOTOR: 0.2}
+        if speed < 4.5:
+            return {cat.FIETS: 3.0, cat.VOETGANGER: 0.3 if speed < 2 else 0.1, cat.BROMFIETS: 0.8, cat.MOTOR: 0.5}
+        return {cat.BROMFIETS: 2.5, cat.MOTOR: 2.5, cat.FIETS: 0.6, cat.VOETGANGER: 0.05}
+
+    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None):
         """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel."""
         p = self.zero_shot(emb)
         pk, w = self.from_examples(emb)
-        p = (1 - w) * p + w * pk
+        p = (1 - w[:, None]) * p + w[:, None] * pk
         for i, votes in enumerate(coco_votes):
             total = sum(votes.values()) or 1.0
             prior = np.full(len(cat.CATEGORIES), 0.02, np.float32)
             for cls, v in votes.items():
                 for c, weight in PRIOR.get(int(cls), {}).items():
                     prior[cat.CATEGORIES.index(c)] += weight * v / total
+            small = sum(v for c, v in votes.items() if int(c) in (cat.COCO_PERSON, cat.COCO_BICYCLE, cat.COCO_MOTORCYCLE))
+            if speeds is not None and small > 0.5 * total:
+                for c, f in self.speed_prior(speeds[i]).items():
+                    prior[cat.CATEGORIES.index(c)] *= f
             p[i] *= prior
         p /= p.sum(1, keepdims=True) + 1e-9
         return [cat.CATEGORIES[j] for j in p.argmax(1)], p

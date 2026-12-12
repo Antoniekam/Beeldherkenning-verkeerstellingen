@@ -52,6 +52,7 @@ class Event:
     frame_end: int = 0
     crop: str = ""                # scherpste uitsnede, invoer voor het categoriemodel
     votes: dict = field(default_factory=dict)   # klasse van het detectiemodel -> gewicht
+    speed: float | None = None    # snelheid in kaderhoogtes per seconde (onderscheidt voetganger/fiets/brommer)
 
     def to_dict(self):
         return asdict(self)
@@ -60,6 +61,19 @@ class Event:
 def anchor(box) -> tuple[float, float]:
     """Onderkant-midden: het punt waar het voertuig op het wegdek staat."""
     return ((box[0] + box[2]) / 2.0, float(box[3]))
+
+
+def track_speed(track, fps: float) -> float | None:
+    """Mediane snelheid van het voetpunt, uitgedrukt in kaderhoogtes per seconde."""
+    h = track.history
+    v = []
+    for (f0, b0, _, _), (f1, b1, _, _) in zip(h, h[1:]):
+        dt = (f1 - f0) / fps
+        height = (b0[3] - b0[1] + b1[3] - b1[1]) / 2
+        if dt > 0 and height > 1:
+            a0, a1 = anchor(b0), anchor(b1)
+            v.append(float(np.hypot(a1[0] - a0[0], a1[1] - a0[1]) / height / dt))
+    return round(float(np.median(v)), 2) if len(v) >= 3 else None
 
 
 class Counter:
@@ -141,6 +155,7 @@ class Counter:
             stream=stream, category_auto=category, category=category,
             confidence=round(conf, 3), doubt=bool(reasons), reasons=reasons, box=[round(v, 1) for v in first[3]],
             frame_start=track.history[0][0], frame_end=track.history[-1][0], votes=votes,
+            speed=track_speed(track, fps),
         )
         self._next_event += 1
         return ev

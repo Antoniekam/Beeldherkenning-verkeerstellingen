@@ -88,7 +88,11 @@ def create_session(path: Path):
     # Val netjes terug als een GPU-provider wel is geïnstalleerd maar niet wil starten.
     while providers:
         try:
-            session = ort.InferenceSession(str(path), providers=providers)
+            options = ort.SessionOptions()
+            if providers[0][0] == "DmlExecutionProvider":
+                options.enable_mem_pattern = False       # vereist door DirectML
+                options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+            session = ort.InferenceSession(str(path), sess_options=options, providers=providers)
             return session, session.get_providers()[0]
         except Exception:
             providers = providers[1:]
@@ -181,8 +185,23 @@ class Detector:
         boxes = np.concatenate([xy - wh / 2, xy + wh / 2], 1) / r
         # NMS over alle klassen heen: één voertuig mag maar één kader krijgen.
         keep = _nms(boxes, scores, self.iou)
+        all_boxes, all_scores, all_classes = boxes, scores, classes
+        boxes, classes = boxes[keep].copy(), classes[keep].copy()
+        # Een persoon op een fiets of brommer levert twee overlappende kaders op (persoon + tweewieler).
+        # Maak daar één object van met de klasse van de tweewieler, anders wordt een fietser een voetganger.
+        riders = np.where(classes == 0)[0]
+        wheels = np.where(((all_classes == 1) | (all_classes == 3)) & (all_scores >= 0.2))[0]
+        if len(riders) and len(wheels):
+            from .tracker import iou_matrix
+            iou = iou_matrix(boxes[riders], all_boxes[wheels])
+            for a, r in enumerate(riders):
+                b = iou[a].argmax()
+                wb = all_boxes[wheels[b]]
+                cx = (wb[0] + wb[2]) / 2
+                if iou[a, b] > 0.2 and boxes[r, 0] - 5 <= cx <= boxes[r, 2] + 5:
+                    classes[r] = all_classes[wheels[b]]
+                    boxes[r] = [min(boxes[r, 0], wb[0]), min(boxes[r, 1], wb[1]), max(boxes[r, 2], wb[2]), max(boxes[r, 3], wb[3])]
         h, w = frame.shape[:2]
-        boxes = boxes[keep]
         boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, w)
         boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, h)
-        return Detections(boxes, scores[keep], classes[keep])
+        return Detections(boxes, scores[keep], classes)

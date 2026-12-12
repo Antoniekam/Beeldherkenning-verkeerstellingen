@@ -67,7 +67,7 @@ def categorize(project: Project, classifier, on_progress=None):
     if not events:
         return
     emb = np.concatenate(embs)
-    names, probs = classifier.classify(emb, [e.votes for e in events])
+    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events])
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
