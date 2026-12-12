@@ -36,10 +36,11 @@ jobs:
         run: pyinstaller installer/verkeerstelling.spec --noconfirm
       - name: Rooktest (start het programma zonder scherm)
         run: |
-          $env:QT_QPA_PLATFORM = "offscreen"
-          dist\Verkeerstelling\Verkeerstelling.exe --zelftest
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          Get-Content "$env:LOCALAPPDATA\Verkeerstelling\zelftest.txt"
+          $p = Start-Process -FilePath "dist\Verkeerstelling\Verkeerstelling.exe" -ArgumentList "--zelftest" -Wait -PassThru
+          Write-Host "exitcode: $($p.ExitCode)"
+          $out = Get-Content "$env:LOCALAPPDATA\Verkeerstelling\zelftest.txt" -Raw
+          Write-Host $out
+          if ($p.ExitCode -ne 0 -or $out -match "FOUT") { exit 1 }
       - name: Installer maken
         run: |
           choco install innosetup --no-progress -y

@@ -894,7 +894,8 @@ def self_test() -> int:
         lines.append(f"categoriemodel: {clf.provider}, {emb.shape}")
         code = 0
     except Exception as e:
-        lines.append(f"FOUT: {e!r}")
+        import traceback
+        lines.append(f"FOUT: {e!r}\n{traceback.format_exc()}")
         code = 1
     (models_dir().parent / "zelftest.txt").write_text("\n".join(lines), encoding="utf-8")
     return code
