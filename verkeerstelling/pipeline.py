@@ -110,20 +110,24 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     crop_dir.mkdir(parents=True, exist_ok=True)
     for old in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
         old.unlink()
-    best: dict[int, tuple] = {}       # track_id -> (kwaliteit, uitsnede)
+    best: dict[int, dict] = {}        # track_id -> {seconde: (kwaliteit, frame, uitsnede)}, scherpste per seconde
     project.events = []
-    pending: dict[int, str] = {}      # track_id -> snapshotbestand, vastgelegd op het moment van kruisen
+    pending: dict[tuple, str] = {}    # (track_id, frame van kruisen) -> snapshotbestand
+    bucket = max(1, int(round(fps)))
 
     def close(track):
-        ev = counter.finish(track, fps)
-        snap = pending.pop(track.id, "")
-        b = best.pop(track.id, None)
-        if ev:
-            ev.snapshot = snap
-            if b is not None:
-                ev.crop = f"crops/t{track.id:06d}.jpg"
-                cv2.imwrite(str(project.folder / ev.crop), b[1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+        crops = best.pop(track.id, {})
+        for n, ev in enumerate(counter.finish(track, fps)):
+            ev.snapshot = pending.pop((track.id, ev.frame), "")
+            # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
+            own = [c for c in crops.values() if ev.frame_start <= c[1] <= ev.frame_end]
+            if own:
+                ev.crop = f"crops/t{track.id:06d}_{n}.jpg"
+                cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
+                            [cv2.IMWRITE_JPEG_QUALITY, 92])
             project.events.append(ev)
+        for key in [k for k in pending if k[0] == track.id]:
+            pending.pop(key)
 
     t0 = time.time()
     idx = 0
@@ -147,13 +151,17 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 _, b, sc, _ = t.history[-1]
                 inside = b[0] > 4 and b[1] > 4 and b[2] < fw - 4 and b[3] < fh - 4
                 q = (b[2] - b[0]) * (b[3] - b[1]) * sc * (1.0 if inside else 0.3)
-                if t.id not in best or q > best[t.id][0] * 1.15:
-                    best[t.id] = (q, best_crop(frame, b))
-            for (_, _, _, box) in counter.observe(t, idx):
-                if t.id not in pending:
-                    name = f"snapshots/t{t.id:06d}.jpg"
-                    save_snapshot(frame, box, project.folder / name)
-                    pending[t.id] = name
+                per_second = best.setdefault(t.id, {})
+                sec = idx // bucket
+                if sec not in per_second or q > per_second[sec][0] * 1.15:
+                    per_second[sec] = (q, idx, best_crop(frame, b))
+                    if len(per_second) > 12:      # lang stilstaand voertuig: bewaar alleen de scherpste
+                        for old in sorted(per_second, key=lambda k: per_second[k][0])[:-12]:
+                            del per_second[old]
+            for (cross_frame, _, _, box, _) in counter.observe(t, idx):
+                name = f"snapshots/t{t.id:06d}_{cross_frame}.jpg"
+                save_snapshot(frame, box, project.folder / name)
+                pending[(t.id, cross_frame)] = name
         for t in finished:
             close(t)
         if on_progress and (idx // stride) % 10 == 0:

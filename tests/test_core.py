@@ -27,9 +27,7 @@ def _drive(lines, junction, path, cls=cat.COCO_CAR):
         for t in tracks:
             counter.observe(t, f)
     for t in tracker.flush():
-        ev = counter.finish(t, 25.0)
-        if ev:
-            events.append(ev)
+        events.extend(counter.finish(t, 25.0))
     return events
 
 
@@ -57,9 +55,7 @@ def test_partial_detection_of_same_vehicle_counted_once():
         for t in tracks:
             counter.observe(t, f)
     for t in tracker.flush():
-        ev = counter.finish(t, 25.0)
-        if ev:
-            events.append(ev)
+        events.extend(counter.finish(t, 25.0))
     events = [e for e in events if e.id not in counter.dropped]
     assert len(events) == 1 and cat.COCO_TRUCK in {int(k) for k in events[0].votes}
 
@@ -74,7 +70,19 @@ def test_two_vehicles_side_by_side_both_counted():
         for t in tracks:
             counter.observe(t, f)
     for t in tracker.flush():
-        ev = counter.finish(t, 25.0)
-        if ev:
-            events.append(ev)
+        events.extend(counter.finish(t, 25.0))
     assert len([e for e in events if e.id not in counter.dropped]) == 2
+
+
+def test_track_that_returns_over_the_same_line_counts_twice():
+    """Keert een voertuig om (of springt het spoor over op een tegenligger), dan zijn het twee passages."""
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    path = [(100, 40 + 8 * i) for i in range(20)] + [(100, 192 - 8 * i) for i in range(20)]
+    ev = _drive(lines, False, path)
+    assert sorted(e.stream for e in ev) == ["A (heen)", "A (terug)"]
+
+
+def test_jitter_on_the_line_counts_once():
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    path = [(100, 60 + 8 * i) for i in range(5)] + [(100, 98 + 5 * (i % 2)) for i in range(20)]
+    assert len(_drive(lines, False, path)) == 1
