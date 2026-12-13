@@ -1912,6 +1912,17 @@
 },
 {
 "line": "B",
+"frame": 882,
+"xy": [
+1426.9,
+749.2
+],
+"dir": "terug",
+"hand": true,
+"note": "zilveren auto naast bestelbus, bij controle van dubbeltellingen gevonden"
+},
+{
+"line": "B",
 "frame": 910,
 "xy": [
 1433.6,

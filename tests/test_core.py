@@ -109,7 +109,8 @@ def test_beside_one_line_but_over_another_counts_only_the_other():
 def _drive_with_glare(dark):
     """Een auto in het donker: het model ziet de auto en, een stukje ervoor, kort de lichtvlek van de koplampen."""
     lines = [CountLine("A", (0, 100), (200, 100))]
-    tracker, counter, events = Tracker(), Counter(lines), []
+    # Zonder het samenvoegmodel van overdag: hier gaat het om de regel voor het donker.
+    tracker, counter, events = Tracker(), Counter(lines, pair_model=None), []
     counter.dark = dark
     for f in range(24):
         y = 30 + 6 * f
@@ -127,7 +128,7 @@ def _drive_with_glare(dark):
 
 
 def test_headlight_glare_in_the_dark_is_not_counted_as_second_vehicle():
-    assert len(_drive_with_glare(dark=False)) == 2      # overdag blijven twee sporen twee voertuigen
+    assert len(_drive_with_glare(dark=False)) == 2      # de regel voor het donker geldt overdag niet
     assert len(_drive_with_glare(dark=True)) == 1
 
 
@@ -150,3 +151,51 @@ def test_nachtbeeld_gebruikt_minstens_yolox_m(tmp_path):
     assert pipeline.model_for(dag) == "yolox_s"
     nacht.settings.model = "yolox_x"
     assert pipeline.model_for(nacht) == "yolox_x"     # een zwaarder gekozen model blijft staan
+
+
+def _two_boxes(second, dark=False, frames=40):
+    """Een voertuig rijdt naar beneden over lijn A; `second(f, y)` geeft per beeld een tweede kader of None."""
+    lines = [CountLine("A", (0, 200), (400, 200))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    counter.dark = dark
+    for f in range(frames):
+        y = 40 + 8 * f
+        boxes = [[150, y - 60, 230, y]]
+        extra = second(f, y)
+        if extra is not None:
+            boxes.append(extra)
+        tracks, done = tracker.update(f, np.array(boxes, np.float32), np.full(len(boxes), 0.9), np.full(len(boxes), cat.COCO_CAR))
+        for t in tracks:
+            counter.observe(t, f)
+        for t in done:
+            events.extend(counter.finish(t, 25.0))
+    for t in tracker.flush():
+        events.extend(counter.finish(t, 25.0))
+    return [e for e in events if e.id not in counter.dropped and e.counted]
+
+
+def test_samenvoegmodel_laat_twee_volgende_autos_staan():
+    """Twee auto's met ruimte ertussen in dezelfde strook: het model mag ze nooit samenvoegen."""
+    from verkeerstelling import zelfde
+    assert zelfde.load_default() is not None        # het model hoort bij de app
+    follower = lambda f, y: [150, y - 60 - 150, 230, y - 150] if y - 150 > 60 else None
+    assert len(_two_boxes(follower)) == 2
+
+
+def test_samenvoegmodel_kenmerken_en_kans():
+    from verkeerstelling import zelfde
+    ha = {f: [100, 100 + 10 * f, 180, 160 + 10 * f] for f in range(10)}
+    hb = {f: [100, 30 + 10 * f, 180, 100 + 10 * f] for f in range(10)}          # sluit direct aan achter a
+    far = {f: [100, -400 + 10 * f, 180, -340 + 10 * f] for f in range(10)}      # ver erachter
+    args = ([100, 140, 180, 200], [100, 130, 180, 200], 4, 11, {"7": 3.0}, {"7": 3.0}, (0, 200), (400, 200), 25.0)
+    feats = zelfde.pair_features(ha, hb, *args)
+    assert feats is not None and set(feats) == set(zelfde.FEATURES)
+    assert 0.0 <= zelfde.load_default().probability(feats) <= 1.0
+    assert zelfde.pair_features(ha, far, *args) is None                          # raken elkaar nooit
+    assert zelfde.pair_features(ha, hb, *args[:2], 4, 4 + 3 * 25, *args[4:]) is None   # te lang na elkaar
+
+
+def test_koplampgloed_voor_de_auto_wordt_in_het_donker_niet_apart_geteld():
+    """De gloed ligt vlak vóór de auto (kaders raken elkaar) en kruist de lijn een fractie eerder."""
+    glare = lambda f, y: [155, y, 225, y + 45] if 6 <= f <= 22 else None
+    assert len(_two_boxes(glare, dark=True)) == 1

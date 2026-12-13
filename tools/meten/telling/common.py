@@ -30,8 +30,9 @@ LINES = {
 JUNCTION = set()
 
 # Verse fragmenten voor de eindmeting: zelfde camera en dus dezelfde tellijnen, ander tijdvak.
-for _h, _s in (('h61', 's61'), ('h28', 's28'), ('h27', 's27d'), ('h6mm', 's6mm')):
+# x61, x27n en y27n hebben geen handtelling: daarop is met mergeview.py elke samenvoeging nagekeken.
+for _h, _s in (('h61', 's61'), ('h28', 's28'), ('h27', 's27d'), ('h6mm', 's6mm'), ('x61', 's61'), ('x27n', 's27n'), ('y27n', 's27n')):
     LINES[_h] = LINES[_s]
 
 # Fragmenten met een donker beeld (nacht): de teller let daar op dubbele kaders door koplampen.
-DARK = {'s27n'}
+DARK = {'s27n', 'x27n', 'y27n'}

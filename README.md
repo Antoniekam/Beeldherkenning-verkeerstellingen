@@ -39,8 +39,10 @@ tellingen, zodat je later verder kunt), `snapshots/` (uitsnede met kader per tel
 
 ## Nauwkeurigheid
 
-Gemeten tegen een handtelling van 1.561 voertuigen (snelweg, kruispunt, woonstraat, dorpsstraat en nacht): overdag telt
-het programma 99,6% tot 99,8% van de voertuigen. De meting, de handtellingen en de werkwijze staan in
+Gemeten tegen een handtelling van 1.559 voertuigen (snelweg, kruispunt, woonstraat, dorpsstraat en nacht): overdag telt
+het programma 99,6% tot 99,9% van de voertuigen en telt het 0,7% dubbel (een aanhanger, oplegger of lading die als los
+voertuig wordt gezien). Zulke stukken voegt het programma zelf samen; bij twijfel blijft de telling staan en vind je hem
+in het controlescherm onder "mogelijk dubbel geteld". De meting, de handtellingen en de werkwijze staan in
 `tools/meten/telling/`. Drie dingen helpen om niets te missen:
 
 - Trek de tellijn over de hele breedte van de weg, op een plek waar de voertuigen helemaal in beeld zijn en niet

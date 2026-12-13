@@ -15,7 +15,8 @@ def count(frag, model='yolox_s', stride=None, confidence=0.25, lines=None, junct
     assert stride % cstride == 0
     lines = [CountLine(*l) for l in (lines or LINES[frag])]; junction = junction or frag in JUNCTION
     tracker = Tracker(high_thr=max(confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)), **(tracker_kw or {}))
-    counter = Counter(lines, 0.7, junction, **(counter_kw or {})); counter.dark = dark if dark is not None else frag in DARK
+    counter = Counter(lines, 0.7, junction, **(counter_kw or {})); count.last = counter   # voor mergeview: counter.merges
+    counter.dark = dark if dark is not None else frag in DARK
     events = []; alltracks = []
     order = np.argsort(det[:, 0], kind='stable'); det = det[order]
     starts = np.searchsorted(det[:, 0], np.arange(n + 1))

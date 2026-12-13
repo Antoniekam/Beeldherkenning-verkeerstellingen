@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, asdict
 import numpy as np
 
 from . import categories as cat
+from . import zelfde
 
 
 @dataclass
@@ -55,6 +56,7 @@ class CountLine:
 # gebruiker hem in het controlescherm bevestigt (of de lijn langer maakt en opnieuw laat tellen).
 BESIDE = "langs lijn"
 DOUBLE_HINT = "mogelijk dubbel geteld (koplampen in het donker)"
+PART_HINT = "mogelijk dubbel geteld (deel van het voertuig ervoor)"
 
 
 @dataclass
@@ -116,9 +118,22 @@ class _Part:
 class Counter:
     DARK_OVERLAP = 0.2
     DARK_SHORT = 1.5
+    SAME_SURE = 0.97      # kans vanaf waar twee sporen als één voertuig tellen (bij twijfel: niet samenvoegen)
+    OVERLAP_MIN = 0.2     # kaders die elkaar nooit verder dan dit overlappen: 'rijdt er alleen achteraan'
+    SAME_MAYBE = 0.5      # kans vanaf waar de telling wel blijft staan, maar ter controle wordt aangeboden
+    BREAK_WINDOW = 0.5    # gebroken spoor: beide stukken kruisen de lijn binnen zoveel seconden
+    DARK_FAST = 0.5       # donker: twee kaders die binnen zoveel seconden na elkaar de lijn kruisen ...
+    DARK_GAP = 0.1        # ... en elkaar raken (ruimte in kadergroottes) zijn koplampgloed plus auto
+    DARK_WINDOW = 0.8     # tot zoveel seconden na elkaar geldt dat ook, mits de middens van de kaders ...
+    DARK_NEAR = 0.8       # ... dichter dan zoveel kadergroottes bij elkaar liggen
+
     def __init__(self, lines: list[CountLine], doubt_threshold: float = 0.6, junction: bool = False,
-                 class_map=None, end_tolerance: float = 0.5):
+                 class_map=None, end_tolerance: float = 0.5, pair_model="standaard", pair_log: list | None = None):
         self.lines = lines
+        # Model dat zegt of twee sporen één voertuig zijn (aanhanger, oplegger, lading). None = uit.
+        self.pair_model = zelfde.load_default() if pair_model == "standaard" else pair_model
+        self.pair_log = pair_log           # voor het trainen: (telling, eerdere telling, kenmerken) per kandidaat
+        self._first_line: dict[int, str] = {}   # telling -> eerste gekruiste lijn
         self.junction = junction  # True: stroom = van lijn naar lijn (kruispunt)
         self.doubt_threshold = doubt_threshold
         # Hoe ver het voetpunt langs het einde van een tellijn mag gaan, in kaderbreedtes (0 = alleen op de lijn).
@@ -131,6 +146,7 @@ class Counter:
         self._next_event = 1
         self._recent: list = []            # (telling, {frame: kader}) van de laatst afgesloten voertuigen
         self.dropped: set[int] = set()     # tellingen die een dubbeltelling van hetzelfde voertuig bleken
+        self.merges: list = []             # (telling die blijft, telling die erin opging), voor controle achteraf
         self.dark = False                  # donker beeld (nacht): koplampen geven vaak een tweede kader
 
     def observe(self, track, frame_idx: int):
@@ -298,22 +314,114 @@ class Counter:
             return ev
         boxes = {f: b for f, b, _, _ in track.history}
         travel = self._travel(track)
-        dup = self._find_duplicate(ev, boxes, fps)
-        if dup is not None:
+        self._first_line[ev.id] = first[1]
+        new_ev, survivor = ev, ev          # survivor: het spoor dat (voorlopig) als het voertuig telt
+        while True:
+            dup = self._find_duplicate(survivor, boxes, fps) or self._same_vehicle(survivor, boxes, fps)
+            if dup is None:
+                break
             other, other_boxes, other_travel = dup
-            if other.stream == ev.stream:
-                keep_new = self._size(boxes) > self._size(other_boxes)   # het grootste spoor is het hele voertuig
+            if other.stream == survivor.stream:
+                keep = self._size(boxes) > self._size(other_boxes)   # het grootste spoor is het hele voertuig
             else:
                 # Zelfde voertuig, maar de sporen wijzen een andere kant op: het spoor dat de langste weg
                 # aflegde is het echte voertuig, het andere een verspringend kader.
-                keep_new = travel > other_travel
-            if keep_new:
+                keep = travel > other_travel
+            boxes = boxes if keep else other_boxes
+            self._recent = [r for r in self._recent if r[0] is not other and r[0] is not survivor]
+            if keep:
                 self.dropped.add(other.id)
-                self._recent = [r for r in self._recent if r[0] is not other]
+                self.merges.append((survivor, other))
             else:
-                return None
+                if survivor is not new_ev:
+                    self.dropped.add(survivor.id)
+                self.merges.append((other, survivor))
+                survivor, travel = other, other_travel
+        ev = survivor
         self._recent = (self._recent + [(ev, boxes, travel)])[-80:]
-        return ev
+        if len(self._first_line) > 400:
+            alive = {r[0].id for r in self._recent}
+            self._first_line = {k: v for k, v in self._first_line.items() if k in alive}
+        return ev if ev is new_ev else None
+
+    def _same_vehicle(self, ev: Event, boxes: dict, fps: float):
+        """Zoekt een eerder geteld spoor in dezelfde stroom dat een ander stuk van hetzelfde voertuig is.
+        Overdag beslist het model uit zelfde.py; in het donker geldt een eenvoudige regel voor koplampgloed."""
+        line = next((l for l in self.lines if l.name == self._first_line.get(ev.id)), None)
+        if line is None:
+            return None
+        found, maybe = None, False
+        for rec in reversed(self._recent):
+            other, ob = rec[0], rec[1]
+            if other is ev or other.stream != ev.stream or self._first_line.get(other.id) != line.name:
+                continue
+            apart = abs(other.frame - ev.frame) / fps
+            if apart <= self.BREAK_WINDOW and self._broken(boxes, ob, fps):
+                return rec
+            if self.dark:
+                # Koplampgloed: een kader vlak vóór de auto dat er steeds tegenaan ligt en de lijn een fractie
+                # eerder kruist. Twee auto's rijden niet binnen DARK_FAST seconden achter elkaar. Duurt het
+                # langer (langzamer verkeer), dan moeten de kaders voor een groot deel over elkaar liggen: twee
+                # auto's die 0,8 s na elkaar rijden raken elkaar in beeld ook, maar overlappen niet.
+                common = [f for f in boxes if f in ob]
+                if apart <= self.DARK_WINDOW and len(common) >= 2:
+                    gap, dist = self._gap(boxes, ob, common)
+                    if gap <= self.DARK_GAP and (apart <= self.DARK_FAST or dist <= self.DARK_NEAR):
+                        return rec
+                continue
+            if apart > zelfde.MAX_SECONDS:
+                continue
+            if self.pair_model is None and self.pair_log is None:
+                continue
+            a, b = ((other, ob), (ev, boxes)) if other.frame <= ev.frame else ((ev, boxes), (other, ob))
+            feats = zelfde.pair_features(a[1], b[1], a[0].box, b[0].box, a[0].frame, b[0].frame,
+                                         a[0].votes, b[0].votes, line.p1, line.p2, fps)
+            if feats is None:
+                continue
+            if self.pair_log is not None:
+                self.pair_log.append((ev.id, other.id, feats))
+            if self.pair_model is None:
+                continue
+            p = self.pair_model.probability(feats)
+            # Twee personenauto's die strak achter elkaar rijden zonder dat hun kaders overlappen zien er in
+            # plaats en beweging precies zo uit als trekker en oplegger. Alleen samenvoegen als minstens één
+            # van de twee door het detectiemodel als vrachtwagen of bus is gezien; anders ter controle aanbieden.
+            follower_only = feats["insmax"] < self.OVERLAP_MIN and max(feats["tra"], feats["trb"]) < 0.5
+            if p >= self.SAME_SURE and not follower_only:
+                found = found or rec
+            elif p >= self.SAME_MAYBE:
+                maybe = True
+        if found is None and maybe and PART_HINT not in ev.reasons:
+            ev.reasons.append(PART_HINT)
+            ev.doubt = True
+        return found
+
+    @staticmethod
+    def _broken(boxes: dict, ob: dict, fps: float) -> bool:
+        """Gebroken spoor: het ene spoor houdt op en het andere begint direct daarna op dezelfde plek. Kruisen
+        beide stukken de lijn (de breuk valt precies op de lijn), dan is dat één voertuig."""
+        (first, last) = (boxes, ob) if min(boxes) <= min(ob) else (ob, boxes)
+        end, start = max(first), min(last)
+        if len(set(first) & set(last)) > 1 or start - end > 0.3 * fps:
+            return False
+        a, b = first[end], last[start]
+        iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+        if iw <= 0 or ih <= 0:
+            return False
+        inter = iw * ih
+        return inter / ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter) >= 0.3
+
+    @staticmethod
+    def _gap(boxes: dict, ob: dict, common: list) -> tuple[float, float]:
+        """Mediaan van de ruimte tussen twee kaders (0 = ze raken of overlappen elkaar) en van de afstand
+        tussen hun middens, beide in kadergroottes."""
+        gaps, dists = [], []
+        for f in common:
+            a, b = boxes[f], ob[f]
+            size = (((a[2] - a[0]) * (a[3] - a[1])) ** 0.5 + ((b[2] - b[0]) * (b[3] - b[1])) ** 0.5) / 2 + 1e-9
+            gaps.append(max(max(a[0], b[0]) - min(a[2], b[2]), max(a[1], b[1]) - min(a[3], b[3]), 0.0) / size)
+            dists.append(np.hypot((a[0] + a[2] - b[0] - b[2]) / 2, (a[1] + a[3] - b[1] - b[3]) / 2) / size)
+        return float(np.median(gaps)), float(np.median(dists))
 
     @staticmethod
     def _same_spot(boxes: dict, ob: dict, common: list) -> bool:
@@ -364,7 +472,7 @@ class Counter:
         en ze staan op dezelfde plek op de weg. Komt voor bij deels afgedekte of zeer lange voertuigen."""
         line = ev.stream.rsplit(" (", 1)[0]
         for other, ob, other_travel in reversed(self._recent):
-            if other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > 2.5 * fps:
+            if other is ev or other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > 2.5 * fps:
                 continue
             common = [f for f in boxes if f in ob]
             if len(common) < 3:

@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
-from .counting import DOUBLE_HINT, Counter
+from .counting import DOUBLE_HINT, PART_HINT, Counter
 from .detector import Detector
 from .project import Project
 from .tracker import Tracker
@@ -78,7 +78,7 @@ def categorize(project: Project, classifier, on_progress=None):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT) or r.startswith("reed langs")]
+        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
