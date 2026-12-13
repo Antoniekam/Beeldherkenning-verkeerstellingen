@@ -77,7 +77,7 @@ def categorize(project: Project, classifier, on_progress=None):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r == "maar één tellijn gekruist"]
+        e.reasons = [r for r in e.reasons if r == "maar één tellijn gekruist" or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
