@@ -299,17 +299,25 @@ class Counter:
             if len(common) < 3:
                 continue
             hits = 0
+            ratios = []
             for f in common:
                 a, b = boxes[f], ob[f]
+                area_a, area_b = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
+                ratios.append(min(area_a, area_b) / (max(area_a, area_b) + 1e-9))
                 iw = min(a[2], b[2]) - max(a[0], b[0])
                 ih = min(a[3], b[3]) - max(a[1], b[1])
                 if iw <= 0 or ih <= 0:
                     continue
-                small = a if (a[2] - a[0]) * (a[3] - a[1]) < (b[2] - b[0]) * (b[3] - b[1]) else b
+                small = a if area_a < area_b else b
                 inside = iw * ih / ((small[2] - small[0]) * (small[3] - small[1]) + 1e-9)
                 pa, pb = anchor(a), anchor(b)
                 near = np.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 0.4 * max(small[2] - small[0], small[3] - small[1])
                 hits += inside > 0.7 and near
-            if hits >= 3 and hits >= 0.2 * len(common):
+            # Streng: een auto die naast of voor een vrachtwagen rijdt ligt ook vaak in diens kader. Zo'n auto
+            # weggooien is een gemist voertuig, en dat is erger dan een dubbeltelling. Daarom moet het kleine
+            # kader het grootste deel van de tijd op dezelfde plek staan, en bij een groot verschil in grootte
+            # (auto tegenover vrachtwagen) nog vaker.
+            need = 0.6 if float(np.median(ratios)) < 0.3 else 0.4
+            if hits >= 3 and hits >= need * len(common):
                 return other, ob, other_travel
         return None
