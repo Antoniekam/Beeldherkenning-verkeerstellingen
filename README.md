@@ -45,7 +45,8 @@ het programma 99,6% tot 99,8% van de voertuigen. De meting, de handtellingen en 
 
 - Trek de tellijn over de hele breedte van de weg, op een plek waar de voertuigen helemaal in beeld zijn en niet
   achter een berm, paal of ander voertuig verdwijnen. Niet vlak langs de rand van het beeld.
-- Kies voor nachtbeelden het zwaarste model (YOLOX-X). Het snelste model mist in het donker tegemoetkomende auto's.
+- Kies voor nachtbeelden het model "Gebalanceerd" (YOLOX-M) of zwaarder. Het snelste model mist in het donker
+  tegemoetkomende auto's.
 - Zet op een autosnelweg het vinkje "Autosnelweg" aan; een motor wordt dan niet als brommer geteld.
 
 Voertuigen die net langs het einde van een tellijn rijden staan in het controlescherm onder "Langs het einde van een

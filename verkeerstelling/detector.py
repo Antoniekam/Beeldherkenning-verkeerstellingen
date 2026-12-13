@@ -26,9 +26,9 @@ MODEL_URLS = {
 }
 MODEL_LABELS = {
     "yolox_s": "Snel (YOLOX-S)",
-    "yolox_m": "Gebalanceerd (YOLOX-M)",
+    "yolox_m": "Gebalanceerd, ook voor nachtbeelden (YOLOX-M)",
     "yolox_l": "Nauwkeurig (YOLOX-L)",
-    "yolox_x": "Zwaarst, voor nachtbeelden (YOLOX-X, videokaart aanbevolen)",
+    "yolox_x": "Zwaarst (YOLOX-X, videokaart aanbevolen)",
 }
 
 

@@ -10,6 +10,7 @@ from evalgt import evaluate
 GROEPEN = [
     ('Ontwikkelbeelden (hierop is de teller afgesteld)', ['s61', 's27d', 's6mm', 's28'], 'yolox_s'),
     ('Nieuwe beelden (niet gebruikt bij het afstellen)', ['s76', 'h61', 'h27', 'h28', 'h6mm'], 'yolox_s'),
+    ('Nacht, gebalanceerd model', ['s27n'], 'yolox_m'),
     ('Nacht, zwaarste model', ['s27n'], 'yolox_x'),
     ('Nacht, snelste model', ['s27n'], 'yolox_s'),
 ]

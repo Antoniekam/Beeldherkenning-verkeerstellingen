@@ -9,6 +9,7 @@ De handtellingen staan in `handtelling/GT_<fragment>.json` (per voertuig: tellij
 |---|---|---|---|---|---|
 | Ontwikkelbeelden (4 fragmenten, hierop afgesteld) | 936 | 934 (99,8%) | 2 | 24 | 0 |
 | Nieuwe beelden (5 fragmenten, niet gebruikt bij het afstellen) | 571 | 569 (99,6%) | 2 | 9 | 0 |
+| Nacht, model YOLOX-M | 54 | 54 (100%) | 0 | 22 | 1 |
 | Nacht, model YOLOX-X | 54 | 54 (100%) | 0 | 22 | 2 |
 | Nacht, model YOLOX-S | 54 | 52 (96,3%) | 1 (+1 verkeerde richting) | 42 | 1 |
 
