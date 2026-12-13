@@ -612,7 +612,6 @@ class MainWindow(QMainWindow):
             p.processed = False
             p.save()
         self.player.timer.stop()
-        self.player.close_video()
         self.tabs.setTabEnabled(1, True)
         self.tabs.setTabEnabled(0, False)
         self.tabs.setTabEnabled(2, False)
