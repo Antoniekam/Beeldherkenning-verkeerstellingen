@@ -51,7 +51,7 @@ class LineCanvas(QWidget):
         self.pix: QPixmap | None = None
         self.lines: list[CountLine] = []
         self._drag = None
-        self.setMinimumSize(640, 360)
+        self.setMinimumSize(400, 240)
         self.setCursor(Qt.CrossCursor)
 
     def set_frame(self, frame):
@@ -167,7 +167,7 @@ class ClipPlayer(QLabel):
     def __init__(self):
         super().__init__("Kies een telling in de lijst")
         self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(480, 300)
+        self.setMinimumSize(360, 220)
         self.setStyleSheet("background:#202020; color:#bbb;")
         self.cap = None
         self.timer = QTimer(self)
@@ -233,6 +233,7 @@ class MainWindow(QMainWindow):
         self.visible_events: list = []
 
         self.projects: dict[str, Project] = {}
+        self.follow: dict[str, str] = {}     # video -> video van dezelfde camera waarvan de tellijnen worden gevolgd
         self.tabs = QTabWidget()
         split = QSplitter()
         split.addWidget(self._build_list())
@@ -329,11 +330,14 @@ class MainWindow(QMainWindow):
             p = Project.for_video(path)
             p.fps = fps
             cam = self._camera(path)
-            if not p.lines and cam:
-                # Zelfde camera als een eerder ingestelde video: tellijnen en instellingen overnemen.
+            if not p.lines and not p.processed and cam:
+                # Zelfde camera als een andere video in de lijst: die video volgen. De tellijnen en instellingen
+                # worden overgenomen, ook als ze daar pas later worden getekend of aangepast.
                 for other in self.projects.values():
-                    if other.lines and self._camera(other.video) == cam:
-                        self.copy_setup(other, p)
+                    if self._camera(other.video) == cam and (other.lines or other.video not in self.follow):
+                        self.follow[path] = self.follow.get(other.video, other.video)
+                        if other.lines:
+                            self.copy_setup(other, p)
                         break
             self.projects[path] = p
             self.save_list()
@@ -346,12 +350,25 @@ class MainWindow(QMainWindow):
         dst.lines = [CountLine(l.name, l.p1, l.p2) for l in src.lines]
         dst.settings = type(src.settings)(**src.settings.__dict__)
 
+    def sync_followers(self):
+        """Geeft de tellijnen en instellingen van de huidige video door aan de video's die hem volgen."""
+        p = self.project
+        if not p:
+            return
+        for path, leader in self.follow.items():
+            q = self.projects.get(path)
+            if leader == p.video and q is not None and q is not p and not q.processed:
+                self.copy_setup(p, q)
+                if q.lines or q.file.exists():
+                    q.save()
+
     def remove_video(self):
         it = self.video_list.currentItem()
         if not it or (self.worker and self.worker.isRunning()):
             return
         path = it.data(Qt.UserRole)
         self.projects.pop(path, None)
+        self.follow = {k: v for k, v in self.follow.items() if k != path and v != path}
         self.save_list()
         if self.project and self.project.video == path:
             self.project = None
@@ -377,6 +394,7 @@ class MainWindow(QMainWindow):
         left = QVBoxLayout()
         top = QHBoxLayout()
         self.video_label = QLabel("Voeg links een video toe om te beginnen")
+        self.video_label.setMinimumWidth(50)
         top.addWidget(self.video_label, 1)
         self.copy_btn = QPushButton("Tellijnen overnemen van…")
         self.copy_btn.setToolTip("Neem de tellijnen en instellingen over van een andere video van dezelfde camera.")
@@ -388,7 +406,8 @@ class MainWindow(QMainWindow):
         left.addWidget(self.canvas, 1)
         hint = QLabel("Sleep met de muis over de weg om een tellijn te tekenen. Teken de lijn ruim: laat hem aan beide "
                       "kanten een stuk buiten de weg uitsteken, dan worden ook brede of deels afgedekte voertuigen "
-                      "geteld. De pijl laat zien welke rijrichting ‘heen’ heet; de andere kant heet ‘terug’.")
+                      "geteld. De pijl laat zien welke rijrichting ‘heen’ heet; de andere kant heet ‘terug’. Andere video's van "
+                      "dezelfde camera in de lijst nemen de tellijnen vanzelf over.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
         left.addWidget(hint)
@@ -490,6 +509,7 @@ class MainWindow(QMainWindow):
         p.start = self.start_edit.dateTime().toPython().isoformat()
         if p.lines or p.file.exists():
             p.save()
+        self.sync_followers()
 
     def open_video(self, path: str):
         path = str(Path(path))
@@ -507,7 +527,9 @@ class MainWindow(QMainWindow):
             return
         self.project = self.projects[path]
         p = self.project
-        self.video_label.setText(f"{Path(path).name}   ({n / fps / 60:.0f} min, {frame.shape[1]}×{frame.shape[0]})")
+        secs = n / fps
+        length = f"{secs / 60:.0f} min" if secs >= 90 else f"{secs:.0f} s"
+        self.video_label.setText(f"{Path(path).name}   ({length}, {frame.shape[1]}×{frame.shape[0]})")
         self.canvas.set_frame(frame)
         self.canvas.lines = p.lines
         self.junction.setChecked(p.settings.junction)
@@ -533,6 +555,7 @@ class MainWindow(QMainWindow):
             self.line_list.addItem(l.name)
         self.canvas.update()
         self.start_btn.setEnabled(bool(self.project.lines))
+        self.sync_followers()
         self.refresh_list()
 
     def add_line(self, a, b):
@@ -540,6 +563,7 @@ class MainWindow(QMainWindow):
             return
         used = {l.name for l in self.project.lines}
         name = next(f"Lijn {c}" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if f"Lijn {c}" not in used)
+        self.follow.pop(self.project.video, None)
         self.project.lines.append(CountLine(name, a, b))
         self.refresh_lines()
 
@@ -555,6 +579,7 @@ class MainWindow(QMainWindow):
                                         text=self.project.lines[i].name)
         if ok and name.strip():
             self.project.lines[i].name = name.strip()
+            self.follow.pop(self.project.video, None)
             self.refresh_lines()
 
     def flip_line(self):
@@ -562,12 +587,14 @@ class MainWindow(QMainWindow):
         if i is not None:
             l = self.project.lines[i]
             l.p1, l.p2 = l.p2, l.p1
+            self.follow.pop(self.project.video, None)
             self.refresh_lines()
 
     def delete_line(self):
         i = self._sel_line()
         if i is not None:
             del self.project.lines[i]
+            self.follow.pop(self.project.video, None)
             self.refresh_lines()
 
     # ---------------------------------------------------------------- 2. Verwerken
@@ -646,7 +673,7 @@ class MainWindow(QMainWindow):
             return
         fps = self.worker.projects[0].fps if self.worker else 25.0
         left = (pr.total - pr.frame) / max(pr.fps, 1e-6)
-        self.run_status.setText(f"{self.run_title}: {pr.counted} voertuigen geteld")
+        self.run_status.setText(f"{self.run_title}: {pr.counted} {'voertuig' if pr.counted == 1 else 'voertuigen'} geteld")
         self.run_detail.setText(f"{self.worker.device}   |   {pr.fps / fps:.1f}× afspeelsnelheid "
                                 f"({pr.fps:.0f} beelden per seconde)   |   nog ongeveer {int(left // 60)} min {int(left % 60)} s")
         if pr.preview is not None:
@@ -676,10 +703,10 @@ class MainWindow(QMainWindow):
     def _build_review(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        top = QHBoxLayout()
         self.review_status = QLabel("")
         self.review_status.setObjectName("big")
-        top.addWidget(self.review_status, 1)
+        lay.addWidget(self.review_status)
+        top = QHBoxLayout()
         self.filter = QComboBox()
         self.filter.addItem("Twijfelgevallen (nog te controleren)", "todo")
         self.filter.addItem("Alle tellingen", "all")
@@ -689,6 +716,7 @@ class MainWindow(QMainWindow):
         self.filter.currentIndexChanged.connect(lambda _: self.fill_table())
         top.addWidget(QLabel("Toon:"))
         top.addWidget(self.filter)
+        top.addStretch(1)
         for text, fn in (("Exporteer Excel", self.do_export_excel), ("Exporteer CSV", self.do_export_csv)):
             b = QPushButton(text)
             b.setObjectName("primary")
@@ -743,7 +771,7 @@ class MainWindow(QMainWindow):
         hint.setWordWrap(True)
         rl.addWidget(hint)
         split.addWidget(right)
-        split.setSizes([560, 800])
+        split.setSizes([640, 720])
         lay.addWidget(split, 1)
         return w
 
@@ -780,11 +808,16 @@ class MainWindow(QMainWindow):
             self.player.setPixmap(QPixmap())
             self.player.setText("Geen tellingen in deze lijst" if mode != "todo" else "Alle twijfelgevallen zijn gecontroleerd")
             self.ev_info.setText("")
+            for b in self.cat_buttons:
+                b.setStyleSheet("")
 
     def _fill_row(self, r, e):
-        vals = [str(e.id), self.project.clock(e), e.stream, e.category, f"{e.confidence * 100:.0f}%", e.status]
+        clock = self.project.clock(e)
+        vals = [str(e.id), clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", e.status]
         for c, v in enumerate(vals):
             it = QTableWidgetItem(v)
+            if c == 1:
+                it.setToolTip(clock)
             if e.status == "verwijderd":
                 it.setForeground(QColor("#999999"))
             elif e.doubt and e.status == "auto":
@@ -796,7 +829,8 @@ class MainWindow(QMainWindow):
         ev = self.project.events
         valid = sum(1 for e in ev if e.status != "verwijderd")
         todo = sum(1 for e in ev if e.doubt and e.status == "auto")
-        self.review_status.setText(f"{valid} voertuigen geteld   |   {todo} twijfelgevallen nog te controleren")
+        self.review_status.setText(f"{valid} geteld   |   {todo} {'twijfelgeval' if todo == 1 else 'twijfelgevallen'} te controleren" if todo
+                                   else f"{valid} geteld   |   alles gecontroleerd")
 
     def current(self):
         r = self.table.currentRow()

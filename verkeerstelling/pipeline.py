@@ -24,6 +24,9 @@ class Progress:
     phase: str = "tellen"
 
 
+LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 102, 204), (204, 204, 0)]
+
+
 def auto_stride(fps: float) -> int:
     return max(1, round(fps / 10.0))
 
@@ -161,6 +164,9 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                     if t.missed == 0 and t.confirmed:
                         x1, y1, x2, y2 = t.box.astype(int)
                         cv2.rectangle(preview, (x1, y1), (x2, y2), (0, 220, 255), 2)
+                for i, l in enumerate(project.lines):
+                    p1, p2 = (int(l.p1[0]), int(l.p1[1])), (int(l.p2[0]), int(l.p2[1]))
+                    cv2.line(preview, p1, p2, LINE_BGR[i % len(LINE_BGR)], max(3, frame.shape[1] // 400), cv2.LINE_AA)
             on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), len(project.events), preview))
         idx += 1
     cap.release()

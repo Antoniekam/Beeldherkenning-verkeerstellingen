@@ -148,7 +148,10 @@ class Counter:
         if self.junction and len(crossings) >= 2:
             stream = f"{first[1]} → {last[1]}"
         else:
-            stream = f"{first[1]} ({'heen' if first[2] > 0 else 'terug'})"
+            direction, unsure = self._direction(track, first[1], first[2])
+            stream = f"{first[1]} ({'heen' if direction > 0 else 'terug'})"
+            if unsure:
+                reasons.append("rijrichting onzeker")
             if self.junction and len(self.lines) > 1:
                 reasons.append("maar één tellijn gekruist")
 
@@ -161,16 +164,48 @@ class Counter:
         )
         self._next_event += 1
         boxes = {f: b for f, b, _, _ in track.history}
+        travel = self._travel(track)
         dup = self._find_duplicate(ev, boxes, fps)
         if dup is not None:
-            other, other_boxes = dup
-            if self._size(boxes) > self._size(other_boxes):
-                self.dropped.add(other.id)          # het nieuwe spoor is het hele voertuig, het oude een deel
+            other, other_boxes, other_travel = dup
+            if other.stream == ev.stream:
+                keep_new = self._size(boxes) > self._size(other_boxes)   # het grootste spoor is het hele voertuig
+            else:
+                # Zelfde voertuig, maar de sporen wijzen een andere kant op: het spoor dat de langste weg
+                # aflegde is het echte voertuig, het andere een verspringend kader.
+                keep_new = travel > other_travel
+            if keep_new:
+                self.dropped.add(other.id)
                 self._recent = [r for r in self._recent if r[0] is not other]
             else:
                 return None
-        self._recent = (self._recent + [(ev, boxes)])[-80:]
+        self._recent = (self._recent + [(ev, boxes, travel)])[-80:]
         return ev
+
+    @staticmethod
+    def _travel(track) -> float:
+        """Afgelegde weg van het voetpunt tussen begin en eind van het spoor, in beeldpunten."""
+        pts = np.array([anchor(o[1]) for o in track.history])
+        k = max(1, len(pts) // 3)
+        a, b = np.median(pts[:k], axis=0), np.median(pts[-k:], axis=0)
+        return float(np.hypot(*(b - a)))
+
+    def _direction(self, track, line_name: str, recorded: int):
+        """Rijrichting uit de hele beweging van het voertuig: waar het begon en waar het eindigde ten opzichte
+        van de tellijn. Dat is betrouwbaarder dan het ene moment van kruisen, waar een kader kan verspringen
+        (bijvoorbeeld bij een deels afgedekte vrachtwagen). Geeft (richting, onzeker) terug."""
+        line = next((l for l in self.lines if l.name == line_name), None)
+        pts = np.array([anchor(o[1]) for o in track.history])
+        if line is None or len(pts) < 4:
+            return recorded, False
+        k = max(1, len(pts) // 3)
+        s0, s1 = line.side(np.median(pts[:k], axis=0)), line.side(np.median(pts[-k:], axis=0))
+        if (s0 > 0) != (s1 > 0):
+            return (1 if s1 > 0 else -1), False
+        if abs(s1) > 1.5 * abs(s0):
+            # Het spoor begon pas vlak voorbij de lijn en reed er daarna van weg: het kwam dus van de andere kant.
+            return (1 if s1 > 0 else -1), False
+        return recorded, True
 
     @staticmethod
     def _size(boxes: dict) -> float:
@@ -179,8 +214,9 @@ class Counter:
     def _find_duplicate(self, ev: Event, boxes: dict, fps: float):
         """Zoekt een eerder geteld spoor dat hetzelfde voertuig is: het ene kader ligt geregeld in het andere
         en ze staan op dezelfde plek op de weg. Komt voor bij deels afgedekte of zeer lange voertuigen."""
-        for other, ob in reversed(self._recent):
-            if other.stream != ev.stream or abs(other.frame - ev.frame) > 2.5 * fps:
+        line = ev.stream.rsplit(" (", 1)[0]
+        for other, ob, other_travel in reversed(self._recent):
+            if other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > 2.5 * fps:
                 continue
             common = [f for f in boxes if f in ob]
             if len(common) < 3:
@@ -195,8 +231,8 @@ class Counter:
                 small = a if (a[2] - a[0]) * (a[3] - a[1]) < (b[2] - b[0]) * (b[3] - b[1]) else b
                 inside = iw * ih / ((small[2] - small[0]) * (small[3] - small[1]) + 1e-9)
                 pa, pb = anchor(a), anchor(b)
-                near = np.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 0.3 * max(small[2] - small[0], small[3] - small[1])
+                near = np.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 0.4 * max(small[2] - small[0], small[3] - small[1])
                 hits += inside > 0.7 and near
             if hits >= 3 and hits >= 0.2 * len(common):
-                return other, ob
+                return other, ob, other_travel
         return None
