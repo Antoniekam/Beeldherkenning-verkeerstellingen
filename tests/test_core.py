@@ -86,3 +86,21 @@ def test_jitter_on_the_line_counts_once():
     lines = [CountLine("A", (0, 100), (200, 100))]
     path = [(100, 60 + 8 * i) for i in range(5)] + [(100, 98 + 5 * (i % 2)) for i in range(20)]
     assert len(_drive(lines, False, path)) == 1
+
+
+def test_vehicle_just_beside_line_end_is_reported_but_not_counted():
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    # Het voetpunt gaat 10 beeldpunten voorbij het lijneinde (kader is 40 breed): voorstel, telt niet mee.
+    ev = _drive(lines, False, [(210, y) for y in range(40, 170, 8)])
+    assert len(ev) == 1 and not ev[0].counted and ev[0].doubt
+    # Ruim naast de lijn: helemaal niets.
+    assert _drive(lines, False, [(260, y) for y in range(40, 170, 8)]) == []
+    # Op de lijn: gewoon geteld.
+    ev = _drive(lines, False, [(150, y) for y in range(40, 170, 8)])
+    assert len(ev) == 1 and ev[0].counted
+
+
+def test_beside_one_line_but_over_another_counts_only_the_other():
+    lines = [CountLine("L", (0, 100), (200, 100)), CountLine("R", (205, 100), (400, 100))]
+    ev = _drive(lines, False, [(212, y) for y in range(40, 170, 8)])
+    assert [(e.stream.split(" ")[0], e.counted) for e in ev] == [("R", True)]

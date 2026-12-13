@@ -158,7 +158,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                     if len(per_second) > 12:      # lang stilstaand voertuig: bewaar alleen de scherpste
                         for old in sorted(per_second, key=lambda k: per_second[k][0])[:-12]:
                             del per_second[old]
-            for (cross_frame, _, _, box, _) in counter.observe(t, idx):
+            for (cross_frame, _, _, box, _, _) in counter.observe(t, idx):
                 name = f"snapshots/t{t.id:06d}_{cross_frame}.jpg"
                 save_snapshot(frame, box, project.folder / name)
                 pending[(t.id, cross_frame)] = name
@@ -175,7 +175,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 for i, l in enumerate(project.lines):
                     p1, p2 = (int(l.p1[0]), int(l.p1[1])), (int(l.p2[0]), int(l.p2[1]))
                     cv2.line(preview, p1, p2, LINE_BGR[i % len(LINE_BGR)], max(3, frame.shape[1] // 400), cv2.LINE_AA)
-            on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), len(project.events), preview))
+            on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), sum(e.counted for e in project.events), preview))
         idx += 1
     cap.release()
     for t in tracker.flush():
@@ -190,5 +190,5 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     project.save()
     speed = idx / max(1e-6, time.time() - t0)
     if on_progress:
-        on_progress(Progress(idx, total, speed, len(project.events)))
+        on_progress(Progress(idx, total, speed, sum(e.counted for e in project.events)))
     return speed

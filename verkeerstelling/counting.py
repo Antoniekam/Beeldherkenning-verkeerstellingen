@@ -36,6 +36,25 @@ class CountLine:
             return 0
         return 1 if sb > 0 else -1
 
+    def passed_beside(self, a, b) -> tuple[int, float]:
+        """Kruist de beweging a->b de doorgetrokken lijn buiten het getekende stuk? Geeft (richting, afstand
+        tot het dichtstbijzijnde lijneinde in beeldpunten), of (0, 0) als de doorgetrokken lijn niet is gekruist."""
+        sa, sb = self.side(a), self.side(b)
+        if sa == sb or (sa > 0) == (sb > 0):
+            return 0, 0.0
+        f = sa / (sa - sb)
+        x, y = a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])
+        (x1, y1), (x2, y2) = self.p1, self.p2
+        length = float(np.hypot(x2 - x1, y2 - y1)) + 1e-9
+        t = ((x - x1) * (x2 - x1) + (y - y1) * (y2 - y1)) / length ** 2
+        over = max(0.0, -t, t - 1.0) * length
+        return (1 if sb > 0 else -1), over
+
+
+# Status van een passage waarbij het voertuig net langs het einde van de tellijn reed. Telt niet mee tot de
+# gebruiker hem in het controlescherm bevestigt (of de lijn langer maakt en opnieuw laat tellen).
+BESIDE = "langs lijn"
+
 
 @dataclass
 class Event:
@@ -61,6 +80,11 @@ class Event:
 
     def to_dict(self):
         return asdict(self)
+
+    @property
+    def counted(self) -> bool:
+        """Telt deze passage mee in de uitkomst?"""
+        return self.status not in ("verwijderd", BESIDE)
 
 
 def anchor(box) -> tuple[float, float]:
@@ -90,10 +114,12 @@ class _Part:
 
 class Counter:
     def __init__(self, lines: list[CountLine], doubt_threshold: float = 0.6, junction: bool = False,
-                 class_map=None):
+                 class_map=None, end_tolerance: float = 0.5):
         self.lines = lines
         self.junction = junction  # True: stroom = van lijn naar lijn (kruispunt)
         self.doubt_threshold = doubt_threshold
+        # Hoe ver het voetpunt langs het einde van een tellijn mag gaan, in kaderbreedtes (0 = alleen op de lijn).
+        self.end_tolerance = end_tolerance
         self.class_map = class_map or cat.COCO_TO_CATEGORY
         # track_id -> [(frame, lijn, richting, box, index in de geschiedenis van het spoor)]
         self.crossings: dict[int, list] = defaultdict(list)
@@ -116,21 +142,36 @@ class Counter:
         a, b = anchor(h[-2][1]), anchor(h[-1][1])
         state = self._line_state.setdefault(track.id, {})
         new = []
+        box = h[-1][1]
+        away = max(20.0, 0.6 * float(box[3] - box[1]))
+        beside = None                                          # (afstand tot lijneinde, lijn, richting)
         for line in self.lines:
             st = state.setdefault(line.name, [0.0, False])     # [grootste afstand aan deze kant, al geteld]
             st[0] = max(st[0], line.distance(a))
             changed = (line.side(a) > 0) != (line.side(b) > 0)
             d = line.crossed(a, b)
             if d:
-                box = h[-1][1]
-                away = max(20.0, 0.6 * float(box[3] - box[1]))
                 if not st[1] or st[0] >= away:
-                    c = (frame_idx, line.name, d, box.tolist(), len(h) - 1)
+                    c = (frame_idx, line.name, d, box.tolist(), len(h) - 1, False)
                     self.crossings[track.id].append(c)
                     new.append(c)
                     st[1] = True
-            if changed:
+            elif changed and self.end_tolerance > 0 and (not st[1] or st[0] >= away):
+                # Het voetpunt ging net langs het einde van de lijn. Raakt het voertuig zelf de lijn nog (de
+                # lijn is iets te kort getekend), dan telt het mee, met een twijfelvlag.
+                d2, over = line.passed_beside(a, b)
+                if d2 and over <= self.end_tolerance * float(box[2] - box[0]) and (beside is None or over < beside[0]):
+                    beside = (over, line, d2)
+            if changed and not (beside is not None and beside[1] is line):
                 st[0] = 0.0
+        if beside is not None and not new:
+            _, line, d2 = beside
+            c = (frame_idx, line.name, d2, box.tolist(), len(h) - 1, True)
+            self.crossings[track.id].append(c)
+            new.append(c)
+            state[line.name] = [0.0, True]
+        elif beside is not None:
+            state[beside[1].name][0] = 0.0
         return new
 
     def _classify(self, track):
@@ -150,6 +191,11 @@ class Counter:
         """Maakt de tellingen van een afgelopen track: één per passage over een tellijn."""
         crossings = self.crossings.pop(track.id, [])
         self._line_state.pop(track.id, None)
+        # Een passage langs het einde van een lijn vervalt als hetzelfde voertuig een andere lijn gewoon kruist:
+        # dan hoorde het bij die andere lijn (bijvoorbeeld twee rijbanen naast elkaar, elk met een eigen lijn).
+        strict = {c[1] for c in crossings if not c[5]}
+        if not self.junction:
+            crossings = [c for c in crossings if not c[5] or not (strict - {c[1]})]
         if not crossings or track.hits < 3:
             return []
         events = []
@@ -220,6 +266,9 @@ class Counter:
             reasons.append("model wisselde van klasse")
         if conf < self.doubt_threshold:
             reasons.append("lage zekerheid")
+        beside = bool(crossings[0][5])
+        if beside:
+            reasons.append("reed langs het einde van de tellijn, niet meegeteld")
 
         first, last = crossings[0], crossings[-1]
         if self.junction and len(crossings) >= 2:
@@ -240,6 +289,9 @@ class Counter:
             speed=track_speed(track, fps),
         )
         self._next_event += 1
+        if beside:
+            ev.status = BESIDE
+            return ev
         boxes = {f: b for f, b, _, _ in track.history}
         travel = self._travel(track)
         dup = self._find_duplicate(ev, boxes, fps)
