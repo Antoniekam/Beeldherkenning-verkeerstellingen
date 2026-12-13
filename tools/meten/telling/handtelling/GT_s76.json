@@ -1,0 +1,215 @@
+{
+"frag": "s76",
+"note": "Dorpsstraat, 5 minuten, niet gebruikt bij het afstellen. Een overvliegende vogel (beeld 2880) is geen voertuig.",
+"vehicles": [
+{
+"line": "A",
+"frame": 795,
+"xy": [
+792.0,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 805,
+"xy": [
+1033.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 1306,
+"xy": [
+967.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 1856,
+"xy": [
+939.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 1983,
+"xy": [
+941.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 2518,
+"xy": [
+877.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 2821,
+"xy": [
+804.5,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 3273,
+"xy": [
+929.0,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 3404,
+"xy": [
+939.0,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 3542,
+"xy": [
+973.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 3863,
+"xy": [
+795.5,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 4242,
+"xy": [
+963.0,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 4751,
+"xy": [
+805.0,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 5204,
+"xy": [
+773.0,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 5294,
+"xy": [
+946.0,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 6150,
+"xy": [
+933.0,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 6306,
+"xy": [
+951.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 6638,
+"xy": [
+959.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 7467,
+"xy": [
+948.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 7635,
+"xy": [
+947.5,
+470.0
+],
+"dir": "terug"
+},
+{
+"line": "A",
+"frame": 7817,
+"xy": [
+828.5,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 7936,
+"xy": [
+795.0,
+470.0
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 8458,
+"xy": [
+939.0,
+470.0
+],
+"dir": "terug"
+}
+],
+"rejected": [],
+"ignore": []
+}

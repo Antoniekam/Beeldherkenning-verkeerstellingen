@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from .. import export, pipeline, training
 from ..categories import CATEGORIES, DESCRIPTIONS
-from ..counting import CountLine
+from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
 from ..project import Project
@@ -150,11 +150,14 @@ class Worker(QThread):
                 if self.stop:
                     break
                 s = p.settings
-                if s.model not in detectors:
-                    detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
-                self.device = detectors[s.model].device_label
+                model = pipeline.model_for(p)          # nachtbeeld: automatisch minstens YOLOX-M
+                if model not in detectors:
+                    detectors[model] = Detector(model, conf=min(s.confidence, 0.1))
+                self.device = detectors[model].device_label
+                if model != s.model:
+                    self.device += " · nachtbeeld, model YOLOX-M"
                 self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
-                pipeline.run(p, self.progress.emit, lambda: self.stop, detectors[s.model], classifier=classifier)
+                pipeline.run(p, self.progress.emit, lambda: self.stop, detectors[model], classifier=classifier)
                 self.videoDone.emit(p.video)
             self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
@@ -291,7 +294,7 @@ class MainWindow(QMainWindow):
     def status_of(p: Project) -> str:
         if p.processed:
             todo = sum(1 for e in p.events if e.doubt and e.status == "auto")
-            n = sum(1 for e in p.events if e.status != "verwijderd")
+            n = sum(1 for e in p.events if e.counted)
             return f"Verwerkt: {n} geteld, {todo} te controleren" if todo else f"Klaar: {n} geteld, alles gecontroleerd"
         return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
 
@@ -428,6 +431,10 @@ class MainWindow(QMainWindow):
         self.junction.setToolTip("Teken een lijn op elke arm van het kruispunt. Een voertuig dat lijn A en daarna "
                                  "lijn B kruist telt als stroom ‘A → B’.")
         gl.addWidget(self.junction)
+        self.motorway = QCheckBox("Autosnelweg: geen fietsers, brommers en voetgangers")
+        self.motorway.setToolTip("Aanvinken bij een weg waar alleen snelverkeer rijdt. Een tweewieler telt dan "
+                                 "altijd als motor, nooit als brommer of fiets.")
+        gl.addWidget(self.motorway)
         right.addWidget(g)
 
         g2 = QGroupBox("Opname")
@@ -505,6 +512,7 @@ class MainWindow(QMainWindow):
         s = p.settings
         s.model, s.frame_stride = self.model.currentData(), self.stride.currentData()
         s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
+        s.motorway = self.motorway.isChecked()
         s.doubt_threshold = self.doubt.value() / 100
         p.start = self.start_edit.dateTime().toPython().isoformat()
         if p.lines or p.file.exists():
@@ -533,6 +541,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_frame(frame)
         self.canvas.lines = p.lines
         self.junction.setChecked(p.settings.junction)
+        self.motorway.setChecked(p.settings.motorway)
         self.model.setCurrentIndex(max(0, self.model.findData(p.settings.model)))
         self.stride.setCurrentIndex(max(0, self.stride.findData(p.settings.frame_stride)))
         self.interval.setCurrentIndex(max(0, self.interval.findData(p.settings.interval_min)))
@@ -621,7 +630,7 @@ class MainWindow(QMainWindow):
 
     def start_processing(self):
         p = self.project
-        if p.processed and any(e.status != "auto" for e in p.events):
+        if p.processed and any(e.status not in ("auto", BESIDE) for e in p.events):
             if QMessageBox.question(self, "Opnieuw verwerken", "Deze video is al verwerkt en er zijn tellingen "
                                     "gecontroleerd. Opnieuw verwerken wist die controles. Doorgaan?") != QMessageBox.Yes:
                 return
@@ -711,6 +720,7 @@ class MainWindow(QMainWindow):
         self.filter.addItem("Twijfelgevallen (nog te controleren)", "todo")
         self.filter.addItem("Alle tellingen", "all")
         self.filter.addItem("Gecorrigeerd of verwijderd", "changed")
+        self.filter.addItem("Langs het einde van een tellijn", "beside")
         for c in CATEGORIES:
             self.filter.addItem(f"Alleen: {c}", c)
         self.filter.currentIndexChanged.connect(lambda _: self.fill_table())
@@ -787,7 +797,9 @@ class MainWindow(QMainWindow):
             return True
         if mode == "changed":
             return e.status in ("gecorrigeerd", "verwijderd")
-        return e.category == mode and e.status != "verwijderd"
+        if mode == "beside":
+            return e.status == BESIDE
+        return e.category == mode and e.counted
 
     def fill_table(self, keep_row: int = 0):
         if not self.project:
@@ -818,7 +830,7 @@ class MainWindow(QMainWindow):
             it = QTableWidgetItem(v)
             if c == 1:
                 it.setToolTip(clock)
-            if e.status == "verwijderd":
+            if not e.counted:
                 it.setForeground(QColor("#999999"))
             elif e.doubt and e.status == "auto":
                 it.setBackground(QColor("#fff2cc"))
@@ -827,10 +839,15 @@ class MainWindow(QMainWindow):
     def update_status(self):
         self.refresh_list()
         ev = self.project.events
-        valid = sum(1 for e in ev if e.status != "verwijderd")
+        valid = sum(1 for e in ev if e.counted)
         todo = sum(1 for e in ev if e.doubt and e.status == "auto")
-        self.review_status.setText(f"{valid} geteld   |   {todo} {'twijfelgeval' if todo == 1 else 'twijfelgevallen'} te controleren" if todo
-                                   else f"{valid} geteld   |   alles gecontroleerd")
+        beside = sum(1 for e in ev if e.status == BESIDE)
+        text = (f"{valid} geteld   |   {todo} {'twijfelgeval' if todo == 1 else 'twijfelgevallen'} te controleren" if todo
+                else f"{valid} geteld   |   alles gecontroleerd")
+        if beside:
+            # Deze passages tellen niet mee. Zijn het er veel, dan is de tellijn te kort getekend.
+            text += f"   |   {beside} langs het einde van een tellijn (niet meegeteld)"
+        self.review_status.setText(text)
 
     def current(self):
         r = self.table.currentRow()
@@ -845,7 +862,7 @@ class MainWindow(QMainWindow):
         auto = "" if e.category == e.category_auto else f" (automatisch: {e.category_auto})"
         self.ev_info.setText(f"<b>Telling {e.id}</b>: {e.category}{auto}, stroom {e.stream}, {self.project.clock(e)}<br>{reason}")
         for b, c in zip(self.cat_buttons, CATEGORIES):
-            b.setStyleSheet("font-weight:bold; background:#cfe3ff;" if c == e.category and e.status != "verwijderd" else "")
+            b.setStyleSheet("font-weight:bold; background:#cfe3ff;" if c == e.category and e.counted else "")
 
     def _apply(self, e, r):
         self.project.save()
@@ -872,7 +889,7 @@ class MainWindow(QMainWindow):
         r, e = self.current()
         if e is None or self.tabs.currentIndex() != 2:
             return
-        if e.status == "verwijderd":
+        if not e.counted:
             e.category = e.category_auto
         e.status = "bevestigd" if e.category == e.category_auto else "gecorrigeerd"
         self._apply(e, r)

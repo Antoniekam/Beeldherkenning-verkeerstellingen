@@ -27,9 +27,7 @@ def _drive(lines, junction, path, cls=cat.COCO_CAR):
         for t in tracks:
             counter.observe(t, f)
     for t in tracker.flush():
-        ev = counter.finish(t, 25.0)
-        if ev:
-            events.append(ev)
+        events.extend(counter.finish(t, 25.0))
     return events
 
 
@@ -57,9 +55,7 @@ def test_partial_detection_of_same_vehicle_counted_once():
         for t in tracks:
             counter.observe(t, f)
     for t in tracker.flush():
-        ev = counter.finish(t, 25.0)
-        if ev:
-            events.append(ev)
+        events.extend(counter.finish(t, 25.0))
     events = [e for e in events if e.id not in counter.dropped]
     assert len(events) == 1 and cat.COCO_TRUCK in {int(k) for k in events[0].votes}
 
@@ -74,7 +70,83 @@ def test_two_vehicles_side_by_side_both_counted():
         for t in tracks:
             counter.observe(t, f)
     for t in tracker.flush():
-        ev = counter.finish(t, 25.0)
-        if ev:
-            events.append(ev)
+        events.extend(counter.finish(t, 25.0))
     assert len([e for e in events if e.id not in counter.dropped]) == 2
+
+
+def test_track_that_returns_over_the_same_line_counts_twice():
+    """Keert een voertuig om (of springt het spoor over op een tegenligger), dan zijn het twee passages."""
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    path = [(100, 40 + 8 * i) for i in range(20)] + [(100, 192 - 8 * i) for i in range(20)]
+    ev = _drive(lines, False, path)
+    assert sorted(e.stream for e in ev) == ["A (heen)", "A (terug)"]
+
+
+def test_jitter_on_the_line_counts_once():
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    path = [(100, 60 + 8 * i) for i in range(5)] + [(100, 98 + 5 * (i % 2)) for i in range(20)]
+    assert len(_drive(lines, False, path)) == 1
+
+
+def test_vehicle_just_beside_line_end_is_reported_but_not_counted():
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    # Het voetpunt gaat 10 beeldpunten voorbij het lijneinde (kader is 40 breed): voorstel, telt niet mee.
+    ev = _drive(lines, False, [(210, y) for y in range(40, 170, 8)])
+    assert len(ev) == 1 and not ev[0].counted and ev[0].doubt
+    # Ruim naast de lijn: helemaal niets.
+    assert _drive(lines, False, [(260, y) for y in range(40, 170, 8)]) == []
+    # Op de lijn: gewoon geteld.
+    ev = _drive(lines, False, [(150, y) for y in range(40, 170, 8)])
+    assert len(ev) == 1 and ev[0].counted
+
+
+def test_beside_one_line_but_over_another_counts_only_the_other():
+    lines = [CountLine("L", (0, 100), (200, 100)), CountLine("R", (205, 100), (400, 100))]
+    ev = _drive(lines, False, [(212, y) for y in range(40, 170, 8)])
+    assert [(e.stream.split(" ")[0], e.counted) for e in ev] == [("R", True)]
+
+
+def _drive_with_glare(dark):
+    """Een auto in het donker: het model ziet de auto en, een stukje ervoor, kort de lichtvlek van de koplampen."""
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    counter.dark = dark
+    for f in range(24):
+        y = 30 + 6 * f
+        boxes = [[70, y - 50, 130, y]]
+        if 4 <= f <= 14:
+            boxes.append([75, y - 30, 125, y + 15])
+        tracks, done = tracker.update(f, np.array(boxes, np.float32), np.full(len(boxes), 0.9), np.full(len(boxes), cat.COCO_CAR))
+        for t in tracks:
+            counter.observe(t, f)
+        for t in done:
+            events.extend(counter.finish(t, 25.0))
+    for t in tracker.flush():
+        events.extend(counter.finish(t, 25.0))
+    return [e for e in events if e.id not in counter.dropped and e.counted]
+
+
+def test_headlight_glare_in_the_dark_is_not_counted_as_second_vehicle():
+    assert len(_drive_with_glare(dark=False)) == 2      # overdag blijven twee sporen twee voertuigen
+    assert len(_drive_with_glare(dark=True)) == 1
+
+
+def test_nachtbeeld_gebruikt_minstens_yolox_m(tmp_path):
+    import cv2
+    import numpy as np
+    from verkeerstelling import pipeline
+    from verkeerstelling.project import Project
+
+    def video(name, level):
+        path = str(tmp_path / name)
+        w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+        for _ in range(30):
+            w.write(np.full((48, 64, 3), level, np.uint8))
+        w.release()
+        return path
+
+    nacht, dag = Project(video=video("nacht.avi", 10)), Project(video=video("dag.avi", 120))
+    assert pipeline.model_for(nacht) == "yolox_m"
+    assert pipeline.model_for(dag) == "yolox_s"
+    nacht.settings.model = "yolox_x"
+    assert pipeline.model_for(nacht) == "yolox_x"     # een zwaarder gekozen model blijft staan

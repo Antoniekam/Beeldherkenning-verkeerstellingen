@@ -44,7 +44,7 @@ def _interval_label(project: Project, time_s: float) -> str:
 def export_excel(project: Project, path: str | Path) -> Path:
     path = Path(path)
     events = project.events
-    valid = [e for e in events if e.status != "verwijderd"]
+    valid = [e for e in events if e.counted]
     wb = Workbook()
 
     ws = wb.active
@@ -103,7 +103,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
             cell = wt.cell(row=r, column=11)
             cell.hyperlink = e.snapshot.replace("\\", "/")
             cell.font = Font(color="0563C1", underline="single")
-        fill = GONE if e.status == "verwijderd" else DOUBT if (e.doubt and e.status == "auto") else None
+        fill = GONE if not e.counted else DOUBT if (e.doubt and e.status == "auto") else None
         if fill:
             for c in range(1, 12):
                 wt.cell(row=r, column=c).fill = fill

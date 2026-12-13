@@ -7,8 +7,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .categories import BROMFIETS, CATEGORIES, MOTOR
-from .counting import Counter
+from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
+from .counting import DOUBLE_HINT, Counter
 from .detector import Detector
 from .project import Project
 from .tracker import Tracker
@@ -71,13 +71,14 @@ def categorize(project: Project, classifier, on_progress=None):
     if not events:
         return
     emb = np.concatenate(embs)
-    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events])
+    exclude = (FIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
+    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r == "maar één tellijn gekruist"]
+        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
@@ -85,6 +86,40 @@ def categorize(project: Project, classifier, on_progress=None):
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
+
+
+DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven de 90, 's nachts onder de 20
+
+
+# Op nachtbeeld mist het snelle model tegemoetkomende auto's waarvan alleen de koplampen zichtbaar zijn
+# (handtelling nacht: YOLOX-S 96%, YOLOX-M 100%). Daarom wordt daar automatisch minstens YOLOX-M gebruikt.
+NIGHT_MODEL = "yolox_m"
+TOO_LIGHT_FOR_NIGHT = {"yolox_s"}
+
+
+def dark_share(video: str, samples: int = 12) -> float:
+    """Aandeel van gelijkmatig over de video verspreide beelden dat donker (nacht) is."""
+    cap = cv2.VideoCapture(video)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    dark = seen = 0
+    for k in range(samples):
+        if total > samples:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int((k + 0.5) * total / samples))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        seen += 1
+        dark += float(np.median(frame[::8, ::8])) < DARK_LEVEL
+    cap.release()
+    return dark / seen if seen else 0.0
+
+
+def model_for(project: Project) -> str:
+    """Het model dat echt gebruikt wordt: bij (deels) nachtbeeld minstens YOLOX-M, anders de instelling."""
+    model = project.settings.model
+    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= 0.2:
+        return NIGHT_MODEL
+    return model
 
 
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
@@ -101,7 +136,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     stride = s.frame_stride or auto_stride(fps)
     project.fps = fps
 
-    detector = detector or Detector(s.model, conf=min(s.confidence, 0.1))
+    detector = detector or Detector(model_for(project), conf=min(s.confidence, 0.1))
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
     counter = Counter(project.lines, s.doubt_threshold, s.junction)
     snap_dir = project.folder / "snapshots"
@@ -110,20 +145,24 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     crop_dir.mkdir(parents=True, exist_ok=True)
     for old in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
         old.unlink()
-    best: dict[int, tuple] = {}       # track_id -> (kwaliteit, uitsnede)
+    best: dict[int, dict] = {}        # track_id -> {seconde: (kwaliteit, frame, uitsnede)}, scherpste per seconde
     project.events = []
-    pending: dict[int, str] = {}      # track_id -> snapshotbestand, vastgelegd op het moment van kruisen
+    pending: dict[tuple, str] = {}    # (track_id, frame van kruisen) -> snapshotbestand
+    bucket = max(1, int(round(fps)))
 
     def close(track):
-        ev = counter.finish(track, fps)
-        snap = pending.pop(track.id, "")
-        b = best.pop(track.id, None)
-        if ev:
-            ev.snapshot = snap
-            if b is not None:
-                ev.crop = f"crops/t{track.id:06d}.jpg"
-                cv2.imwrite(str(project.folder / ev.crop), b[1], [cv2.IMWRITE_JPEG_QUALITY, 92])
+        crops = best.pop(track.id, {})
+        for n, ev in enumerate(counter.finish(track, fps)):
+            ev.snapshot = pending.pop((track.id, ev.frame), "")
+            # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
+            own = [c for c in crops.values() if ev.frame_start <= c[1] <= ev.frame_end]
+            if own:
+                ev.crop = f"crops/t{track.id:06d}_{n}.jpg"
+                cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
+                            [cv2.IMWRITE_JPEG_QUALITY, 92])
             project.events.append(ev)
+        for key in [k for k in pending if k[0] == track.id]:
+            pending.pop(key)
 
     t0 = time.time()
     idx = 0
@@ -139,6 +178,9 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         if not ok:
             break
         det = detector.detect(frame)
+        if (idx // stride) % 50 == 0:
+            # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen.
+            counter.dark = float(np.median(frame[::8, ::8])) < DARK_LEVEL
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
         fh, fw = frame.shape[:2]
         for t in tracks:
@@ -147,13 +189,17 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 _, b, sc, _ = t.history[-1]
                 inside = b[0] > 4 and b[1] > 4 and b[2] < fw - 4 and b[3] < fh - 4
                 q = (b[2] - b[0]) * (b[3] - b[1]) * sc * (1.0 if inside else 0.3)
-                if t.id not in best or q > best[t.id][0] * 1.15:
-                    best[t.id] = (q, best_crop(frame, b))
-            for (_, _, _, box) in counter.observe(t, idx):
-                if t.id not in pending:
-                    name = f"snapshots/t{t.id:06d}.jpg"
-                    save_snapshot(frame, box, project.folder / name)
-                    pending[t.id] = name
+                per_second = best.setdefault(t.id, {})
+                sec = idx // bucket
+                if sec not in per_second or q > per_second[sec][0] * 1.15:
+                    per_second[sec] = (q, idx, best_crop(frame, b))
+                    if len(per_second) > 12:      # lang stilstaand voertuig: bewaar alleen de scherpste
+                        for old in sorted(per_second, key=lambda k: per_second[k][0])[:-12]:
+                            del per_second[old]
+            for (cross_frame, _, _, box, _, _) in counter.observe(t, idx):
+                name = f"snapshots/t{t.id:06d}_{cross_frame}.jpg"
+                save_snapshot(frame, box, project.folder / name)
+                pending[(t.id, cross_frame)] = name
         for t in finished:
             close(t)
         if on_progress and (idx // stride) % 10 == 0:
@@ -167,7 +213,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 for i, l in enumerate(project.lines):
                     p1, p2 = (int(l.p1[0]), int(l.p1[1])), (int(l.p2[0]), int(l.p2[1]))
                     cv2.line(preview, p1, p2, LINE_BGR[i % len(LINE_BGR)], max(3, frame.shape[1] // 400), cv2.LINE_AA)
-            on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), len(project.events), preview))
+            on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), sum(e.counted for e in project.events), preview))
         idx += 1
     cap.release()
     for t in tracker.flush():
@@ -182,5 +228,5 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     project.save()
     speed = idx / max(1e-6, time.time() - t0)
     if on_progress:
-        on_progress(Progress(idx, total, speed, len(project.events)))
+        on_progress(Progress(idx, total, speed, sum(e.counted for e in project.events)))
     return speed

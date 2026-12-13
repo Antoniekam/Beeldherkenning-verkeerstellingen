@@ -37,6 +37,21 @@ in `%LOCALAPPDATA%\Verkeerstelling\trainingsdata`; kopieer die map naar een ande
 Naast elke video komt een map `<videonaam>_telling` met `telling.json` (instellingen, tellijnen en alle
 tellingen, zodat je later verder kunt), `snapshots/` (uitsnede met kader per telling), `crops/` en de exports.
 
+## Nauwkeurigheid
+
+Gemeten tegen een handtelling van 1.561 voertuigen (snelweg, kruispunt, woonstraat, dorpsstraat en nacht): overdag telt
+het programma 99,6% tot 99,8% van de voertuigen. De meting, de handtellingen en de werkwijze staan in
+`tools/meten/telling/`. Drie dingen helpen om niets te missen:
+
+- Trek de tellijn over de hele breedte van de weg, op een plek waar de voertuigen helemaal in beeld zijn en niet
+  achter een berm, paal of ander voertuig verdwijnen. Niet vlak langs de rand van het beeld.
+- Nachtbeelden: het snelste model mist in het donker tegemoetkomende auto's. Het programma herkent nachtbeeld zelf en
+  gebruikt dan automatisch minstens "Gebalanceerd" (YOLOX-M); dat staat tijdens het verwerken bij de snelheid.
+- Zet op een autosnelweg het vinkje "Autosnelweg" aan; een motor wordt dan niet als brommer geteld.
+
+Voertuigen die net langs het einde van een tellijn rijden staan in het controlescherm onder "Langs het einde van een
+tellijn". Ze tellen niet mee tot je ze bevestigt.
+
 ## Techniek en licenties
 
 - Detectie: YOLOX (Apache 2.0) via ONNX Runtime.

@@ -1,0 +1,793 @@
+{
+"frag": "h28",
+"note": "Vers fragment kruispunt (clip 28, 300-390 s). 52/82 = aanhanger achter pick-up, 9/10 = tankoplegger, losse trekker AF met de hand op 1900.",
+"vehicles": [
+{
+"line": "AF",
+"frame": 232,
+"xy": [
+1063.9,
+325.4
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 520,
+"xy": [
+1058.5,
+327.2
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 560,
+"xy": [
+1064.2,
+325.3
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 791,
+"xy": [
+1066.1,
+324.6
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1004,
+"xy": [
+1069.8,
+323.4
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1053,
+"xy": [
+1067.5,
+324.2
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1091,
+"xy": [
+1061.8,
+326.1
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1152,
+"xy": [
+1065.0,
+325.0
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1458,
+"xy": [
+1056.1,
+328.0
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1598,
+"xy": [
+1068.5,
+323.8
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1733,
+"xy": [
+1065.7,
+324.8
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1774,
+"xy": [
+1049.5,
+330.2
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1900,
+"xy": [
+1061.4,
+326.2
+],
+"dir": "terug",
+"hand": true
+},
+{
+"line": "AF",
+"frame": 1966,
+"xy": [
+1064.2,
+325.3
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2006,
+"xy": [
+1057.2,
+327.6
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2061,
+"xy": [
+1070.6,
+323.1
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2106,
+"xy": [
+1040.8,
+333.1
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2164,
+"xy": [
+1067.3,
+324.2
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2214,
+"xy": [
+1070.2,
+323.3
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2281,
+"xy": [
+1060.3,
+326.6
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 2317,
+"xy": [
+1063.1,
+325.6
+],
+"dir": "terug"
+},
+{
+"line": "NW",
+"frame": 31,
+"xy": [
+330.0,
+313.6
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 58,
+"xy": [
+330.0,
+298.2
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 59,
+"xy": [
+330.0,
+395.0
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 130,
+"xy": [
+330.0,
+393.9
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 360,
+"xy": [
+330.0,
+314.6
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 371,
+"xy": [
+330.0,
+394.8
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 402,
+"xy": [
+330.0,
+341.5
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 437,
+"xy": [
+330.0,
+325.8
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 530,
+"xy": [
+330.0,
+398.1
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 562,
+"xy": [
+330.0,
+319.4
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 603,
+"xy": [
+330.0,
+396.0
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 631,
+"xy": [
+330.0,
+312.5
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 658,
+"xy": [
+330.0,
+391.9
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 715,
+"xy": [
+330.0,
+401.0
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 718,
+"xy": [
+330.0,
+313.9
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 754,
+"xy": [
+330.0,
+307.5
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 777,
+"xy": [
+330.0,
+390.3
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 828,
+"xy": [
+330.0,
+316.3
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 853,
+"xy": [
+330.0,
+403.8
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 897,
+"xy": [
+330.0,
+395.8
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 1171,
+"xy": [
+330.0,
+396.2
+],
+"dir": "terug"
+},
+{
+"line": "NW",
+"frame": 1414,
+"xy": [
+330.0,
+472.9
+],
+"dir": "terug"
+},
+{
+"line": "NW",
+"frame": 1462,
+"xy": [
+330.0,
+481.2
+],
+"dir": "terug"
+},
+{
+"line": "NW",
+"frame": 1843,
+"xy": [
+330.0,
+378.4
+],
+"dir": "terug"
+},
+{
+"line": "NW",
+"frame": 2095,
+"xy": [
+330.0,
+394.8
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2136,
+"xy": [
+330.0,
+402.7
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2154,
+"xy": [
+330.0,
+307.7
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2202,
+"xy": [
+330.0,
+321.7
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2244,
+"xy": [
+330.0,
+403.4
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2286,
+"xy": [
+330.0,
+316.3
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2319,
+"xy": [
+330.0,
+392.2
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2362,
+"xy": [
+330.0,
+316.3
+],
+"dir": "heen"
+},
+{
+"line": "NW",
+"frame": 2415,
+"xy": [
+330.0,
+315.8
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 1,
+"xy": [
+855.1,
+532.5
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 28,
+"xy": [
+846.6,
+544.4
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 44,
+"xy": [
+761.9,
+662.4
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 114,
+"xy": [
+765.6,
+657.2
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 323,
+"xy": [
+853.5,
+534.7
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 357,
+"xy": [
+761.2,
+663.4
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 378,
+"xy": [
+836.8,
+558.0
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 410,
+"xy": [
+849.8,
+539.9
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 514,
+"xy": [
+766.1,
+656.5
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 532,
+"xy": [
+848.7,
+541.4
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 586,
+"xy": [
+760.8,
+663.9
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 598,
+"xy": [
+856.6,
+530.5
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 639,
+"xy": [
+769.0,
+652.5
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 688,
+"xy": [
+850.9,
+538.4
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 698,
+"xy": [
+765.6,
+657.2
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 726,
+"xy": [
+857.8,
+528.8
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 760,
+"xy": [
+772.4,
+647.8
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 799,
+"xy": [
+850.5,
+538.9
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 838,
+"xy": [
+762.6,
+661.5
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 881,
+"xy": [
+766.7,
+655.8
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2057,
+"xy": [
+769.7,
+651.5
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2095,
+"xy": [
+861.7,
+523.3
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2103,
+"xy": [
+760.3,
+664.7
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2150,
+"xy": [
+845.7,
+545.6
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2218,
+"xy": [
+750.8,
+677.8
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2235,
+"xy": [
+850.2,
+539.4
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2290,
+"xy": [
+763.7,
+660.0
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2318,
+"xy": [
+847.5,
+543.2
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2374,
+"xy": [
+852.1,
+536.7
+],
+"dir": "heen"
+}
+],
+"rejected": [
+{
+"line": "AF",
+"frame": 1485,
+"xy": [
+1035.0,
+335.0
+],
+"dir": "terug"
+},
+{
+"line": "AF",
+"frame": 1506,
+"xy": [
+1071.1,
+323.0
+],
+"dir": "terug"
+},
+{
+"line": "NW",
+"frame": 2224,
+"xy": [
+330.0,
+317.7
+],
+"dir": "heen"
+},
+{
+"line": "ZO",
+"frame": 2173,
+"xy": [
+845.5,
+545.9
+],
+"dir": "heen"
+}
+],
+"ignore": []
+}

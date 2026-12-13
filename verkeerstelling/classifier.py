@@ -108,7 +108,7 @@ class Classifier:
             return {cat.VOETGANGER: 0.1}
         return {}
 
-    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None):
+    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None, exclude=()):
         """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel."""
         p = self.zero_shot(emb)
         pk, w = self.from_examples(emb)
@@ -123,6 +123,9 @@ class Classifier:
             if speeds is not None and small > 0.5 * total:
                 for c, f in self.speed_prior(speeds[i]).items():
                     prior[cat.CATEGORIES.index(c)] *= f
+            for c in exclude:
+                # Categorieën die op deze weg niet voorkomen (autosnelweg: geen fiets, brommer of voetganger).
+                prior[cat.CATEGORIES.index(c)] = 0.0
             p[i] *= prior
         p /= p.sum(1, keepdims=True) + 1e-9
         return [cat.CATEGORIES[j] for j in p.argmax(1)], p
