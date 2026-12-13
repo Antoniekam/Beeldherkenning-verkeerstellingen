@@ -54,6 +54,7 @@ class CountLine:
 # Status van een passage waarbij het voertuig net langs het einde van de tellijn reed. Telt niet mee tot de
 # gebruiker hem in het controlescherm bevestigt (of de lijn langer maakt en opnieuw laat tellen).
 BESIDE = "langs lijn"
+DOUBLE_HINT = "mogelijk dubbel geteld (koplampen in het donker)"
 
 
 @dataclass
@@ -113,6 +114,8 @@ class _Part:
 
 
 class Counter:
+    DARK_OVERLAP = 0.2
+    DARK_SHORT = 1.5
     def __init__(self, lines: list[CountLine], doubt_threshold: float = 0.6, junction: bool = False,
                  class_map=None, end_tolerance: float = 0.5):
         self.lines = lines
@@ -128,6 +131,7 @@ class Counter:
         self._next_event = 1
         self._recent: list = []            # (telling, {frame: kader}) van de laatst afgesloten voertuigen
         self.dropped: set[int] = set()     # tellingen die een dubbeltelling van hetzelfde voertuig bleken
+        self.dark = False                  # donker beeld (nacht): koplampen geven vaak een tweede kader
 
     def observe(self, track, frame_idx: int):
         """Kijkt of de laatste beweging van een track een tellijn kruist. Geeft nieuwe kruisingen terug.
@@ -312,6 +316,21 @@ class Counter:
         return ev
 
     @staticmethod
+    def _same_spot(boxes: dict, ob: dict, common: list) -> bool:
+        """Nacht: de lichtvlek van de koplampen en de auto zelf worden vaak als twee voertuigen gezien die
+        vlak na elkaar op dezelfde plek de lijn kruisen. Twee echte voertuigen rijden niet binnen een halve
+        seconde over dezelfde plek terwijl het ene kader voor de helft in het andere ligt."""
+        inside, dist = [], []
+        for f in common:
+            a, b = boxes[f], ob[f]
+            iw = min(a[2], b[2]) - max(a[0], b[0])
+            ih = min(a[3], b[3]) - max(a[1], b[1])
+            small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+            inside.append(iw * ih / (small + 1e-9) if iw > 0 and ih > 0 else 0.0)
+            dist.append(abs((a[0] + a[2]) - (b[0] + b[2])) / (a[2] - a[0] + b[2] - b[0] + 1e-9))
+        return max(inside) >= 0.5 and float(np.median(inside)) >= Counter.DARK_OVERLAP and float(np.median(dist)) < 0.75
+
+    @staticmethod
     def _travel(track) -> float:
         """Afgelegde weg van het voetpunt tussen begin en eind van het spoor, in beeldpunten."""
         pts = np.array([anchor(o[1]) for o in track.history])
@@ -350,6 +369,15 @@ class Counter:
             common = [f for f in boxes if f in ob]
             if len(common) < 3:
                 continue
+            if self.dark and other.stream == ev.stream and abs(other.frame - ev.frame) <= 0.6 * fps \
+                    and self._same_spot(boxes, ob, common):
+                if min(max(boxes) - min(boxes), max(ob) - min(ob)) <= self.DARK_SHORT * fps:
+                    return other, ob, other_travel
+                # Beide sporen zijn lang gevolgd: het kunnen ook twee auto's vlak achter elkaar zijn. Niet
+                # weggooien (een gemist voertuig is erger), wel aanbieden ter controle.
+                if DOUBLE_HINT not in ev.reasons:
+                    ev.reasons.append(DOUBLE_HINT)
+                    ev.doubt = True
             hits = 0
             ratios = []
             for f in common:

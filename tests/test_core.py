@@ -104,3 +104,28 @@ def test_beside_one_line_but_over_another_counts_only_the_other():
     lines = [CountLine("L", (0, 100), (200, 100)), CountLine("R", (205, 100), (400, 100))]
     ev = _drive(lines, False, [(212, y) for y in range(40, 170, 8)])
     assert [(e.stream.split(" ")[0], e.counted) for e in ev] == [("R", True)]
+
+
+def _drive_with_glare(dark):
+    """Een auto in het donker: het model ziet de auto en, een stukje ervoor, kort de lichtvlek van de koplampen."""
+    lines = [CountLine("A", (0, 100), (200, 100))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    counter.dark = dark
+    for f in range(24):
+        y = 30 + 6 * f
+        boxes = [[70, y - 50, 130, y]]
+        if 4 <= f <= 14:
+            boxes.append([75, y - 30, 125, y + 15])
+        tracks, done = tracker.update(f, np.array(boxes, np.float32), np.full(len(boxes), 0.9), np.full(len(boxes), cat.COCO_CAR))
+        for t in tracks:
+            counter.observe(t, f)
+        for t in done:
+            events.extend(counter.finish(t, 25.0))
+    for t in tracker.flush():
+        events.extend(counter.finish(t, 25.0))
+    return [e for e in events if e.id not in counter.dropped and e.counted]
+
+
+def test_headlight_glare_in_the_dark_is_not_counted_as_second_vehicle():
+    assert len(_drive_with_glare(dark=False)) == 2      # overdag blijven twee sporen twee voertuigen
+    assert len(_drive_with_glare(dark=True)) == 1

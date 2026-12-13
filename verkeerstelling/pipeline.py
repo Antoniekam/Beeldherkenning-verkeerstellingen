@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
-from .counting import Counter
+from .counting import DOUBLE_HINT, Counter
 from .detector import Detector
 from .project import Project
 from .tracker import Tracker
@@ -78,7 +78,7 @@ def categorize(project: Project, classifier, on_progress=None):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r == "maar één tellijn gekruist" or r.startswith("reed langs")]
+        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
@@ -86,6 +86,9 @@ def categorize(project: Project, classifier, on_progress=None):
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
+
+
+DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven de 90, 's nachts onder de 20
 
 
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
@@ -144,6 +147,9 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         if not ok:
             break
         det = detector.detect(frame)
+        if (idx // stride) % 50 == 0:
+            # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen.
+            counter.dark = float(np.median(frame[::8, ::8])) < DARK_LEVEL
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
         fh, fw = frame.shape[:2]
         for t in tracks:
