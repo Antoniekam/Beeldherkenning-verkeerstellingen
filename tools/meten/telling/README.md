@@ -13,6 +13,11 @@ De handtellingen staan in `handtelling/GT_<fragment>.json` (per voertuig: tellij
 | Nacht, model YOLOX-X | 54 | 54 (100%) | 0 | 22 | 2 |
 | Nacht, model YOLOX-S | 54 | 52 (96,3%) | 1 (+1 verkeerde richting) | 42 | 1 |
 
+Controle met de echte verwerking (`pipeline.run`, zoals de app het doet) op het nachtfragment: met model YOLOX-M 54 van 54,
+precies gelijk aan de meting hierboven (22 dubbel, 1 vals). Omdat YOLOX-S in het donker voertuigen mist, schakelt het
+programma bij nachtbeeld nu zelf over op minstens YOLOX-M; met de standaardinstelling telt het nachtfragment daardoor
+ook 54 van 54. Op alle dagbeelden verandert er niets (geen enkel daglichtfragment wordt als nacht herkend).
+
 Per stroom (tellijn en richting) ligt het aandeel getelde voertuigen overdag op 99,4% of hoger, met één uitzondering:
 op het nieuwe fragment van de drukke snelweg (`h6mm`, lijn A) zijn 64 van de 66 geteld (97,0%). De twee gemiste
 voertuigen rijden op de uitvoegstrook en zijn bij de tellijn grotendeels verborgen achter de berm en een oplegger.

@@ -91,6 +91,37 @@ def categorize(project: Project, classifier, on_progress=None):
 DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven de 90, 's nachts onder de 20
 
 
+# Op nachtbeeld mist het snelle model tegemoetkomende auto's waarvan alleen de koplampen zichtbaar zijn
+# (handtelling nacht: YOLOX-S 96%, YOLOX-M 100%). Daarom wordt daar automatisch minstens YOLOX-M gebruikt.
+NIGHT_MODEL = "yolox_m"
+TOO_LIGHT_FOR_NIGHT = {"yolox_s"}
+
+
+def dark_share(video: str, samples: int = 12) -> float:
+    """Aandeel van gelijkmatig over de video verspreide beelden dat donker (nacht) is."""
+    cap = cv2.VideoCapture(video)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    dark = seen = 0
+    for k in range(samples):
+        if total > samples:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int((k + 0.5) * total / samples))
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        seen += 1
+        dark += float(np.median(frame[::8, ::8])) < DARK_LEVEL
+    cap.release()
+    return dark / seen if seen else 0.0
+
+
+def model_for(project: Project) -> str:
+    """Het model dat echt gebruikt wordt: bij (deels) nachtbeeld minstens YOLOX-M, anders de instelling."""
+    model = project.settings.model
+    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= 0.2:
+        return NIGHT_MODEL
+    return model
+
+
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
         max_frames: int | None = None, classifier=None):
     """Verwerkt de video van het project en vult project.events. Geeft de gemiddelde snelheid (fps) terug."""
@@ -105,7 +136,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     stride = s.frame_stride or auto_stride(fps)
     project.fps = fps
 
-    detector = detector or Detector(s.model, conf=min(s.confidence, 0.1))
+    detector = detector or Detector(model_for(project), conf=min(s.confidence, 0.1))
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
     counter = Counter(project.lines, s.doubt_threshold, s.junction)
     snap_dir = project.folder / "snapshots"

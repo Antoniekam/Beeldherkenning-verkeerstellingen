@@ -129,3 +129,24 @@ def _drive_with_glare(dark):
 def test_headlight_glare_in_the_dark_is_not_counted_as_second_vehicle():
     assert len(_drive_with_glare(dark=False)) == 2      # overdag blijven twee sporen twee voertuigen
     assert len(_drive_with_glare(dark=True)) == 1
+
+
+def test_nachtbeeld_gebruikt_minstens_yolox_m(tmp_path):
+    import cv2
+    import numpy as np
+    from verkeerstelling import pipeline
+    from verkeerstelling.project import Project
+
+    def video(name, level):
+        path = str(tmp_path / name)
+        w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+        for _ in range(30):
+            w.write(np.full((48, 64, 3), level, np.uint8))
+        w.release()
+        return path
+
+    nacht, dag = Project(video=video("nacht.avi", 10)), Project(video=video("dag.avi", 120))
+    assert pipeline.model_for(nacht) == "yolox_m"
+    assert pipeline.model_for(dag) == "yolox_s"
+    nacht.settings.model = "yolox_x"
+    assert pipeline.model_for(nacht) == "yolox_x"     # een zwaarder gekozen model blijft staan

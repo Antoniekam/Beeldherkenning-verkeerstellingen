@@ -150,11 +150,14 @@ class Worker(QThread):
                 if self.stop:
                     break
                 s = p.settings
-                if s.model not in detectors:
-                    detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
-                self.device = detectors[s.model].device_label
+                model = pipeline.model_for(p)          # nachtbeeld: automatisch minstens YOLOX-M
+                if model not in detectors:
+                    detectors[model] = Detector(model, conf=min(s.confidence, 0.1))
+                self.device = detectors[model].device_label
+                if model != s.model:
+                    self.device += " · nachtbeeld, model YOLOX-M"
                 self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
-                pipeline.run(p, self.progress.emit, lambda: self.stop, detectors[s.model], classifier=classifier)
+                pipeline.run(p, self.progress.emit, lambda: self.stop, detectors[model], classifier=classifier)
                 self.videoDone.emit(p.video)
             self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
