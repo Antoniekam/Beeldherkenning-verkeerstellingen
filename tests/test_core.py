@@ -44,3 +44,37 @@ def test_junction_stream_and_doubt_for_motorcycle():
     ev = _drive(lines, True, [(100, 40 + 8 * i) for i in range(30)], cat.COCO_MOTORCYCLE)
     assert len(ev) == 1 and ev[0].stream == "A → B"
     assert ev[0].category == cat.MOTOR and ev[0].doubt
+
+
+def test_partial_detection_of_same_vehicle_counted_once():
+    """Een vrachtwagen waarvan ook de cabine los wordt gevolgd, telt één keer."""
+    lines = [CountLine("A", (0, 100), (400, 100))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    for f in range(25):
+        y = 40 + 6 * f
+        boxes = np.array([[100, y - 120, 220, y], [130, y - 60, 200, y - 2]], np.float32)   # geheel + deel
+        tracks, done = tracker.update(f, boxes, np.array([0.9, 0.8]), np.array([cat.COCO_TRUCK, cat.COCO_CAR]))
+        for t in tracks:
+            counter.observe(t, f)
+    for t in tracker.flush():
+        ev = counter.finish(t, 25.0)
+        if ev:
+            events.append(ev)
+    events = [e for e in events if e.id not in counter.dropped]
+    assert len(events) == 1 and cat.COCO_TRUCK in {int(k) for k in events[0].votes}
+
+
+def test_two_vehicles_side_by_side_both_counted():
+    lines = [CountLine("A", (0, 100), (400, 100))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    for f in range(25):
+        y = 40 + 6 * f
+        boxes = np.array([[100, y - 40, 160, y], [170, y - 40, 230, y]], np.float32)
+        tracks, _ = tracker.update(f, boxes, np.array([0.9, 0.9]), np.array([cat.COCO_CAR, cat.COCO_CAR]))
+        for t in tracks:
+            counter.observe(t, f)
+    for t in tracker.flush():
+        ev = counter.finish(t, 25.0)
+        if ev:
+            events.append(ev)
+    assert len([e for e in events if e.id not in counter.dropped]) == 2

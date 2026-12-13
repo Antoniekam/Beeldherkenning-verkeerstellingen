@@ -386,7 +386,8 @@ class MainWindow(QMainWindow):
         self.canvas = LineCanvas()
         self.canvas.lineDrawn.connect(self.add_line)
         left.addWidget(self.canvas, 1)
-        hint = QLabel("Sleep met de muis over de weg om een tellijn te tekenen. Elk voertuig dat de lijn kruist wordt "
+        hint = QLabel("Sleep met de muis over de weg om een tellijn te tekenen. Teken de lijn ruim: laat hem aan beide "
+                      "kanten een stuk buiten de weg uitsteken, dan worden ook brede of deels afgedekte voertuigen "
                       "geteld. De pijl laat zien welke rijrichting ‘heen’ heet; de andere kant heet ‘terug’.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)
@@ -438,10 +439,10 @@ class MainWindow(QMainWindow):
         f3.addRow("Beelden analyseren", self.stride)
         self.doubt = QSlider(Qt.Horizontal)
         self.doubt.setRange(30, 90)
-        self.doubt.setValue(60)
+        self.doubt.setValue(70)
         self.doubt_label = QLabel()
         self.doubt.valueChanged.connect(lambda v: self.doubt_label.setText(f"onder {v}% zekerheid"))
-        self.doubt.valueChanged.emit(60)
+        self.doubt.valueChanged.emit(70)
         dr = QHBoxLayout()
         dr.addWidget(self.doubt)
         dr.addWidget(self.doubt_label)

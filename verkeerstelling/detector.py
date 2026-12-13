@@ -126,9 +126,11 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
 
 class Detector:
     def __init__(self, model: str = "yolox_s", conf: float = 0.25, iou: float = 0.5,
-                 keep_classes=COCO_RELEVANT, progress=None):
+                 keep_classes=COCO_RELEVANT, progress=None, night_boost: bool = True):
         path = ensure_model(model, progress)
         self.conf, self.iou = conf, iou
+        self.night_boost = night_boost
+        self._clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
         self.keep_classes = np.array(sorted(keep_classes)) if keep_classes else None
         self.session, self.provider = create_session(path)
         inp = self.session.get_inputs()[0]
@@ -166,6 +168,11 @@ class Detector:
     def detect(self, frame: np.ndarray) -> Detections:
         if frame.ndim == 2:  # zwart-witbeeld
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        if self.night_boost and frame[::8, ::8].mean() < 55:
+            # Donker beeld: contrast lokaal versterken, zodat voertuigen achter koplampen beter zichtbaar zijn.
+            lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+            lab[:, :, 0] = self._clahe.apply(lab[:, :, 0])
+            frame = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
         blob, r = self._preprocess(frame)
         out = self.session.run(None, {self.input_name: blob})[0][0].astype(np.float32)
         grid, stride = self._grid

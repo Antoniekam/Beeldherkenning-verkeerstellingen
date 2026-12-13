@@ -68,7 +68,9 @@ class Classifier:
 
     def zero_shot(self, emb: np.ndarray) -> np.ndarray:
         """Kans per categorie op basis van de beschrijvingen. (N, 9)"""
-        logits = self.scale * emb @ self.text.T
+        # Fietsers scoren op onscherp camerabeeld structureel te laag tegenover brommers; gemeten correctie.
+        bias = np.where(self.text_cat == cat.CATEGORIES.index(cat.FIETS), 0.045, 0.0)
+        logits = self.scale * (emb @ self.text.T + bias)
         e = np.exp(logits - logits.max(1, keepdims=True))
         p = e / e.sum(1, keepdims=True)
         out = np.zeros((len(emb), len(cat.CATEGORIES)), np.float32)
@@ -97,14 +99,14 @@ class Classifier:
 
     @staticmethod
     def speed_prior(speed: float | None) -> dict:
-        """Voetganger, fietser en brommer verschillen sterk in snelheid (in lichaamslengtes per seconde)."""
+        """Een voetganger is veel trager dan een fietser of brommer (snelheid in lichaamslengtes per seconde)."""
         if speed is None:
             return {}
-        if speed < 1.2:
+        if speed < 0.7:
             return {cat.VOETGANGER: 3.0, cat.FIETS: 0.7, cat.BROMFIETS: 0.2, cat.MOTOR: 0.2}
-        if speed < 4.5:
-            return {cat.FIETS: 3.0, cat.VOETGANGER: 0.3 if speed < 2 else 0.1, cat.BROMFIETS: 0.8, cat.MOTOR: 0.5}
-        return {cat.BROMFIETS: 2.5, cat.MOTOR: 2.5, cat.FIETS: 0.6, cat.VOETGANGER: 0.05}
+        if speed > 1.5:
+            return {cat.VOETGANGER: 0.1}
+        return {}
 
     def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None):
         """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel."""

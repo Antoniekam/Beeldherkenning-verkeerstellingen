@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .categories import BROMFIETS, CATEGORIES, MOTOR
 from .counting import Counter
 from .detector import Detector
 from .project import Project
@@ -75,8 +76,9 @@ def categorize(project: Project, classifier, on_progress=None):
         e.confidence = round(float(p[order[0]]), 3)
         e.reasons = [r for r in e.reasons if r == "maar één tellijn gekruist"]
         if e.confidence < thr:
-            from .categories import CATEGORIES
             e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
+        elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
+            e.reasons.append("motor of brom-/snorfiets")
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
@@ -164,6 +166,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     cap.release()
     for t in tracker.flush():
         close(t)
+    project.events = [e for e in project.events if e.id not in counter.dropped]
     project.events.sort(key=lambda e: e.frame)
     for i, e in enumerate(project.events, 1):
         e.id = i

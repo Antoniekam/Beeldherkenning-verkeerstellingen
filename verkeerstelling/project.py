@@ -26,7 +26,7 @@ def parse_start_from_filename(name: str, year: int | None = None) -> datetime | 
 class Settings:
     model: str = "yolox_s"
     confidence: float = 0.25
-    doubt_threshold: float = 0.6
+    doubt_threshold: float = 0.7
     frame_stride: int = 0          # 0 = automatisch (ongeveer 10 analyses per seconde)
     interval_min: int = 15
     junction: bool = False         # kruispunt: stroom = van lijn naar lijn

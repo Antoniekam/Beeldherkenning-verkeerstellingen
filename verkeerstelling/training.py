@@ -18,12 +18,15 @@ def training_dir() -> Path:
 
 
 def load_examples():
-    """Alle beoordeelde voorbeelden: (embeddings, categorieën)."""
-    f = training_dir() / "voorbeelden.npz"
-    if not f.exists():
-        return np.zeros((0, 512), np.float32), []
-    d = np.load(f, allow_pickle=False)
-    return d["emb"], [str(x) for x in d["label"]]
+    """Alle voorbeelden: de meegeleverde startkennis plus wat de gebruiker zelf heeft beoordeeld."""
+    base = Path(__file__).with_name("voorbeelden_basis.npz")
+    emb, labels = np.zeros((0, 512), np.float32), []
+    for f in (base, training_dir() / "voorbeelden.npz"):
+        if f.exists():
+            d = np.load(f, allow_pickle=False)
+            emb = np.vstack([emb, d["emb"].astype(np.float32)])
+            labels += [str(x) for x in d["label"]]
+    return emb, labels
 
 
 def _store_example(project: Project, ev, key: str, label: str) -> None:

@@ -86,6 +86,8 @@ class Counter:
         self.crossings: dict[int, list] = defaultdict(list)   # track_id -> [(frame, lijn, richting, box)]
         self._car_areas: list[float] = []
         self._next_event = 1
+        self._recent: list = []            # (telling, {frame: kader}) van de laatst afgesloten voertuigen
+        self.dropped: set[int] = set()     # tellingen die een dubbeltelling van hetzelfde voertuig bleken
 
     def observe(self, track, frame_idx: int):
         """Kijkt of de laatste beweging van een track een tellijn kruist. Geeft nieuwe kruisingen terug."""
@@ -158,4 +160,43 @@ class Counter:
             speed=track_speed(track, fps),
         )
         self._next_event += 1
+        boxes = {f: b for f, b, _, _ in track.history}
+        dup = self._find_duplicate(ev, boxes, fps)
+        if dup is not None:
+            other, other_boxes = dup
+            if self._size(boxes) > self._size(other_boxes):
+                self.dropped.add(other.id)          # het nieuwe spoor is het hele voertuig, het oude een deel
+                self._recent = [r for r in self._recent if r[0] is not other]
+            else:
+                return None
+        self._recent = (self._recent + [(ev, boxes)])[-80:]
         return ev
+
+    @staticmethod
+    def _size(boxes: dict) -> float:
+        return float(np.median([(b[2] - b[0]) * (b[3] - b[1]) for b in boxes.values()]))
+
+    def _find_duplicate(self, ev: Event, boxes: dict, fps: float):
+        """Zoekt een eerder geteld spoor dat hetzelfde voertuig is: het ene kader ligt geregeld in het andere
+        en ze staan op dezelfde plek op de weg. Komt voor bij deels afgedekte of zeer lange voertuigen."""
+        for other, ob in reversed(self._recent):
+            if other.stream != ev.stream or abs(other.frame - ev.frame) > 2.5 * fps:
+                continue
+            common = [f for f in boxes if f in ob]
+            if len(common) < 3:
+                continue
+            hits = 0
+            for f in common:
+                a, b = boxes[f], ob[f]
+                iw = min(a[2], b[2]) - max(a[0], b[0])
+                ih = min(a[3], b[3]) - max(a[1], b[1])
+                if iw <= 0 or ih <= 0:
+                    continue
+                small = a if (a[2] - a[0]) * (a[3] - a[1]) < (b[2] - b[0]) * (b[3] - b[1]) else b
+                inside = iw * ih / ((small[2] - small[0]) * (small[3] - small[1]) + 1e-9)
+                pa, pb = anchor(a), anchor(b)
+                near = np.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 0.3 * max(small[2] - small[0], small[3] - small[1])
+                hits += inside > 0.7 and near
+            if hits >= 3 and hits >= 0.2 * len(common):
+                return other, ob
+        return None
