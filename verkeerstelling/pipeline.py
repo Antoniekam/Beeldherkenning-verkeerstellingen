@@ -27,8 +27,13 @@ class Progress:
 LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 102, 204), (204, 204, 0)]
 
 
-def auto_stride(fps: float) -> int:
-    return max(1, round(fps / 10.0))
+def auto_stride(fps: float, night: bool = False) -> int:
+    """Hoeveel beelden per analyse. Gemeten op handtellingen van acht camera's: bij elk derde beeld raakt de
+    tracker overdag op sommige camera's snelle of verre voertuigen kwijt (tot 7% gemist in één stroom), bij elk
+    beeld niet. Daarom overdag elk beeld tot 30 beelden per seconde; alleen sneller materiaal (50/60) om en om.
+    In het donker werkt ongeveer 10 analyses per seconde juist beter: bij elk beeld krijgt elke flikkering van
+    koplampgloed een eigen spoor en loopt het aantal dubbeltellingen op (handtelling nacht: 4 tegen 20)."""
+    return max(1, round(fps / (10.0 if night else 30.0)))
 
 
 def save_snapshot(frame, box, path, pad: float = 0.6, size: int = 480):
@@ -95,6 +100,7 @@ DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven 
 # (handtelling nacht: YOLOX-S 96%, YOLOX-M 100%). Daarom wordt daar automatisch minstens YOLOX-M gebruikt.
 NIGHT_MODEL = "yolox_m"
 TOO_LIGHT_FOR_NIGHT = {"yolox_s"}
+NIGHT_SHARE = 0.2       # vanaf dit aandeel donkere steekproefbeelden geldt de opname als nachtopname
 
 
 def dark_share(video: str, samples: int = 12) -> float:
@@ -117,7 +123,7 @@ def dark_share(video: str, samples: int = 12) -> float:
 def model_for(project: Project) -> str:
     """Het model dat echt gebruikt wordt: bij (deels) nachtbeeld minstens YOLOX-M, anders de instelling."""
     model = project.settings.model
-    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= 0.2:
+    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= NIGHT_SHARE:
         return NIGHT_MODEL
     return model
 
@@ -181,6 +187,10 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         if (idx // stride) % 50 == 0:
             # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen.
             counter.dark = float(np.median(frame[::8, ::8])) < DARK_LEVEL
+            if not s.frame_stride:
+                # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
+                stride = auto_stride(fps, counter.dark)
+                tracker.max_missed = max(8, int(1.5 * fps / stride))
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
         fh, fw = frame.shape[:2]
         for t in tracks:

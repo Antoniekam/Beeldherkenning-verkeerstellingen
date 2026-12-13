@@ -1,13 +1,14 @@
 """Vergelijkt tellingen met de handtelling: gemist, dubbel, vals, verkeerde richting, per stroom."""
 import json, collections
 from common import *
-from gtbuild import to_rows
+from gtbuild import to_rows, fsc
 
 def evaluate(frag, events, df=25, dt=0.3, verbose=False, rows=None):
     import numpy as np
     import gtstore
+    df = fsc(frag, df)
     G = dict(vehicles=gtstore.rows(frag), ignore=gtstore.rows(frag, 'ignore')); rows = rows if rows is not None else to_rows(frag, events)
-    n = np.load(f"{GT}/{frag}_{LINES[frag][0][0]}.npy", mmap_mode='r').shape[1]; edge = 15
+    n = np.load(f"{GT}/{frag}_{LINES[frag][0][0]}.npy", mmap_mode='r').shape[1]; edge = fsc(frag, 15)
     # Passages op de rand van het fragment tellen niet mee, ook niet als fout.
     allgt = [dict(g, ign=(g['frame'] < edge or g['frame'] > n - edge)) for g in G['vehicles']] + [dict(g, ign=True, dir='') for g in G.get('ignore', [])]
     cand = []

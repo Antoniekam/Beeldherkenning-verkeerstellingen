@@ -9,7 +9,7 @@ def prep(frag, variants=None, sc=3, per=3, drawit=True, **kw):
     pend = gtstore.pending(frag, cl); pid = {c['id'] for c in pend}
     print(frag, len(cl), 'kandidaten,', len(pend), 'nog te beslissen')
     for c in pend:
-        nb = [(q['id'], q['frame'] - c['frame'], round(q['t'] - c['t'], 2)) for q in cl if q['line'] == c['line'] and q['id'] != c['id'] and abs(q['frame'] - c['frame']) <= 30 and abs(q['t'] - c['t']) <= 0.25]
+        nb = [(q['id'], q['frame'] - c['frame'], round(q['t'] - c['t'], 2)) for q in cl if q['line'] == c['line'] and q['id'] != c['id'] and abs(q['frame'] - c['frame']) <= fsc(frag, 30) and abs(q['t'] - c['t']) <= 0.25]
         print(' ', c['id'], c['line'], c['dir'], c['frame'], c['t'], 'kl', c['cls'], ','.join(c['in']), '| buren', nb)
     for c in cl: c['status'] = None if c['id'] in pid else 'gt'
     if drawit: print('\n'.join(draw(frag, [c for c in cl if c['id'] in pid] + [dict(r, id='', status='gt', **{'in': []}) for r in gtstore.rows(frag)], 0, f'{GT}/u_{frag}', sc=sc, per=per)))

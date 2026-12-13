@@ -9,8 +9,12 @@ import json, sys, collections, tempfile, os, numpy as np
 from sklearn.ensemble import GradientBoostingClassifier
 from common import *; from runcount import count; from evalgt import evaluate; from gtbuild import to_rows
 from verkeerstelling import zelfde
-DAY = ['s61', 's27d', 's6mm', 's28', 's76', 'h61', 'h27', 'h28', 'h6mm']; cam = lambda f: f[1:]
-dflt = lambda f: 2 if '6mm' in f else 3
+# Trainingsfragmenten. De controlestukken c10b, dccb en d26b (zelfde camera's, later tijdvak) blijven erbuiten.
+DAY = ['s61', 's27d', 's6mm', 's28', 's76', 'h61', 'h27', 'h28', 'h6mm', 'c10a', 'dcca', 'd26a', 'f01a']
+HOLD = ['c10b', 'dccb', 'd26b']
+cam = lambda f: f[1:].rstrip('d') if f[0] in 'sh' else f[:3]        # fragment -> camera
+STR = lambda f: (1, 2) if f.startswith('c10') else (1, 2, 3)          # paren verzamelen bij deze analyse-instellingen
+dflt = lambda f: 1                                                    # meten met de standaard van de app: elk beeld
 
 def pairs(frag, st):
     log = []; ev = count(frag, stride=st, counter_kw=dict(pair_model=None, pair_log=log)); rows = to_rows(frag, ev)
@@ -19,7 +23,7 @@ def pairs(frag, st):
     return [dict(f, frag=frag, st=st, a=a, b=b, ba=a in bad, bb=b in bad) for a, b, f in log if a in ids and b in ids]
 
 def dataset():
-    P = [p for f in DAY for st in (1, 2, 3) for p in pairs(f, st)]
+    P = [p for f in DAY for st in STR(f) for p in pairs(f, st)]
     best = {}
     for k, p in enumerate(P):
         if p['ba'] != p['bb']:
@@ -49,7 +53,7 @@ def measure(model_for, frags=DAY, strides=None):
     return tot, per
 
 if __name__ == '__main__':
-    X, y, C = dataset(); print(len(y), 'paren', int(y.sum()), 'positief', flush=True)
+    X, y, C = dataset(); print(len(y), 'paren', int(y.sum()), 'positief', {c: int(y[C == c].sum()) for c in sorted(set(C))}, flush=True)
     print('zonder model', dict(measure(lambda f: None)[0]), flush=True)
     tmp = tempfile.mkdtemp(); M = {}
     for c in sorted({cam(f) for f in DAY}):
@@ -59,3 +63,4 @@ if __name__ == '__main__':
     m = fit(X, y); export(m, out); full = zelfde.SameVehicleModel(out)
     assert abs(full.probability(dict(zip(zelfde.FEATURES, X[0]))) - m.predict_proba(X[:1])[0, 1]) < 1e-6
     print('eindmodel (alle camera\'s in de training)', dict(measure(lambda f: full)[0]), os.path.getsize(out) // 1024, 'kB')
+    print('controlestukken (niet in de training)', dict(measure(lambda f: full, frags=HOLD)[0]), flush=True)

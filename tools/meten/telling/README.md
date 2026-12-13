@@ -3,7 +3,90 @@
 Hiermee is gemeten hoeveel voertuigen het programma telt ten opzichte van een handtelling.
 De handtellingen staan in `handtelling/GT_<fragment>.json` (per voertuig: tellijn, beeldnummer, plek op de lijn, rijrichting).
 
-## Uitkomst (13 december 2026, standaardinstelling, model YOLOX-S)
+## Uitkomst (13 december 2026, avond, met de nieuwe camera's)
+
+Er zijn handtellingen bijgekomen van vier nieuwe camera's: de A1 (10 beelden per seconde), de A15 (schuin op twee
+rijbanen), camera 26 (zwart-wit, 720p) en een fietspad met de weg ernaast in de regen. Van drie daarvan is een tweede
+stuk uit een later tijdvak apart gehouden als controle: daarop is niets getraind of afgesteld.
+
+| Beelden | Voertuigen | Geteld | Dubbel of vals |
+|---|---|---|---|
+| Controlestukken A1, A15, camera 26 (niet in de training) | 779 | 777 (99,7%) | 4 (0,5%) |
+| Alle 13 dagfragmenten waarop getraind en afgesteld is (9 camera's) | 2.507 | 2.503 (99,8%) | 41 (1,6%) |
+| Nacht (`s27n`, YOLOX-M, ca. 10 analyses per seconde) | 54 | 54 (100%) | 5 (9,3%) |
+
+Controlestukken per stroom:
+
+| Fragment | Stroom | Voertuigen | Geteld | Dubbel of vals |
+|---|---|---|---|---|
+| c10b | L (heen) | 156 | 155 (99,4%) | 1 (0,6%) |
+| c10b | R (terug) | 115 | 115 (100,0%) | 0 (0,0%) |
+| dccb | A (terug) | 193 | 193 (100,0%) | 1 (0,5%) |
+| dccb | B (heen) | 199 | 198 (99,5%) | 0 (0,0%) |
+| d26b | N (heen) | 63 | 63 (100,0%) | 2 (3,2%) |
+| d26b | V (heen) | 53 | 53 (100,0%) | 0 (0,0%) |
+
+De twee dubbelen op `d26b` lijn N zijn een tweede kadertje op de neus van een witte auto. Eén ding is niet blind
+gemeten: op `d26b` werden eerst twee auto's die 1,7 s na elkaar reden als één geteld (zie hieronder). Die fout is
+hersteld nadat hij op dit stuk was gevonden; de 53 van 53 op lijn V is dus gemeten ná het herstel.
+
+### Wat de nieuwe camera's lieten zien
+
+- **Elk derde beeld analyseren is te weinig.** De oude standaard (ongeveer 10 analyses per seconde) miste op de nieuwe
+  camera's voertuigen omdat de tracker ze tussen twee analyses kwijtraakte: camera 26 lijn N 92,5% bij elk 3e beeld,
+  97,5% bij elk 2e en 100% bij elk beeld; A15 verre rijbaan ongeveer 95% bij elk 3e beeld. De app analyseert daarom
+  overdag nu standaard elk beeld (tot 30 beelden per seconde; daarboven om en om). Dat kost twee tot drie keer zoveel
+  rekentijd. Wie haast heeft kan "Elk 2e beeld" of hoger kiezen, maar mist dan meer.
+- **In het donker is het andersom.** Bij elk beeld krijgt elke flikkering van koplampgloed een eigen spoor: 20 dubbel
+  op 54 tegen 4 bij 10 analyses per seconde. De app schakelt daarom zelf: licht beeld elk beeld, donker beeld ongeveer
+  10 analyses per seconde (`pipeline.auto_stride`).
+- **Het eerste samenvoegmodel voegde op de A15 vrachtwagens naast elkaar samen** (6 van de 15 samenvoegingen fout,
+  dus 6 gemiste voertuigen). Het model is opnieuw getraind op 13 fragmenten van 9 camera's (167 dubbele paren).
+- **Drie fouten in de teller hersteld:** een crash bij een spoor met een leeg stuk, een trage berekening (20 keer
+  sneller), en kader-in-kader dat ook telde als een spoor ver weg bleef hangen en daar later samenviel met de volgende
+  auto (nu moet de overlap minstens één keer binnen 0,8 s rond de twee kruisingen vallen).
+
+### Waar de lat van 2% dubbel per stroom niet gehaald is
+
+Geteld is overal 98% of meer, behalve op twee kleine stromen die al bekend waren (`s28` AF 28 van 29, `h6mm` A 64 van
+66; zie "Gemist" hieronder). Dubbel ligt per stroom op hooguit 2%, behalve:
+
+| Fragment | Stroom | Voertuigen | Geteld | Dubbel of vals |
+|---|---|---|---|---|
+| s61 | R (terug) | 155 | 154 (99,4%) | 9 (5,8%) |
+| s6mm | B (terug) | 185 | 185 (100,0%) | 4 (2,2%) |
+| s28 | NW (heen) | 46 | 46 (100,0%) | 1 (2,2%) |
+| h27 | A (terug) | 18 | 18 (100,0%) | 1 (5,6%) |
+| h28 | AF (terug) | 21 | 21 (100,0%) | 1 (4,8%) |
+| h28 | NW (heen) | 29 | 29 (100,0%) | 1 (3,4%) |
+| h28 | ZO (heen) | 28 | 28 (100,0%) | 1 (3,6%) |
+| h6mm | B (terug) | 93 | 93 (100,0%) | 2 (2,2%) |
+| d26a | N (heen) | 80 | 80 (100,0%) | 2 (2,5%) |
+| d26a | V (terug) | 0 | n.v.t. | 1 valse telling (auto op een autotransporter in de andere rijbaan) |
+| f01a | F (heen) | 25 | 25 (100,0%) | 3 (12,0%) |
+| d26b | N (heen) | 63 | 63 (100,0%) | 2 (3,2%) |
+| s27n | A (heen) | 26 | 26 (100,0%) | 4 (15,4%) |
+| s27n | A (terug) | 28 | 28 (100,0%) | 1 (3,6%) |
+
+Wat daarachter zit:
+
+- `s61` lijn R: vier van de negen komen van één uitzonderlijk transport dat binnen een seconde voorbijkomt (een
+  dieplader met kraan in drie kaders en een busje met een auto op de aanhanger in drie kaders).
+- Fietspad: een bakfiets wordt als motor gezien en de berijder als losse voetganger; die twee kaders liggen niet in
+  elkaar en worden niet samengevoegd (3 dubbel op 26 fietsers). Gewone fietsers met berijder gaan goed (26 van 26
+  samenvoegingen terecht).
+- Kleine stromen (minder dan 50 voertuigen): één dubbeltelling is daar al meer dan 2%.
+- Nacht: koplampgloed in een langzaam rijdende rij, onveranderd sinds de eerdere meting.
+
+Plaats en beweging van twee sporen zijn het plafond: op een camera die niet in de training zat haalt het model, welk
+soort model ook (gradient boosting, bos, logistisch), ongeveer een derde van de dubbelen eruit. Op camera's die wel in
+de training zitten is dat ruim de helft. Geprobeerd en niet ingebouwd: de detector opnieuw laten kijken op de uitsnede
+van beide sporen samen (ziet hij één voertuig of twee?) gaf buiten de training een kleine winst (24 tegen 19 van 52
+dubbelen herkend bij hooguit twee fouten) tegen flink meer rekentijd; YOLOX-M op de A15 (even veel gemist); gebroken
+sporen over de lijn heen aan elkaar zetten (wint er één, kost er één); extra kenmerken voor het model; de drempel van
+97% verlagen (elke dubbeltelling minder kostte op de controlestukken een gemist voertuig).
+
+## Eerdere meting (13 december 2026, middag, toen nog elk 3e beeld, model YOLOX-S)
 
 | Beelden | Voertuigen | Geteld | Gemist | Dubbel | Vals |
 |---|---|---|---|---|---|
@@ -82,6 +165,10 @@ Uitgeknipt met `ffmpeg -ss <start> -t <duur> -i <clip> -c copy <werkmap>/frag/<n
 | h28 | 28-0318172239-285 | 300 | 90 |
 | h27 | 27-1110074805-152 | 60 | 120 |
 | h6mm | 6mm_aquaduct_test | 0 | 55 |
+| c10a / c10b | 10-0310_145050-3 | 0 / 165 | 165 |
+| dcca / dccb | DCC2 TEST Daglicht 26-8 | 0 / 250 | 170 |
+| d26a / d26b | 26-1124130800 | 60 / 900 | 180 |
+| f01a | 0101210522 | 0 | 200 |
 
 De tellijnen per fragment staan in `common.py`.
 
@@ -90,7 +177,8 @@ De tellijnen per fragment staan in `common.py`.
     set METEN_WERKMAP=D:\meetwerk          (map met frag\, cache\ en gt\)
     python slit.py s61                     tijd-plak-beeld per tellijn (nodig voor de lengte van het fragment)
     python detcache.py s61 yolox_s         detecties per beeld opslaan (duurt het langst)
-    python eindmeting.py                   tabel met geteld, gemist, dubbel en vals per stroom
+    python eindmeting.py                   tabel met geteld, gemist, dubbel en vals per stroom (fragmenten van de eerdere meting)
+    python eindmeting2.py                  alle fragmenten met de standaard van de app, training en controle apart
     python mergeview.py s61                plaatjes van elke samenvoeging (geel = weggevallen, groen = gebleven)
     python train_zelfde.py                 samenvoegmodel opnieuw trainen en per camera toetsen (vraagt scikit-learn)
 
@@ -102,3 +190,9 @@ Omdat de detecties zijn opgeslagen, meet je een wijziging aan de tracker of de t
 2. `python gtprep.py <fragment>` zet de tellingen van drie varianten (elk beeld, elk 2e, elk 3e) als stippen op het
    tijd-plak-beeld. Elk voertuig is daarin een vlek; een vlek zonder stip (rood kader) is door geen variant geteld.
 3. Bekijk twijfelgevallen met `look.py` (videobeelden met spoorkaders) en leg de beslissing vast met `gtstore.decide`.
+
+Sneller, en zo zijn de handtellingen van de nieuwe camera's gemaakt (`gtbase.py`): neem de telling op elk beeld als
+basis en kijk met het oog na (a) alle samenvoegingen, (b) paren waar het model twijfelt (kans vanaf 10%), (c) paren die
+vlak na elkaar op bijna dezelfde plek kruisen en (d) tellingen die alleen een andere instelling ziet. `frv.py` en
+`evview.py` maken de plaatjes. Let op: dubbelen met een lage modelkans (een tweede kadertje op dezelfde auto) vind je
+alleen via (c).

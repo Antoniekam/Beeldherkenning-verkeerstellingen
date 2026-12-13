@@ -2,6 +2,10 @@
 import sys, json, collections, numpy as np, cv2
 from runcount import *; from suspects import blobs; from sheets import stack
 
+def fsc(frag, df):
+    """Beeldvenster omrekenen voor opnamen met weinig beelden per seconde."""
+    fps = FPS.get(frag, 30.0); return df if fps >= 20 else max(3, round(df * fps / 30))
+
 def to_rows(frag, events):
     rows = []
     for e in events:
@@ -25,7 +29,7 @@ def union(frag, variants):
     """variants: {naam: rijen}. Geeft clusters met per cluster de varianten die hem hebben."""
     clusters = []
     for name, rows in variants.items():
-        m = dict((i, j) for i, j in match(rows, clusters))
+        m = dict((i, j) for i, j in match(rows, clusters, df=fsc(frag, 20)))
         for i, r in enumerate(rows):
             if i in m: clusters[m[i]]['in'].append(name)
             else: clusters.append(dict(r, **{'in': [name]}))

@@ -26,19 +26,20 @@ def _area(b) -> float:
 
 def _perp(points, line) -> np.ndarray:
     """Afstand van punten tot een gebroken lijn; punten die er ver voor of achter liggen tellen niet mee."""
-    out = []
-    for q in points:
-        best = np.inf
-        for a, b in zip(line[:-1], line[1:]):
-            d = b - a
-            length = float(d @ d)
-            if length < 1:
-                continue
-            u = float((q - a) @ d) / length
-            if -0.5 <= u <= 1.5:
-                best = min(best, abs(d[0] * (q - a)[1] - d[1] * (q - a)[0]) / np.sqrt(length))
-        out.append(best)
-    out = np.array(out)
+    points, line = np.asarray(points, float), np.asarray(line, float)
+    if len(points) == 0 or len(line) < 2:
+        return np.zeros(0)
+    a, d = line[:-1], line[1:] - line[:-1]
+    length = (d * d).sum(1)
+    keep = length >= 1
+    a, d, length = a[keep], d[keep], length[keep]
+    if len(a) == 0:
+        return np.zeros(0)
+    rel = points[:, None, :] - a[None, :, :]                       # (punten, stukken, 2)
+    u = (rel * d[None]).sum(2) / length[None]
+    dist = np.abs(d[None, :, 0] * rel[:, :, 1] - d[None, :, 1] * rel[:, :, 0]) / np.sqrt(length)[None]
+    dist = np.where((u >= -0.5) & (u <= 1.5), dist, np.inf)
+    out = dist.min(1)
     return out[np.isfinite(out)]
 
 

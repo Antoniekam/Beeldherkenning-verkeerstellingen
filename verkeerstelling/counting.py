@@ -118,6 +118,7 @@ class _Part:
 class Counter:
     DARK_OVERLAP = 0.2
     DARK_SHORT = 1.5
+    DUP_AROUND = 0.8      # kader-in-kader telt alleen binnen zoveel seconden rond de twee kruisingen (None = altijd)
     SAME_SURE = 0.97      # kans vanaf waar twee sporen als één voertuig tellen (bij twijfel: niet samenvoegen)
     OVERLAP_MIN = 0.2     # kaders die elkaar nooit verder dan dit overlappen: 'rijdt er alleen achteraan'
     SAME_MAYBE = 0.5      # kans vanaf waar de telling wel blijft staan, maar ter controle wordt aangeboden
@@ -257,7 +258,8 @@ class Counter:
                 end += 1
             lo = cuts[start]
             hi = cuts[end] if end < len(groups) else len(h)
-            if lo == 0 and hi == len(h):
+            if (lo == 0 and hi == len(h)) or hi - lo < 2:
+                # Ook als het stuk leeg zou zijn (twee kruisingen op hetzelfde beeld): het hele spoor gebruiken.
                 out.append((track, group))
             else:
                 part = _Part(track.id, h[lo:hi])
@@ -475,6 +477,13 @@ class Counter:
             if other is ev or other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > 2.5 * fps:
                 continue
             common = [f for f in boxes if f in ob]
+            # Minstens één keer moet het kader-in-kader vallen rond het moment dat de twee de lijn kruisten. Een spoor dat ver weg
+            # blijft hangen nadat zijn auto uit beeld is, valt daar later samen met de volgende auto; dat zijn
+            # twee voertuigen, geen dubbeltelling.
+            lo, hi = -1e18, 1e18
+            if self.DUP_AROUND is not None:
+                lo = min(other.frame, ev.frame) - self.DUP_AROUND * fps
+                hi = max(other.frame, ev.frame) + self.DUP_AROUND * fps
             if len(common) < 3:
                 continue
             if self.dark and other.stream == ev.stream and abs(other.frame - ev.frame) <= 0.6 * fps \
@@ -486,7 +495,7 @@ class Counter:
                 if DOUBLE_HINT not in ev.reasons:
                     ev.reasons.append(DOUBLE_HINT)
                     ev.doubt = True
-            hits = 0
+            hits = around = 0
             ratios = []
             for f in common:
                 a, b = boxes[f], ob[f]
@@ -500,12 +509,14 @@ class Counter:
                 inside = iw * ih / ((small[2] - small[0]) * (small[3] - small[1]) + 1e-9)
                 pa, pb = anchor(a), anchor(b)
                 near = np.hypot(pa[0] - pb[0], pa[1] - pb[1]) < 0.4 * max(small[2] - small[0], small[3] - small[1])
-                hits += inside > 0.7 and near
+                hit = inside > 0.7 and near
+                hits += hit
+                around += hit and lo <= f <= hi
             # Streng: een auto die naast of voor een vrachtwagen rijdt ligt ook vaak in diens kader. Zo'n auto
             # weggooien is een gemist voertuig, en dat is erger dan een dubbeltelling. Daarom moet het kleine
             # kader het grootste deel van de tijd op dezelfde plek staan, en bij een groot verschil in grootte
             # (auto tegenover vrachtwagen) nog vaker.
             need = 0.6 if float(np.median(ratios)) < 0.3 else 0.4
-            if hits >= 3 and hits >= need * len(common):
+            if hits >= 3 and hits >= need * len(common) and around >= 1:
                 return other, ob, other_travel
         return None

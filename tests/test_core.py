@@ -199,3 +199,9 @@ def test_koplampgloed_voor_de_auto_wordt_in_het_donker_niet_apart_geteld():
     """De gloed ligt vlak vóór de auto (kaders raken elkaar) en kruist de lijn een fractie eerder."""
     glare = lambda f, y: [155, y, 225, y + 45] if 6 <= f <= 22 else None
     assert len(_two_boxes(glare, dark=True)) == 1
+
+
+def test_auto_stride_dag_elk_beeld_nacht_tien_per_seconde():
+    from verkeerstelling.pipeline import auto_stride
+    assert [auto_stride(f) for f in (10, 25, 30, 50, 60)] == [1, 1, 1, 2, 2]
+    assert [auto_stride(f, True) for f in (10, 25, 30, 50)] == [1, 2, 3, 5]

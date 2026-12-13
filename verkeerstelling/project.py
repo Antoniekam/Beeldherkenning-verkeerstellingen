@@ -27,7 +27,7 @@ class Settings:
     model: str = "yolox_s"
     confidence: float = 0.25
     doubt_threshold: float = 0.7
-    frame_stride: int = 0          # 0 = automatisch (ongeveer 10 analyses per seconde)
+    frame_stride: int = 0          # 0 = automatisch (overdag elk beeld, nacht ca. 10 analyses/s)
     interval_min: int = 15
     junction: bool = False         # kruispunt: stroom = van lijn naar lijn
     motorway: bool = False         # autosnelweg: er rijden geen fietsers, brommers of voetgangers
