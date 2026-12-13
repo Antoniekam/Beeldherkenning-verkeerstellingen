@@ -428,6 +428,10 @@ class MainWindow(QMainWindow):
         self.junction.setToolTip("Teken een lijn op elke arm van het kruispunt. Een voertuig dat lijn A en daarna "
                                  "lijn B kruist telt als stroom ‘A → B’.")
         gl.addWidget(self.junction)
+        self.motorway = QCheckBox("Autosnelweg: geen fietsers, brommers en voetgangers")
+        self.motorway.setToolTip("Aanvinken bij een weg waar alleen snelverkeer rijdt. Een tweewieler telt dan "
+                                 "altijd als motor, nooit als brommer of fiets.")
+        gl.addWidget(self.motorway)
         right.addWidget(g)
 
         g2 = QGroupBox("Opname")
@@ -505,6 +509,7 @@ class MainWindow(QMainWindow):
         s = p.settings
         s.model, s.frame_stride = self.model.currentData(), self.stride.currentData()
         s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
+        s.motorway = self.motorway.isChecked()
         s.doubt_threshold = self.doubt.value() / 100
         p.start = self.start_edit.dateTime().toPython().isoformat()
         if p.lines or p.file.exists():
@@ -533,6 +538,7 @@ class MainWindow(QMainWindow):
         self.canvas.set_frame(frame)
         self.canvas.lines = p.lines
         self.junction.setChecked(p.settings.junction)
+        self.motorway.setChecked(p.settings.motorway)
         self.model.setCurrentIndex(max(0, self.model.findData(p.settings.model)))
         self.stride.setCurrentIndex(max(0, self.stride.findData(p.settings.frame_stride)))
         self.interval.setCurrentIndex(max(0, self.interval.findData(p.settings.interval_min)))

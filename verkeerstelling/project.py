@@ -30,6 +30,7 @@ class Settings:
     frame_stride: int = 0          # 0 = automatisch (ongeveer 10 analyses per seconde)
     interval_min: int = 15
     junction: bool = False         # kruispunt: stroom = van lijn naar lijn
+    motorway: bool = False         # autosnelweg: er rijden geen fietsers, brommers of voetgangers
 
 
 @dataclass

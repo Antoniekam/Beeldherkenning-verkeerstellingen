@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .categories import BROMFIETS, CATEGORIES, MOTOR
+from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
 from .counting import Counter
 from .detector import Detector
 from .project import Project
@@ -71,7 +71,8 @@ def categorize(project: Project, classifier, on_progress=None):
     if not events:
         return
     emb = np.concatenate(embs)
-    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events])
+    exclude = (FIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
+    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
