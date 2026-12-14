@@ -69,6 +69,44 @@ def test_een_onderbroken_lijn_is_te_weinig_en_dwarsafstand_doet_er_niet_toe():
     assert abs(abs(w[1, 1] - w[0, 1]) - 60) < 0.6
 
 
+def _groothoek_beeld(lam):
+    """Tweestrooksweg met groothoeklens: 9-3-middenstreep op x = 0, kantstrepen op +-3,1 m (opgegeven als +-3)."""
+    W, Hh = 1280, 720
+    Hc = S._cam_H([520.0, -1.0, 6.0, np.radians(-20), np.radians(22), 0.0, -6.0], [W, Hh])
+    Hc /= Hc[2, 2]
+
+    def naar(pts):
+        p = np.c_[np.asarray(pts, float), np.ones(len(pts))] @ Hc.T
+        return S._krom(p[:, :2] / p[:, 2:3], lam, [W, Hh])
+
+    def vlak(x0, x1, y0, y1, n=30):
+        ys = np.linspace(y0, y1, n)
+        return naar(np.r_[np.c_[np.full(n, x0), ys], np.c_[np.full(n, x1), ys[::-1]]])
+
+    img = np.full((Hh, W), 90, np.uint8)
+    for k in range(12):
+        cv2.fillPoly(img, [np.round(vlak(-.07, .07, 12 * k, 12 * k + 9) * 8).astype(np.int32)], 235, cv2.LINE_AA, shift=3)
+    for x in (-3.1, 3.1):
+        cv2.fillPoly(img, [np.round(vlak(x - .07, x + .07, 0, 140, 200) * 8).astype(np.int32)], 235, cv2.LINE_AA, shift=3)
+    return img, naar
+
+
+@pytest.mark.parametrize("lam", [-0.3, 0.0])
+def test_groothoeklens_met_een_middenstreep_en_kantstrepen(lam):
+    img, naar = _groothoek_beeld(lam)
+    lijnen = []
+    for x, st, gp in ((0, 9, 3), (-3.1, 0, 0), (3.1, 0, 0)):
+        a, b = naar([(x, 1), (x, 60)])
+        lijnen.append(S.IjkLijn(tuple(a), tuple(b), float(np.sign(x) * 3), st, gp))
+    cal = S.ijk(lijnen, img)
+    if lam:
+        assert abs(cal.vervorming - lam) < 0.05
+    for x in (-1.5, 1.5):
+        w = cal.naar_wereld(naar([(x, 10), (x, 50)]))
+        assert abs(abs(w[1, 1] - w[0, 1]) - 40) < 0.4      # 1%
+    assert cal.rel_fout < 0.03
+
+
 def test_snelheid_van_een_spoor():
     cal = S.Ijking(H=np.linalg.inv(H_WORLD_TO_IMG).tolist(), y_min=0, y_max=60, x_min=0, x_max=3.5, rel_fout=0.005)
     rng = np.random.default_rng(1)
