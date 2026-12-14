@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 from collections import Counter as Tally
+import numpy as np
 from datetime import timedelta
 from pathlib import Path
 
@@ -58,6 +59,10 @@ def export_excel(project: Project, path: str | Path) -> Path:
     todo = sum(1 for e in valid if e.doubt and e.status == "auto")
     ws["A4"], ws["B4"] = "Twijfelgevallen nog te controleren", todo
     ws["A5"], ws["B5"] = "Handmatig gecorrigeerd", sum(1 for e in events if e.status in ("gecorrigeerd", "verwijderd"))
+    ws["D2"], ws["E2"] = "Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"
+    c = project.ijking
+    ws["D3"], ws["E3"] = "Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
+                                             f"±{c.rel_fout * 196:.1f}% (95%)") if c else "geen (snelheid niet gemeten)"
     _header(ws, 7, ["Stroom"] + CATEGORIES + ["Totaal"])
     tally = Tally((e.stream, e.category) for e in valid)
     streams = sorted({e.stream for e in valid})
@@ -94,13 +99,15 @@ def export_excel(project: Project, path: str | Path) -> Path:
     wi.freeze_panes = "C2"
 
     _turn_sheets(wb, project, valid)
+    if any(e.kmh is not None for e in valid):
+        _speed_sheet(wb, project, valid)
 
     wt = wb.create_sheet("Tellingen")
     _header(wt, 1, ["Nr", "Tijdstip", "Tijd in video (s)", "Stroom", "Categorie", "Categorie automatisch",
-                    "Zekerheid", "Twijfel", "Reden", "Status", "Snapshot"])
+                    "Zekerheid", "Twijfel", "Reden", "Status", "Snapshot", "Snelheid (km/h)", "Marge ± (km/h)"])
     for r, e in enumerate(events, 2):
         row = [e.id, project.clock(e), round(e.time_s, 1), e.stream, e.category, e.category_auto,
-               e.confidence, "ja" if e.doubt else "", "; ".join(e.reasons), e.status, e.snapshot]
+               e.confidence, "ja" if e.doubt else "", "; ".join(e.reasons), e.status, e.snapshot, e.kmh, e.kmh_marge]
         for c, v in enumerate(row, 1):
             wt.cell(row=r, column=c, value=v)
         if e.snapshot:
@@ -109,11 +116,11 @@ def export_excel(project: Project, path: str | Path) -> Path:
             cell.font = Font(color="0563C1", underline="single")
         fill = GONE if not e.counted else DOUBT if (e.doubt and e.status == "auto") else None
         if fill:
-            for c in range(1, 12):
+            for c in range(1, 14):
                 wt.cell(row=r, column=c).fill = fill
-    _widths(wt, [6, 20, 12, 30, 18, 20, 10, 8, 40, 14, 26])
+    _widths(wt, [6, 20, 12, 30, 18, 20, 10, 8, 40, 14, 26, 12, 12])
     wt.freeze_panes = "A2"
-    wt.auto_filter.ref = f"A1:K{max(1, len(events) + 1)}"
+    wt.auto_filter.ref = f"A1:M{max(1, len(events) + 1)}"
 
     _bundles(wb, valid)
     _classes(wb)
@@ -219,14 +226,51 @@ def _turn_sheets(wb, project: Project, valid):
     wi.auto_filter.ref = f"A1:{get_column_letter(len(CATEGORIES) + 4)}{max(1, len(keys) + 1)}"
 
 
+SPEED_BINS = list(range(0, 160, 10))
+
+
+def _speed_sheet(wb, project: Project, valid):
+    """Per stroom en categorie: aantal gemeten, gemiddelde, V50, V85 en de verdeling per 10 km/h."""
+    ws = wb.create_sheet("Snelheid", 1)
+    ws["A1"] = "Snelheid per stroom"
+    ws["A1"].font = Font(bold=True, size=14)
+    ws["A2"] = ("V85 = de snelheid die 85% van de voertuigen niet overschrijdt. Alleen voertuigen die binnen het "
+                "geijkte stuk weg zijn gevolgd hebben een snelheid. Marge per voertuig staat in het blad Tellingen.")
+    head = ["Stroom", "Categorie", "Geteld", "Met snelheid", "Gemiddeld", "V50", "V85", "Max", "Gem. marge ±"]
+    bins = [f"{a}-{a + 10}" for a in SPEED_BINS] + [f"{SPEED_BINS[-1] + 10}+"]
+    _header(ws, 4, head + bins)
+    groups: dict = {}
+    for e in valid:
+        groups.setdefault((e.stream, "Alle"), []).append(e)
+        groups.setdefault((e.stream, e.category), []).append(e)
+    r = 5
+    for (st, cat), evs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] != "Alle", kv[0][1])):
+        v = np.array([e.kmh for e in evs if e.kmh is not None])
+        m = [e.kmh_marge for e in evs if e.kmh is not None]
+        row = [st, cat, len(evs), len(v)]
+        row += ([round(float(v.mean()), 1), round(float(np.percentile(v, 50)), 1), round(float(np.percentile(v, 85)), 1),
+                 round(float(v.max()), 1), round(float(np.mean(m)), 1)] if len(v) else [None] * 5)
+        hist = np.histogram(v, bins=SPEED_BINS + [SPEED_BINS[-1] + 10, 1000])[0] if len(v) else [0] * len(bins)
+        row += [int(x) for x in hist]
+        for c, val in enumerate(row, 1):
+            cell = ws.cell(row=r, column=c, value=val)
+            if cat == "Alle":
+                cell.font = Font(bold=True)
+        r += 1
+    _widths(ws, [30, 18, 9, 12, 11, 8, 8, 8, 12] + [8] * len(bins))
+    ws.row_dimensions[4].height = 32
+    ws.freeze_panes = "C5"
+
+
 def export_csv(project: Project, path: str | Path) -> Path:
     path = Path(path)
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
         w.writerow(["nr", "tijdstip", "tijd_in_video_s", "stroom", "categorie", "categorie_automatisch",
-                    "zekerheid", "twijfel", "reden", "status", "snapshot"])
+                    "zekerheid", "twijfel", "reden", "status", "snapshot", "snelheid_kmh", "marge_kmh"])
+        num = lambda v: "" if v is None else f"{v:.1f}".replace(".", ",")
         for e in project.events:
             w.writerow([e.id, project.clock(e), f"{e.time_s:.1f}", e.stream, e.category, e.category_auto,
                         f"{e.confidence:.2f}".replace(".", ","), "ja" if e.doubt else "nee", "; ".join(e.reasons),
-                        e.status, e.snapshot])
+                        e.status, e.snapshot, num(e.kmh), num(e.kmh_marge)])
     return path

@@ -80,6 +80,8 @@ class Event:
     crop: str = ""                # scherpste uitsnede, invoer voor het categoriemodel
     votes: dict = field(default_factory=dict)   # klasse van het detectiemodel -> gewicht
     speed: float | None = None    # snelheid in kaderhoogtes per seconde (onderscheidt voetganger/fiets/brommer)
+    kmh: float | None = None      # gemeten snelheid in km/h (alleen met snelheidsijking, zie snelheid.py)
+    kmh_marge: float | None = None  # 95%-foutmarge van die meting in km/h
 
     def to_dict(self):
         return asdict(self)

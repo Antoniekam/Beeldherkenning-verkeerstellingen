@@ -26,6 +26,24 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    dubbeltelling is. De lijst springt vanzelf naar de volgende.
 5. **Exporteren.** Naar Excel (Samenvatting, Per interval, en elke telling met link naar de snapshot) of CSV.
 
+## Snelheid per voertuig
+
+Teken in het instelscherm onder "Snelheid meten" twee **ijklijnen** over onderbroken wegmarkering (op de autosnelweg
+3 m streep, 9 m gat; andere maten zijn te kiezen). De tweede lijn mag op de andere rijbaan liggen; de afstand dwars
+op de weg hoeft niet precies te kloppen, die heeft geen invloed op de snelheid. Het programma zoekt zelf de
+streepjes, controleert de uitkomst (lengte van de streepjes, periode per lijn, restfout) en weigert een ijking die
+niet klopt. Het gele raster moet daarna 6 m langs en 3,5 m dwars op de weg liggen.
+
+- Elke telling krijgt een snelheid in km/h met een **95%-marge** (meetspreiding van het spoor en onzekerheid van de
+  ijking samen). In Excel staat een blad "Snelheid" met per stroom en categorie het gemiddelde, V50, V85, maximum en
+  een verdeling per 10 km/h; in "Tellingen" en de CSV staan snelheid en marge per voertuig.
+- De snelheid wordt alleen gemeten op het geijkte stuk weg en tot ongeveer één rijbaan naast de buitenste ijklijn.
+  Teken de ijklijnen dus zo lang mogelijk. Een voertuig dat daar te kort te zien is, krijgt geen snelheid.
+- De tijd komt uit de klok die de camera in beeld zet: bij één camera bleek het bestand 25 beelden/s te zeggen
+  terwijl de camera er 30 per seconde opnam (alle snelheden zouden 17% te laag zijn). Het programma meet dat zelf.
+- Gemeten tegen een onafhankelijke referentie (176 voertuigen, A1 en A15): gemiddeld −0,4% afwijking; per rijrichting
+  tussen −1,4% en +0,5%. Zie `tools/meten/snelheid/`.
+
 ## Het programma leert van je correcties
 
 Elke beoordeling in het controlescherm wordt bewaard als voorbeeld. Bij de volgende video vergelijkt het programma
