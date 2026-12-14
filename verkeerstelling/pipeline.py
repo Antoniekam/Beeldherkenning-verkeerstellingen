@@ -7,8 +7,10 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
-from .counting import DOUBLE_HINT, Counter
+from . import nachtlicht, snelheid
+from .categories import (BAKFIETS, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, TREKKER,
+                         VOETGANGER, VRACHT, VRACHT_AANHANGER)
+from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .detector import Detector
 from .project import Project
 from .tracker import Tracker
@@ -27,8 +29,15 @@ class Progress:
 LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 102, 204), (204, 204, 0)]
 
 
-def auto_stride(fps: float) -> int:
-    return max(1, round(fps / 10.0))
+ZWAAR_SOORTEN = (VRACHT, TREKKER, OPLEGGER, VRACHT_AANHANGER, LZV)
+
+def auto_stride(fps: float, night: bool = False) -> int:
+    """Hoeveel beelden per analyse. Gemeten op handtellingen van acht camera's: bij elk derde beeld raakt de
+    tracker overdag op sommige camera's snelle of verre voertuigen kwijt (tot 7% gemist in één stroom), bij elk
+    beeld niet. Daarom overdag elk beeld tot 30 beelden per seconde; alleen sneller materiaal (50/60) om en om.
+    In het donker werkt ongeveer 10 analyses per seconde juist beter: bij elk beeld krijgt elke flikkering van
+    koplampgloed een eigen spoor en loopt het aantal dubbeltellingen op (handtelling nacht: 4 tegen 20)."""
+    return max(1, round(fps / (10.0 if night else 30.0)))
 
 
 def save_snapshot(frame, box, path, pad: float = 0.6, size: int = 480):
@@ -71,18 +80,22 @@ def categorize(project: Project, classifier, on_progress=None):
     if not events:
         return
     emb = np.concatenate(embs)
-    exclude = (FIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
+    exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT) or r.startswith("reed langs")]
+        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
-            e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
-        elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
+            e.reasons.append(f"lage zekerheid, mogelijk ook {FINE[order[1]]}")
+        elif name in (MOTOR, BROMFIETS) and p[FINE.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
             e.reasons.append("motor of brom-/snorfiets")
+        elif name in ZWAAR_SOORTEN and (name != OPLEGGER or sum(p[FINE.index(c)] for c in ZWAAR_SOORTEN if c != name) > 0.15):
+            # Gemeten: ongelede vrachtwagen, aanhangercombinatie en trekker met oplegger worden uit één uitsnede
+            # nog te vaak verwisseld. De telling klopt, de soort moet iemand bevestigen.
+            e.reasons.append("soort vrachtwagen onzeker")
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
@@ -95,6 +108,7 @@ DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven 
 # (handtelling nacht: YOLOX-S 96%, YOLOX-M 100%). Daarom wordt daar automatisch minstens YOLOX-M gebruikt.
 NIGHT_MODEL = "yolox_m"
 TOO_LIGHT_FOR_NIGHT = {"yolox_s"}
+NIGHT_SHARE = 0.2       # vanaf dit aandeel donkere steekproefbeelden geldt de opname als nachtopname
 
 
 def dark_share(video: str, samples: int = 12) -> float:
@@ -117,9 +131,37 @@ def dark_share(video: str, samples: int = 12) -> float:
 def model_for(project: Project) -> str:
     """Het model dat echt gebruikt wordt: bij (deels) nachtbeeld minstens YOLOX-M, anders de instelling."""
     model = project.settings.model
-    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= 0.2:
+    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= NIGHT_SHARE:
         return NIGHT_MODEL
     return model
+
+
+def light_events(project: Project, light, fps: float) -> list[Event]:
+    """Tellingen voor voertuigen waarvan in het donker alleen de lampen de tellijn passeerden (zie nachtlicht.py)."""
+    counted = [e for e in project.events if e.counted]
+    extra = nachtlicht.unmatched(light.finish(), counted, project.lines, fps)
+    if not extra:
+        return []
+    cap = cv2.VideoCapture(project.video)
+    events = []
+    for n, p in enumerate(extra, 1):
+        line = project.lines[p.line]
+        way, unsure = nachtlicht.direction(cap, line, p)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, p.frame)
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        box = nachtlicht.light_box(line, p, frame.shape)
+        name = f"snapshots/licht{n:06d}_{p.frame}.jpg"
+        save_snapshot(frame, box, project.folder / name)
+        reasons = [nachtlicht.LIGHT_HINT] + (["rijrichting onzeker"] if unsure else [])
+        events.append(Event(
+            id=0, track_id=-n, frame=p.frame, time_s=p.frame / fps,
+            stream=f"{line.name} ({'heen' if way > 0 else 'terug'})", category_auto=LICHT, category=LICHT,
+            confidence=0.5, doubt=True, reasons=reasons, box=[round(v, 1) for v in box], snapshot=name,
+            frame_start=p.f0, frame_end=p.f1))
+    cap.release()
+    return events
 
 
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
@@ -135,6 +177,12 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         total = min(total, max_frames)
     stride = s.frame_stride or auto_stride(fps)
     project.fps = fps
+    # Tijd: hoeveel beelden per echte seconde volgens de klok in beeld. Wijkt dat meer dan 0,5% af van het
+    # bestand, dan rekenen tijdstippen en snelheden met de klok.
+    clock, why = snelheid.klok_fps(project.video)
+    project.tijd_fps = clock if clock and abs(clock / fps - 1) > 0.005 else None
+    project.tijd_uitleg = why if clock else f"bestand: {fps:g} beelden per seconde ({why})"
+    tfps = project.time_fps
 
     detector = detector or Detector(model_for(project), conf=min(s.confidence, 0.1))
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
@@ -150,27 +198,69 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     pending: dict[tuple, str] = {}    # (track_id, frame van kruisen) -> snapshotbestand
     bucket = max(1, int(round(fps)))
 
+    turns = counter.turns is not None       # kruispunt: tellingen komen pas als de hele rit bekend is
+    kept: dict[int, tuple] = {}             # kruispunt: spoor -> (kwaliteit, beeld, bestand) van de scherpste uitsnede
+
+    def attach(ev, n, crops):
+        # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
+        own = [c for c in crops if ev.frame_start <= c[1] <= ev.frame_end]
+        if own:
+            ev.crop = f"crops/t{ev.track_id:06d}_{n}.jpg"
+            cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
+                        [cv2.IMWRITE_JPEG_QUALITY, 92])
+        project.events.append(ev)
+
     def close(track):
         crops = best.pop(track.id, {})
+        if turns:
+            # Het spoor wacht bij de teller; bewaar alleen de scherpste uitsnede, op schijf.
+            counter.finish(track, fps)
+            if crops and track.hits >= 3:
+                q, f, img = max(crops.values(), key=lambda c: c[0])
+                name = f"crops/t{track.id:06d}_0.jpg"
+                cv2.imwrite(str(project.folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                kept[track.id] = (q, f, name)
+            return
         for n, ev in enumerate(counter.finish(track, fps)):
             ev.snapshot = pending.pop((track.id, ev.frame), "")
-            # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
-            own = [c for c in crops.values() if ev.frame_start <= c[1] <= ev.frame_end]
-            if own:
-                ev.crop = f"crops/t{track.id:06d}_{n}.jpg"
-                cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
-                            [cv2.IMWRITE_JPEG_QUALITY, 92])
-            project.events.append(ev)
+            if project.ijking is not None:
+                m = snelheid.meet(track.history, project.ijking, tfps, ev.frame_start, ev.frame_end)
+                if m is not None:
+                    ev.kmh, ev.kmh_marge = m.kmh, m.marge
+            attach(ev, n, list(crops.values()))
         for key in [k for k in pending if k[0] == track.id]:
             pending.pop(key)
 
+    def settle(frame_idx, final=False):
+        """Kruispunt: haalt de tellingen op van ritten die af zijn en hangt er snapshot en uitsnede aan."""
+        for ev in counter.settle(frame_idx, fps, tracker.tracks, final):
+            ids = counter.event_tracks.get(ev.id, [ev.track_id])
+            snaps = [(abs(k[1] - ev.frame), pending[k]) for k in pending if k[0] in ids]
+            ev.snapshot = min(snaps)[1] if snaps else ""
+            own = [kept[i] for i in ids if i in kept]
+            if own:
+                ev.crop = max(own, key=lambda c: c[0])[2]
+            project.events.append(ev)
+        if final:
+            used = {e.snapshot for e in project.events} | {e.crop for e in project.events}
+            for f in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
+                if f"{f.parent.name}/{f.name}" not in used:
+                    f.unlink()
+
+    light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
     t0 = time.time()
     idx = 0
     while idx < total:
         if should_stop and should_stop():
             break
         if idx % stride:
-            if not cap.grab():
+            if light is not None and counter.dark:
+                # In het donker kijkt de lichtteller naar elk beeld: lampen passeren de lijn in één of twee beelden.
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                light.observe(idx, frame)
+            elif not cap.grab():
                 break
             idx += 1
             continue
@@ -181,6 +271,14 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         if (idx // stride) % 50 == 0:
             # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen.
             counter.dark = float(np.median(frame[::8, ::8])) < DARK_LEVEL
+            if not s.frame_stride:
+                # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
+                stride = auto_stride(fps, counter.dark)
+                tracker.max_missed = max(8, int(1.5 * fps / stride))
+        if counter.dark and not s.junction:
+            if light is None:
+                light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
+            light.observe(idx, frame)
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
         fh, fw = frame.shape[:2]
         for t in tracks:
@@ -202,6 +300,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 pending[(t.id, cross_frame)] = name
         for t in finished:
             close(t)
+        if turns and (idx // stride) % 150 == 149:
+            settle(idx)
         if on_progress and (idx // stride) % 10 == 0:
             preview = None
             if (idx // stride) % 30 == 0:
@@ -218,10 +318,16 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     cap.release()
     for t in tracker.flush():
         close(t)
+    if turns:
+        settle(idx, final=True)
     project.events = [e for e in project.events if e.id not in counter.dropped]
+    if light is not None:
+        project.events += light_events(project, light, fps)
     project.events.sort(key=lambda e: e.frame)
     for i, e in enumerate(project.events, 1):
         e.id = i
+        if project.tijd_fps:
+            e.time_s = e.frame / project.tijd_fps
     if classifier is not None:
         categorize(project, classifier, on_progress)
     project.processed = True

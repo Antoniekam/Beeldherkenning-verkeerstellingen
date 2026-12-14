@@ -27,11 +27,23 @@ LINES = {
  's6mm': [('A', (380, 660), (1380, 814)), ('B', (1400, 775), (1640, 545))],
 }
 
+# Nieuwe camera's (13 december 2026): A1 (10 beelden/s), A15, camera 26 en een fietspad met de weg ernaast.
+# De b-stukken zijn een later tijdvak van dezelfde opname en zitten niet in de training van het samenvoegmodel.
+LINES.update({
+ 'c10a': [('L', (40, 470), (880, 470)), ('R', (900, 560), (1740, 560))],
+ 'dcca': [('A', (150, 650), (960, 650)), ('B', (1560, 440), (1680, 640))],
+ 'd26a': [('N', (200, 420), (680, 400)), ('V', (975, 350), (990, 480))],
+ 'f01a': [('F', (0, 520), (620, 520)), ('W', (810, 620), (1450, 300))],
+})
+for _h, _s in (('c10b', 'c10a'), ('dccb', 'dcca'), ('d26b', 'd26a'), ('n26a', 'd26a'), ('n26b', 'd26a')):
+    LINES[_h] = LINES[_s]
+
 JUNCTION = set()
 
 # Verse fragmenten voor de eindmeting: zelfde camera en dus dezelfde tellijnen, ander tijdvak.
-for _h, _s in (('h61', 's61'), ('h28', 's28'), ('h27', 's27d'), ('h6mm', 's6mm')):
+# x61, x27n en y27n hebben geen handtelling: daarop is met mergeview.py elke samenvoeging nagekeken.
+for _h, _s in (('h61', 's61'), ('h28', 's28'), ('h27', 's27d'), ('h6mm', 's6mm'), ('x61', 's61'), ('x27n', 's27n'), ('y27n', 's27n')):
     LINES[_h] = LINES[_s]
 
 # Fragmenten met een donker beeld (nacht): de teller let daar op dubbele kaders door koplampen.
-DARK = {'s27n'}
+DARK = {'s27n', 'x27n', 'y27n', 'n26a', 'n26b'}

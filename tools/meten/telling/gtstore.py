@@ -22,7 +22,8 @@ def entry(frag, c, **kw):
     return dict(line=c['line'], frame=int(c['frame']), xy=_xy(frag, c['line'], c['t']), dir=c.get('dir', ''), **kw)
 def pending(frag, clusters, df=25, dt=0.2):
     """Kandidaten die nog niet in de handtelling staan en ook niet zijn afgewezen."""
-    from gtbuild import match
+    from gtbuild import match, fsc
+    df = fsc(frag, df)
     known = rows(frag) + rows(frag, 'rejected') + rows(frag, 'ignore')
     m = {i for i, _ in match(clusters, known, df=df, dt=dt)}
     return [c for i, c in enumerate(clusters) if i not in m]
