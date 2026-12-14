@@ -40,9 +40,23 @@ Licht dat op alle vijf de lijnen langskomt zoals een rijdend voertuig dat doet, 
 plaats van 200) en kleiner zijn (2 beeldpunten in plaats van 5: een lamp van opzij is één beeld lang een dun streepje)
 en telt dan toch. Op V ging dat van 80 naar 87 van de 90; op N en op camera 27 verandert er niets. Van de 47
 voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 45 precies één keer en 2 dubbel (was 39
-één keer, 6 niet). Op `n26c` (`python vsimple.py n26c`): van 55 zulke voertuigen 53 precies één keer, 1 niet en 1 dubbel; blind was dat
-51, 3 en 1, de kleinere kern is daarna gekozen en `n26c` is voor V dus niet meer blind. De laatste stap is gemeten op
-opgeslagen detecties met de code uit de app.
+één keer, 6 niet). 
+Los rijdende, eenduidige voertuigen op V (`python vsimple.py FRAG`; de lijst komt uit de lengte-plak, niet uit het
+programma):
+
+| Stuk | Eenduidige voertuigen | Precies één keer geteld | Niet geteld | Dubbel |
+|---|---|---|---|---|
+| `n26b` (hierop afgesteld) | 47 | 45 | 0 | 2 |
+| `n26c` | 55 | 54 | 0 | 1 |
+| `n26d` | 52 | 52 | 0 | 0 |
+
+`n26c` en `n26d` waren bij de eerste meting blind: toen 51 van 55 (3 niet, 1 dubbel) en 51 van 52 (1 niet). De
+missers daar wezen op drie dingen die daarna zijn aangepast en die de tabel hierboven geven: een kern mag 2
+beeldpunten klein zijn, de evenwijdige lijnen zijn 9 beeldpunten breed (een snelle lamp sloeg anders een lijn over) en
+het verband tussen de lijnen wordt over de blokken heen onthouden (een blok met weinig verkeer gaf soms geen of een
+toevallig verband). Zwak licht tot 1,2 seconde rond een telling van het detectiemodel geldt als hetzelfde voertuig;
+die waarde is krap afgesteld (camera 27 heeft 1,2 nodig, bij 1,5 valt op V een echt voertuig weg). Voor de eindversie
+is dus geen stuk van deze nacht meer blind; `n26e` (zes minuten) is nog ongebruikt.
 
 Wat nog niet goed genoeg is:
 - Rijbaan van opzij in het donker (V): 3 van de 90 gemist en 5 dubbel of vals (2 daarvan zijn vrachtwagens van de
