@@ -148,19 +148,19 @@ opnieuw meten met `tools/meten/klassen/train.py`.
 
 | Klasse | Aantal | Herkend | Zuiver | Oordeel |
 |---|---|---|---|---|
-| Personenauto | 981 | 99% | 99% | goed |
-| Bestelauto | 192 | 91% | 94% | goed |
-| Trekker met oplegger | 89 | 94% | 87% | redelijk, krijgt er ten onrechte ongelede vrachtwagens bij |
+| Personenauto | 981 | 98% | 99% | goed |
+| Bestelauto | 192 | 92% | 91% | goed |
+| Trekker met oplegger | 89 | 85% | 88% | net onder de lat, wisselt met de andere soorten vrachtwagen |
 | Fiets | 10 | 100% | 100% | goed, weinig voorbeelden |
 | Motor | 4 | 100% | 80% | weinig voorbeelden |
-| Bus | 1 (32 op andere camera's: 100%) | 100% | | goed |
-| Vrachtwagen (ongeleed) | 15 | 33% | 33% | onvoldoende |
-| Auto met aanhanger | 9 | 56% | 56% | onvoldoende |
+| Bus | 1 (44 op andere camera's: 95%) | 100% | | goed |
+| Vrachtwagen (ongeleed) | 15 | 40% | 35% | onvoldoende |
+| Auto met aanhanger | 9 | 56% | 50% | onvoldoende |
 | Vrachtwagen met aanhanger | 2 | 0% | 0% | onvoldoende |
 | Losse trekker, Brom-/snorfiets, Landbouw-/werkvoertuig, Voetganger, Bakfiets | 0 tot 2 | | | te weinig om te meten |
 | LZV, Gelede bus, Brommobiel/driewieler | 0 | | | kwam in de beelden niet voor |
 
-Totaal 95,9% in de juiste klasse en 99,1% in de juiste groep. "Herkend" is het deel van de voertuigen van die
+Totaal 95,3% in de juiste klasse en 99,3% in de juiste groep. "Herkend" is het deel van de voertuigen van die
 klasse dat het programma ook zo noemde, "zuiver" het deel van wat het programma zo noemde dat het ook was.
 Zolang de soort vrachtwagen onvoldoende scoort, zet het programma die tellingen op twijfel met de reden
 "soort vrachtwagen onzeker", zodat iemand ze in het controlescherm bevestigt.
@@ -177,6 +177,12 @@ Gemeten op camera's die niet in de training zaten (14 december 2026):
 | 330 extra nagelopen voorbeelden uit de lange opnames | geen verbetering |
 | Apart beeldmodel alleen voor zware voertuigen (ResNet-18 bijgetraind) | 31 tot 90%, wisselt sterk per camera |
 
-De oorzaak is het aantal voorbeelden: 65 ongelede vrachtwagens en 20 aanhangercombinaties, verdeeld over tien
-camera's. Een apart beeldmodel is de kansrijkste weg, maar vraagt enkele honderden voorbeelden per soort.
-Alle beoordeelde uitsnedes staan in `tools/meten/klassen/labels.csv`.
+Daarna (14 december, middag) alle resterende lange opnames doorzocht: 81 minuten camera 26, de rest van de
+A15-opname en het fietspad. Nu 93 ongelede vrachtwagens, 31 aanhangercombinaties en 545 trekkers met oplegger.
+Het aparte beeldmodel haalt daarmee op camera's die het niet kende nog steeds maar 18 tot 85% van de ongelede
+vrachtwagens, en van wat het ongeleed noemt klopt op snelwegcamera's 20 tot 30%.
+
+De oorzaak is tweeledig. Ongelede vrachtwagens zijn in het Nederlandse vrachtverkeer zeldzaam (ongeveer één op
+de acht zware voertuigen), en van voren of van achteren is het verschil met een oplegger vaak niet te zien.
+Meer beeld van dezelfde camera's lost dit niet op; wat wel kan helpen is beeld van meer verschillende camera's
+die het verkeer van opzij zien. Alle beoordeelde uitsnedes staan in `tools/meten/klassen/labels.csv`.
