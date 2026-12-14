@@ -49,14 +49,15 @@ programma):
 | `n26b` (hierop afgesteld) | 47 | 45 | 0 | 2 |
 | `n26c` | 55 | 54 | 0 | 1 |
 | `n26d` | 52 | 52 | 0 | 0 |
+| `n26e` (blind, zes minuten) | 29 | 28 | 0 | 1 |
 
 `n26c` en `n26d` waren bij de eerste meting blind: toen 51 van 55 (3 niet, 1 dubbel) en 51 van 52 (1 niet). De
 missers daar wezen op drie dingen die daarna zijn aangepast en die de tabel hierboven geven: een kern mag 2
 beeldpunten klein zijn, de evenwijdige lijnen zijn 9 beeldpunten breed (een snelle lamp sloeg anders een lijn over) en
 het verband tussen de lijnen wordt over de blokken heen onthouden (een blok met weinig verkeer gaf soms geen of een
 toevallig verband). Zwak licht tot 1,2 seconde rond een telling van het detectiemodel geldt als hetzelfde voertuig;
-die waarde is krap afgesteld (camera 27 heeft 1,2 nodig, bij 1,5 valt op V een echt voertuig weg). Voor de eindversie
-is dus geen stuk van deze nacht meer blind; `n26e` (zes minuten) is nog ongebruikt.
+die waarde is krap afgesteld (camera 27 heeft 1,2 nodig, bij 1,5 valt op V een echt voertuig weg). `n26e` is pas
+daarna voor het eerst bekeken en is dus een blinde meting van de eindversie.
 
 Wat nog niet goed genoeg is:
 - Rijbaan van opzij in het donker (V): 3 van de 90 gemist en 5 dubbel of vals (2 daarvan zijn vrachtwagens van de
@@ -79,7 +80,7 @@ dekte zo echte voertuigen af).
 Nameten: `python slit3.py n26b s27n` (tijd-plak op volle resolutie) en `python slit5.py n26b s27n` (de evenwijdige
 lijnen), daarna `python nachtcombi2.py n26b`. Alleen lampen tegen de handtelling: `python lonly.py n26c N`. De echte
 verwerking: `python echt.py n26b yolox_s` en daarna `python echteval.py n26b` (gaf ook na de laatste wijziging dezelfde
-uitkomst als de tabel: 184 tellingen, waarvan 107 van de lampenteller).
+uitkomst als de tabel; voor de eindversie 186 tellingen, waarvan 109 van de lampenteller, N 93 van 94 en V 87 van 90).
 
 ## Uitkomst (13 december 2026, avond, met de nieuwe camera's)
 
