@@ -175,7 +175,7 @@ Gemeten op camera's die niet in de training zaten (14 december 2026):
 | Getrainde laag op het beeldmodel (nu in het programma) | 31 tot 41% |
 | Daarbij de kadergrootte ten opzichte van personenauto's op dezelfde tellijn | 64% binnen de zware voertuigen |
 | 330 extra nagelopen voorbeelden uit de lange opnames | geen verbetering |
-| Apart beeldmodel alleen voor zware voertuigen (ResNet-18 bijgetraind) | 31 tot 85%, wisselt sterk per camera |
+| Apart beeldmodel alleen voor zware voertuigen (ResNet-18 bijgetraind) | 31 tot 90%, wisselt sterk per camera |
 
 De oorzaak is het aantal voorbeelden: 65 ongelede vrachtwagens en 20 aanhangercombinaties, verdeeld over tien
 camera's. Een apart beeldmodel is de kansrijkste weg, maar vraagt enkele honderden voorbeelden per soort.
