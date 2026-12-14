@@ -52,6 +52,11 @@ meting, de handtellingen, de werkwijze en waar het nog niet goed genoeg is staan
   achter een berm, paal of ander voertuig verdwijnen. Niet vlak langs de rand van het beeld.
 - Nachtbeelden: het snelste model mist in het donker tegemoetkomende auto's. Het programma herkent nachtbeeld zelf en
   gebruikt dan automatisch minstens "Gebalanceerd" (YOLOX-M); dat staat tijdens het verwerken bij de snelheid.
+  Is van een voertuig alleen het licht van de lampen te zien (snelweg in het donker), dan ziet ook dat model het
+  vaak niet. Daarom telt het programma in het donker ook de lampen die de tellijn passeren. Zo'n telling krijgt de
+  categorie Licht en de reden "alleen lampen gezien (nacht)", zodat je hem in het controlescherm kunt nalopen. Op een
+  nachtopname van een snelweg ging het aantal getelde tegenliggers daarmee van 26% naar 99% (zie
+  `tools/meten/telling/`). Op een kruispunt (stroom van lijn naar lijn) staat deze lampenteller uit.
 - Zet op een autosnelweg het vinkje "Autosnelweg" aan; een motor wordt dan niet als brommer geteld.
 
 Voertuigen die net langs het einde van een tellijn rijden staan in het controlescherm onder "Langs het einde van een

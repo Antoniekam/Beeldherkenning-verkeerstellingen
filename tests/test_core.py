@@ -1,7 +1,7 @@
 import numpy as np
 
 from verkeerstelling import categories as cat
-from verkeerstelling.counting import Counter, CountLine
+from verkeerstelling.counting import Counter, CountLine, Event
 from verkeerstelling.project import parse_start_from_filename
 from verkeerstelling.tracker import Tracker
 
@@ -257,3 +257,83 @@ def test_export_has_turning_sheets(tmp_path):
     head = [c.value for c in ws[2]]
     row = next(r for r in ws.iter_rows(min_row=3, values_only=True) if r[0] == "Noord")
     assert row[head.index("Oost")] == 2 and "Afslag per interval" in wb.sheetnames
+
+
+def _slit(rows=200, frames=300):
+    return np.full((rows, frames), 10, np.uint8)
+
+
+def test_lichtkern_scherpe_lamp_telt_gloed_niet():
+    from verkeerstelling import nachtlicht as nl
+    S = _slit()
+    S[60:120, 100:104] = 255                      # lamp: van het ene op het andere beeld verzadigd
+    for k in range(40):                           # gloed: loopt in 40 beelden geleidelijk op en weer af
+        S[60:120, 200 + k] = 10 + int(245 * (1 - abs(k - 20) / 20))
+    cores = nl.find_cores(S, 30.0)
+    assert len(cores) == 1 and cores[0][0] == 100
+
+
+def test_lichtkern_liggende_band_is_geen_passage():
+    from verkeerstelling import nachtlicht as nl
+    S = _slit()
+    S[5:9, 50:120] = 255                          # bord dat ruim twee seconden oplicht
+    assert nl.find_cores(S, 30.0) == []
+
+
+def test_lichtteller_blokken_tellen_elke_passage_een_keer():
+    from verkeerstelling import nachtlicht as nl
+    line = CountLine("A", (0, 100), (199, 100))
+    lc = nl.LightCounter([line], 30.0, (200, 200))
+    lc.CHUNK_S, lc.EDGE_S = 4.0, 1.0
+    at = set(range(50, 900, 47))                  # ook passages precies op de grens van twee blokken
+    for i in range(900):
+        f = np.full((200, 200, 3), 10, np.uint8)
+        if i in at or i - 1 in at:
+            f[100, 40:90] = 255
+        lc.observe(i, f)
+    assert len(lc.finish()) == len(at)
+
+
+def test_lichtpassage_naast_telling_van_model_valt_weg():
+    from verkeerstelling import nachtlicht as nl
+    line = CountLine("A", (0, 100), (200, 100))
+    seen = nl.Passage(0, 100, 98, 102, 0.2, 0.4, 50)
+    alone = nl.Passage(0, 400, 398, 402, 0.2, 0.4, 50)
+    ev = Event(id=1, track_id=1, frame=110, time_s=3.7, stream="A (heen)", category_auto="Licht", category="Licht",
+               confidence=0.9, doubt=False, box=[30, 60, 90, 110])
+    assert nl.unmatched([seen, alone], [ev], [line], 30.0) == [alone]
+
+
+def test_nachtlicht_belijning_die_oplicht_telt_niet():
+    """Vlak voor de lampen licht de belijning op in de lichtbundel: vager, kleiner, en geen eigen passage."""
+    from verkeerstelling import nachtlicht as nl
+    S = np.zeros((200, 300), np.float32)
+    for k, v in enumerate((120, 240, 240, 240, 120)):   # belijning: loopt in stappen op en af
+        S[80:95, 96 + k] = v
+    S[120:170, 110:113] = 255                             # de lampen zelf, 8 beelden later
+    cores = nl.find_cores(S, 30.0)
+    assert len(cores) == 1 and cores[0][0] == 110
+    S2 = S.copy()
+    S2[120:170, 110:113] = 0               # zonder lampen erna blijft de vlek een passage
+    assert len(nl.find_cores(S2, 30.0)) == 1
+
+
+def test_nachtlicht_zwakke_lamp_telt_als_hij_meebeweegt():
+    """Een zwakke lamp telt alleen mee als hij ook op de evenwijdige lijnen naast de tellijn langskomt."""
+    from verkeerstelling import nachtlicht as nl
+    from verkeerstelling.counting import CountLine
+    lc = nl.LightCounter([CountLine("A", (100, 50), (100, 250))], 30.0, (300, 400))
+    assert lc._side_pts[0]                                  # de evenwijdige lijnen passen in het beeld
+    cars = [(40 + 60 * i, 255) for i in range(8)] + [(600, 130)]     # (beeld waarop de lamp de lijn raakt, helderheid)
+    for idx in range(700):
+        frame = np.zeros((300, 400), np.uint8)
+        for t0, val in cars:
+            x = 100 + (idx - t0) * 20                       # rijdt 20 beeldpunten per beeld naar rechts
+            if 0 <= x < 392:
+                frame[140:160, x:x + 8] = val
+        if idx == 650:
+            frame[140:160, 96:104] = 130                    # zwakke flits alleen op de tellijn: geen voertuig
+        lc.observe(idx, frame)
+    P = lc.finish()
+    assert len(P) == 9
+    assert [p.weak for p in P] == [False] * 8 + [True] and abs(P[-1].frame - 600) <= 2
