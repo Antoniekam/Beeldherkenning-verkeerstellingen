@@ -1,7 +1,7 @@
 import numpy as np
 
 from verkeerstelling import categories as cat
-from verkeerstelling.counting import Counter, CountLine
+from verkeerstelling.counting import Counter, CountLine, Event
 from verkeerstelling.project import parse_start_from_filename
 from verkeerstelling.tracker import Tracker
 
@@ -205,3 +205,48 @@ def test_auto_stride_dag_elk_beeld_nacht_tien_per_seconde():
     from verkeerstelling.pipeline import auto_stride
     assert [auto_stride(f) for f in (10, 25, 30, 50, 60)] == [1, 1, 1, 2, 2]
     assert [auto_stride(f, True) for f in (10, 25, 30, 50)] == [1, 2, 3, 5]
+
+
+def _slit(rows=200, frames=300):
+    return np.full((rows, frames), 10, np.uint8)
+
+
+def test_lichtkern_scherpe_lamp_telt_gloed_niet():
+    from verkeerstelling import nachtlicht as nl
+    S = _slit()
+    S[60:120, 100:104] = 255                      # lamp: van het ene op het andere beeld verzadigd
+    for k in range(40):                           # gloed: loopt in 40 beelden geleidelijk op en weer af
+        S[60:120, 200 + k] = 10 + int(245 * (1 - abs(k - 20) / 20))
+    cores = nl.find_cores(S, 30.0)
+    assert len(cores) == 1 and cores[0][0] == 100
+
+
+def test_lichtkern_liggende_band_is_geen_passage():
+    from verkeerstelling import nachtlicht as nl
+    S = _slit()
+    S[5:9, 50:120] = 255                          # bord dat ruim twee seconden oplicht
+    assert nl.find_cores(S, 30.0) == []
+
+
+def test_lichtteller_blokken_tellen_elke_passage_een_keer():
+    from verkeerstelling import nachtlicht as nl
+    line = CountLine("A", (0, 100), (199, 100))
+    lc = nl.LightCounter([line], 30.0, (200, 200))
+    lc.CHUNK_S, lc.EDGE_S = 4.0, 1.0
+    at = set(range(50, 900, 47))                  # ook passages precies op de grens van twee blokken
+    for i in range(900):
+        f = np.full((200, 200, 3), 10, np.uint8)
+        if i in at or i - 1 in at:
+            f[100, 40:90] = 255
+        lc.observe(i, f)
+    assert len(lc.finish()) == len(at)
+
+
+def test_lichtpassage_naast_telling_van_model_valt_weg():
+    from verkeerstelling import nachtlicht as nl
+    line = CountLine("A", (0, 100), (200, 100))
+    seen = nl.Passage(0, 100, 98, 102, 0.2, 0.4, 50)
+    alone = nl.Passage(0, 400, 398, 402, 0.2, 0.4, 50)
+    ev = Event(id=1, track_id=1, frame=110, time_s=3.7, stream="A (heen)", category_auto="Licht", category="Licht",
+               confidence=0.9, doubt=False, box=[30, 60, 90, 110])
+    assert nl.unmatched([seen, alone], [ev], [line], 30.0) == [alone]

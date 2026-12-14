@@ -3,6 +3,44 @@
 Hiermee is gemeten hoeveel voertuigen het programma telt ten opzichte van een handtelling.
 De handtellingen staan in `handtelling/GT_<fragment>.json` (per voertuig: tellijn, beeldnummer, plek op de lijn, rijrichting).
 
+## Nacht: lampen tellen op de tellijn (14 december 2026)
+
+Op de nachtopname van camera 26 (snelweg, 10 minuten, `n26b`) zijn van de tegenliggers alleen de koplampen met veel
+schittering te zien. Het detectiemodel (YOLOX-M) telde er 24 van de 94. Op de andere rijbaan, die van opzij in beeld
+is, telde het 49 van de 84. Daarom volgt het programma in het donker ook de beeldpunten onder elke tellijn en telt het
+de heldere, scherp begrensde lichtkernen die daar passeren (`verkeerstelling/nachtlicht.py`). Een passage die het
+detectiemodel ook al telde valt weg; de rest komt erbij als telling met de reden "alleen lampen gezien (nacht)".
+
+| Nachtbeeld | Stroom | Voertuigen | Geteld, alleen model | Geteld, met lampen | Dubbel of vals, met lampen |
+|---|---|---|---|---|---|
+| Camera 26 (`n26b`) | N, naar de camera toe | 94 | 25 (26,6%) | 93 (98,9%) | 1 (1,1%) |
+| Camera 26 (`n26b`) | V, van opzij | 84 | 49 (58,3%) | 79 (94,0%) | 6 (7,1%) |
+| Camera 27 (`s27n`), beide richtingen | A | 54 | 54 (100%) | 54 (100%) | 6 (was 5) |
+
+Bij N staat één voertuig in de verkeerde rijrichting (een spoor van het detectiemodel op schittering); dat telt hier
+als geteld. Blind nagekeken op vier andere minuten van dezelfde nacht (`n26a`, geen handtelling, wel elke lichtstreep
+in het tijd-plak-beeld nagelopen): 44 strepen, 44 tellingen (alleen model: 16), waarvan 2 in de verkeerde richting.
+
+Wat nog niet goed genoeg is:
+- Rijbaan van opzij in het donker (V): 5 van de 84 gemist en 7% dubbel of vals. Kop- en achterlicht van één voertuig
+  geven daar twee lichtkernen kort na elkaar, en twee voertuigen vlak achter elkaar zien er net zo uit. Een kern binnen
+  0,7 seconde van een telling geldt als hetzelfde voertuig; dat kost af en toe een echt tweede voertuig.
+- De handtelling van V is gemaakt uit lichtkernen en tellingen, elk twijfelgeval beeld voor beeld bekeken. Een voertuig
+  zonder zichtbaar licht dat ook het model niet zag, staat er niet in.
+- Elke lampentelling krijgt categorie Licht: een vrachtwagen waarvan alleen de lampen te zien zijn, is niet te herkennen.
+- Rijrichting: bij een lijn dwars op de rijrichting is die 'naar de camera toe' (koplampen zie je alleen van voren).
+  Bij een lijn waar verkeer van opzij langs komt wordt gekeken hoe het licht verschuift; lukt dat niet, dan staat er
+  "rijrichting onzeker" bij.
+- Op een kruispunt (stroom van lijn naar lijn) staat de lampenteller uit.
+
+Afgevallen: het zwaarste model (YOLOX-X) is op de processor te traag om te gebruiken; de rijrichting uit twee
+evenwijdige lijnen (12 of 40 beeldpunten uit elkaar) klopte op de rijbaan van opzij maar in de helft van de gevallen;
+sporen van het model gebruiken om lichtpassages af te dekken (in het donker springt een spoor over meerdere auto's en
+dekte zo echte voertuigen af).
+
+Nameten: `python slit3.py n26b s27n` (tijd-plak op volle resolutie), daarna `python nachtcombi2.py n26b`. De echte
+verwerking: `python echt.py n26b yolox_s` en daarna `python echteval.py n26b` (gaf dezelfde uitkomst als de tabel).
+
 ## Uitkomst (13 december 2026, avond, met de nieuwe camera's)
 
 Er zijn handtellingen bijgekomen van vier nieuwe camera's: de A1 (10 beelden per seconde), de A15 (schuin op twee

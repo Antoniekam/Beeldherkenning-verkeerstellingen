@@ -1,0 +1,235 @@
+"""Koplampen tellen op de tellijn in het donker.
+
+Op nachtbeeld ziet het detectiemodel een voertuig waarvan alleen de lampen zichtbaar zijn vaak niet
+(snelweg, camera 26: 24 van de 94 tegenliggers geteld). De lampen zelf zijn wel onmiskenbaar: op het moment
+dat ze de tellijn passeren, raken de beeldpunten onder de lijn kort verzadigd. Dit bestand volgt per tellijn
+die beeldpunten in de tijd (een 'tijd-plak': rij = plaats op de lijn, kolom = beeld) en zoekt daarin de
+heldere, scherp begrensde kernen. Elke kern is een passage. Passages die het detectiemodel ook al telde
+vallen weg (zie `unmatched`); de rest wordt als extra telling toegevoegd, met een reden erbij zodat de
+gebruiker ze in het controlescherm kan nalopen.
+
+De gloed die voor een auto uit over de weg schuift is ook helder, maar loopt in de tijd geleidelijk op;
+de lamp zelf geeft van het ene op het andere beeld een sprong. Daarop worden ze gescheiden (`SHARP`).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from .counting import CountLine
+
+THRESHOLD = 200     # helderheid boven de achtergrond van die plek op de lijn (0-255)
+SHARP = 100         # grootste sprong in helderheid tussen twee opeenvolgende beelden die een lamp minstens geeft
+MIN_SPAN = 5        # een kern beslaat minstens zoveel beeldpunten langs de lijn
+MIN_AREA = 6        # ... en minstens zoveel beeldpunt x beeld in totaal
+GAP_S = 0.2         # stukken van dezelfde lichtstreep liggen hooguit zoveel seconden uit elkaar
+NEAR = 0.25         # ... en hooguit dit deel van de lijnlengte
+BAND_S = 0.3        # een liggende band (bord of belijning die oplicht) duurt minstens zo lang ...
+BAND_SPAN = 0.05    # ... en is smaller dan dit deel van de lijn
+MATCH_S = 1.0       # een telling van het detectiemodel binnen zoveel seconden is hetzelfde voertuig
+MATCH_TOL = 0.2     # ... als het kader op de lijn hooguit dit deel van de lijnlengte naast de lichtstreep ligt
+SLOW = 1.2          # tijdvenster in seconden = dit gedeeld door de snelheid in kaderhoogtes per seconde ...
+SLOW_MAX = 4.0      # ... tot hooguit zoveel keer het gewone venster
+ABSORB_S = 0.7      # een tweede lichtkern zo kort voor of na een telling is van hetzelfde voertuig (achterlicht, weerschijn)
+BIGGER = 1.5        # ... tenzij die kern meer dan zoveel keer groter is dan de kern die al bij de telling hoort
+SMALL = 0.2         # een kern kleiner dan dit deel van de gebruikelijke kern op die lijn, vlak bij een grotere, is weerschijn
+LIGHT_HINT = "alleen lampen gezien (nacht), categorie niet te bepalen"
+
+
+@dataclass
+class Passage:
+    line: int           # index van de tellijn
+    frame: int          # beeld waarop de lampen de lijn passeren (midden van de kern)
+    f0: int
+    f1: int
+    t0: float           # plaats op de lijn, 0 = begin, 1 = einde
+    t1: float
+    area: int
+
+    @property
+    def t(self) -> float:
+        return (self.t0 + self.t1) / 2
+
+
+def find_cores(S: np.ndarray, fps: float) -> list[tuple[int, int, float, float, int]]:
+    """Heldere kernen in een tijd-plak S (rijen = plaats op de lijn, kolommen = beelden).
+    Geeft (eerste kolom, laatste kolom, t0, t1, oppervlak) per kern, op volgorde van tijd."""
+    S = S.astype(np.float32)
+    K, N = S.shape
+    if N < 3:
+        return []
+    D = np.clip(S - np.median(S, axis=1, keepdims=True), 0, None)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((D > THRESHOLD).astype(np.uint8), connectivity=8)
+    step = np.abs(np.diff(D, axis=1))
+    parts = []
+    for i in range(1, n):
+        x, y, w, h, area = (int(v) for v in stats[i])
+        if w >= BAND_S * fps and h < BAND_SPAN * K:
+            continue
+        if area < 3:
+            continue
+        sharp = float(step[y:y + h, max(0, x - 1):min(N - 1, x + w)].max()) if N > 1 else 0.0
+        parts.append([x, x + w - 1, y, y + h, area, sharp])
+    parts.sort()
+    merged: list[list] = []
+    gap, near = GAP_S * fps, NEAR * K
+    for p in parts:
+        for m in merged:
+            if p[0] <= m[1] + gap and p[2] <= m[3] + near and m[2] <= p[3] + near:
+                m[1] = max(m[1], p[1])
+                m[2] = min(m[2], p[2])
+                m[3] = max(m[3], p[3])
+                m[4] += p[4]
+                m[5] = max(m[5], p[5])
+                break
+        else:
+            merged.append(list(p))
+    return [(m[0], m[1], m[2] / K, m[3] / K, m[4]) for m in merged
+            if m[3] - m[2] >= MIN_SPAN and m[4] >= MIN_AREA and m[5] >= SHARP]
+
+
+class LightCounter:
+    """Verzamelt per tellijn de beeldpunten onder de lijn en zoekt daarin lichtpassages, blok voor blok."""
+    CHUNK_S = 30.0
+    EDGE_S = 3.0
+
+    def __init__(self, lines: list[CountLine], fps: float, shape: tuple[int, int]):
+        self.fps = fps
+        h, w = shape[:2]
+        self._pts = []
+        for l in lines:
+            p1, p2 = np.array(l.p1, float), np.array(l.p2, float)
+            k = int(np.clip(np.hypot(*(p2 - p1)), 20, 1200))
+            pts = np.rint(p1[None] + np.linspace(0, 1, k)[:, None] * (p2 - p1)[None]).astype(int)
+            self._pts.append((pts[:, 1].clip(0, h - 1), pts[:, 0].clip(0, w - 1)))
+        self._cols: list[list] = [[] for _ in lines]
+        self._idx: list[int] = []
+        self._skip = 0
+        self.passages: list[Passage] = []
+
+    def observe(self, idx: int, frame: np.ndarray):
+        if self._idx and idx != self._idx[-1] + 1:
+            self._flush(final=True)       # gat in de beelden (het werd tussendoor licht): blok afsluiten
+        for (ys, xs), cols in zip(self._pts, self._cols):
+            px = frame[ys, xs]
+            cols.append(px.max(1) if px.ndim == 2 else px)
+        self._idx.append(idx)
+        if len(self._idx) >= int(self.CHUNK_S * self.fps):
+            self._flush(final=False)
+
+    def _flush(self, final: bool):
+        n = len(self._idx)
+        edge = int(self.EDGE_S * self.fps)
+        for li, cols in enumerate(self._cols):
+            if n < 3:
+                break
+            for c0, c1, t0, t1, area in find_cores(np.stack(cols, 1), self.fps):
+                mid = (c0 + c1) // 2
+                if mid < self._skip or (not final and mid >= n - edge):
+                    continue              # hoort bij het vorige of het volgende blok
+                self.passages.append(Passage(li, self._idx[mid], self._idx[c0], self._idx[c1], t0, t1, area))
+        if final:
+            self._cols = [[] for _ in self._cols]
+            self._idx = []
+            self._skip = 0
+        else:
+            self._cols = [c[-2 * edge:] for c in self._cols]
+            self._idx = self._idx[-2 * edge:]
+            self._skip = edge
+
+    def finish(self) -> list[Passage]:
+        self._flush(final=True)
+        self.passages.sort(key=lambda p: p.frame)
+        return self.passages
+
+
+def _span(line: CountLine, box) -> tuple[float, float]:
+    """Het stuk van de lijn (t van, t tot) waar het kader tegenover ligt."""
+    p1, p2 = np.array(line.p1, float), np.array(line.p2, float)
+    d = p2 - p1
+    ts = [float(np.dot(np.array(c, float) - p1, d) / np.dot(d, d))
+          for c in ((box[0], box[1]), (box[2], box[1]), (box[0], box[3]), (box[2], box[3]))]
+    return min(ts), max(ts)
+
+
+def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps: float) -> list[Passage]:
+    """De lichtpassages die het detectiemodel niet al telde. Elke telling dekt hooguit één passage af:
+    in het donker springt een spoor soms over op het volgende voertuig, en dat moet dan toch meetellen."""
+    out = []
+    for li, line in enumerate(lines):
+        own = [p for p in passages if p.line == li]
+        # (beeld, stuk van de lijn, tijdvenster): een langzaam voertuig doet er langer over tussen het moment
+        # dat zijn lampen de lijn raken en het moment dat het zelf geteld wordt (ongeveer één kaderhoogte).
+        evs = [(e.frame, _span(line, e.box), float(np.clip(SLOW / e.speed if e.speed else 1.0, 1.0, SLOW_MAX)))
+               for e in events if e.stream.startswith(line.name + " (") and len(e.box) == 4]
+        cand = []
+        for i, p in enumerate(own):
+            for j, (f, (a, b), slow) in enumerate(evs):
+                d = max(0, p.f0 - f, f - p.f1)
+                if d <= MATCH_S * slow * fps and a <= p.t1 + MATCH_TOL and p.t0 <= b + MATCH_TOL:
+                    cand.append((d, i, j))
+        cand.sort()
+        used_p, used_e = set(), {}
+        for _, i, j in cand:
+            if i not in used_p and j not in used_e:
+                used_p.add(i)
+                used_e[j] = own[i]
+        typical = float(np.median([p.area for p in own])) if own else 0.0
+        for i, p in enumerate(own):
+            if i in used_p:
+                continue
+            # Tweede kern van een voertuig dat al geteld is: achterlicht of weerschijn vlak voor of na de telling.
+            # Een kern die veel groter is dan de kern die al bij die telling hoort, is een ander voertuig.
+            if any(max(0, p.f0 - f, f - p.f1) <= ABSORB_S * slow * fps and a <= p.t1 + MATCH_TOL and p.t0 <= b + MATCH_TOL
+                   and (j not in used_e or p.area <= BIGGER * used_e[j].area)
+                   for j, (f, (a, b), slow) in enumerate(evs)):
+                continue
+            if p.area < SMALL * typical and any(
+                    q is not p and q.area > p.area and abs(q.frame - p.frame) <= MATCH_S * fps
+                    and q.t0 <= p.t1 + MATCH_TOL and p.t0 <= q.t1 + MATCH_TOL for q in own):
+                continue
+            out.append(p)
+    return sorted(out, key=lambda p: p.frame)
+
+
+def light_box(line: CountLine, p: Passage, shape, pad: float = 40.0) -> list[float]:
+    """Kader rond het stuk van de lijn waar de lampen passeerden (voor de momentopname)."""
+    p1, p2 = np.array(line.p1, float), np.array(line.p2, float)
+    a, b = p1 + p.t0 * (p2 - p1), p1 + p.t1 * (p2 - p1)
+    h, w = shape[:2]
+    return [float(max(0, min(a[0], b[0]) - pad)), float(max(0, min(a[1], b[1]) - 2 * pad)),
+            float(min(w - 1, max(a[0], b[0]) + pad)), float(min(h - 1, max(a[1], b[1]) + pad))]
+
+
+def direction(cap, line: CountLine, p: Passage) -> tuple[int, bool]:
+    """Rijrichting van een lichtpassage: (+1 heen of -1 terug, onzeker?).
+    Koplampen zie je alleen van voren, dus het voertuig komt naar de camera toe: omlaag in beeld. Loopt de
+    tellijn ongeveer dwars op die beweging, dan is dat de richting. Bij een lijn waar het verkeer van opzij
+    langs komt, wordt gekeken hoe het heldere licht rond de lijn zich tussen vlak voor en vlak na de passage
+    verplaatst."""
+    p1, p2 = np.array(line.p1, float), np.array(line.p2, float)
+    length = float(np.hypot(*(p2 - p1))) + 1e-9
+    normal = np.array([-(p2 - p1)[1], (p2 - p1)[0]]) / length      # wijst naar de kant 'heen'
+    prior = 1 if normal[1] > 0 else -1
+    if abs(normal[1]) >= 0.7:
+        return prior, False
+    c = p1 + p.t * (p2 - p1)
+    r = int(0.5 * length * (p.t1 - p.t0) + 80)
+    x0, y0 = int(max(0, c[0] - r)), int(max(0, c[1] - r))
+    centres = []
+    for i in (p.f0 - 3, p.f1 + 3):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, max(0, int(i)))
+        ok, frame = cap.read()
+        if not ok:
+            return prior, True
+        g = frame[y0:int(c[1] + r), x0:int(c[0] + r)].max(2)
+        ys, xs = np.nonzero(g > THRESHOLD)
+        if len(xs) < 5:
+            return prior, True
+        centres.append(np.array([xs.mean(), ys.mean()]))
+    move = float(np.dot(centres[1] - centres[0], normal))
+    if abs(move) < 5:
+        return prior, True
+    return (1 if move > 0 else -1), False

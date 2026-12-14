@@ -7,8 +7,9 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
-from .counting import DOUBLE_HINT, PART_HINT, Counter
+from . import nachtlicht
+from .categories import BROMFIETS, CATEGORIES, FIETS, LICHT, MOTOR, VOETGANGER
+from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .detector import Detector
 from .project import Project
 from .tracker import Tracker
@@ -128,6 +129,34 @@ def model_for(project: Project) -> str:
     return model
 
 
+def light_events(project: Project, light, fps: float) -> list[Event]:
+    """Tellingen voor voertuigen waarvan in het donker alleen de lampen de tellijn passeerden (zie nachtlicht.py)."""
+    counted = [e for e in project.events if e.counted]
+    extra = nachtlicht.unmatched(light.finish(), counted, project.lines, fps)
+    if not extra:
+        return []
+    cap = cv2.VideoCapture(project.video)
+    events = []
+    for n, p in enumerate(extra, 1):
+        line = project.lines[p.line]
+        way, unsure = nachtlicht.direction(cap, line, p)
+        cap.set(cv2.CAP_PROP_POS_FRAMES, p.frame)
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        box = nachtlicht.light_box(line, p, frame.shape)
+        name = f"snapshots/licht{n:06d}_{p.frame}.jpg"
+        save_snapshot(frame, box, project.folder / name)
+        reasons = [nachtlicht.LIGHT_HINT] + (["rijrichting onzeker"] if unsure else [])
+        events.append(Event(
+            id=0, track_id=-n, frame=p.frame, time_s=p.frame / fps,
+            stream=f"{line.name} ({'heen' if way > 0 else 'terug'})", category_auto=LICHT, category=LICHT,
+            confidence=0.5, doubt=True, reasons=reasons, box=[round(v, 1) for v in box], snapshot=name,
+            frame_start=p.f0, frame_end=p.f1))
+    cap.release()
+    return events
+
+
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
         max_frames: int | None = None, classifier=None):
     """Verwerkt de video van het project en vult project.events. Geeft de gemiddelde snelheid (fps) terug."""
@@ -170,13 +199,20 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         for key in [k for k in pending if k[0] == track.id]:
             pending.pop(key)
 
+    light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
     t0 = time.time()
     idx = 0
     while idx < total:
         if should_stop and should_stop():
             break
         if idx % stride:
-            if not cap.grab():
+            if light is not None and counter.dark:
+                # In het donker kijkt de lichtteller naar elk beeld: lampen passeren de lijn in één of twee beelden.
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                light.observe(idx, frame)
+            elif not cap.grab():
                 break
             idx += 1
             continue
@@ -191,6 +227,10 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
                 stride = auto_stride(fps, counter.dark)
                 tracker.max_missed = max(8, int(1.5 * fps / stride))
+        if counter.dark and not s.junction:
+            if light is None:
+                light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
+            light.observe(idx, frame)
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
         fh, fw = frame.shape[:2]
         for t in tracks:
@@ -229,6 +269,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     for t in tracker.flush():
         close(t)
     project.events = [e for e in project.events if e.id not in counter.dropped]
+    if light is not None:
+        project.events += light_events(project, light, fps)
     project.events.sort(key=lambda e: e.frame)
     for i, e in enumerate(project.events, 1):
         e.id = i
