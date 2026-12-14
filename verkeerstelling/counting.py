@@ -82,6 +82,8 @@ class Event:
     speed: float | None = None    # snelheid in kaderhoogtes per seconde (onderscheidt voetganger/fiets/brommer)
     kmh: float | None = None      # gemeten snelheid in km/h (alleen met snelheidsijking, zie snelheid.py)
     kmh_marge: float | None = None  # 95%-foutmarge van die meting in km/h
+    dark: bool = False            # was het beeld donker (nacht) toen het voertuig de lijn kruiste?
+    model: str = ""               # detectiemodel van dat tijdsblok (wisselt mee met dag en nacht)
 
     def to_dict(self):
         return asdict(self)

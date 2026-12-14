@@ -1,6 +1,7 @@
 """Verwerkt een video: detecteren, volgen, tellen en per telling een snapshot bewaren."""
 from __future__ import annotations
 
+import bisect
 import time
 from dataclasses import dataclass
 
@@ -24,6 +25,8 @@ class Progress:
     counted: int
     preview: np.ndarray | None = None
     phase: str = "tellen"
+    model: str = ""       # het detectiemodel dat op dit moment rekent (wisselt mee met dag en nacht)
+    dark: bool = False    # is het beeld op dit moment donker?
 
 
 LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 102, 204), (204, 204, 0)]
@@ -83,7 +86,6 @@ def categorize(project: Project, classifier, on_progress=None):
     exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
     thr = project.settings.doubt_threshold
-    night = dark_share(project.video) >= NIGHT_SHARE
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
         e.category_auto = e.category = name
@@ -97,7 +99,7 @@ def categorize(project: Project, classifier, on_progress=None):
             # Gemeten: ongelede vrachtwagen, aanhangercombinatie en trekker met oplegger worden uit één uitsnede
             # nog te vaak verwisseld. De telling klopt, de soort moet iemand bevestigen.
             e.reasons.append("soort vrachtwagen onzeker")
-        elif night and name not in (PERSONENAUTO, BESTEL):
+        elif e.dark and name not in (PERSONENAUTO, BESTEL):
             # In het donker lijkt een schittering van koplampen soms op een zeldzame klasse (gezien: werkvoertuig).
             e.reasons.append("donker beeld, soort onzeker")
         e.doubt = bool(e.reasons)
@@ -106,6 +108,7 @@ def categorize(project: Project, classifier, on_progress=None):
 
 
 DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven de 90, 's nachts onder de 20
+LIGHT_LEVEL = 55    # eenmaal donker blijft het blok donker tot de helderheid hierboven komt (schemering: niet klapperen)
 
 
 # Op nachtbeeld mist het snelle model tegemoetkomende auto's waarvan alleen de koplampen zichtbaar zijn
@@ -142,11 +145,23 @@ def _moved(track) -> bool:
     return abs((a[0] + a[2]) / 2 - (b[0] + b[2]) / 2) + abs(a[3] - b[3]) > 0.4 * h
 
 
+def night_model(model: str) -> str:
+    """Het model voor donkere stukken: minstens YOLOX-M; een zwaarder gekozen model blijft staan."""
+    return NIGHT_MODEL if model in TOO_LIGHT_FOR_NIGHT else model
+
+
+def is_dark(frame, was_dark: bool = False) -> bool:
+    """Is dit beeld donker (nacht)? In de schemering blijft de vorige uitkomst staan tot het duidelijk anders is."""
+    return float(np.median(frame[::8, ::8])) < (LIGHT_LEVEL if was_dark else DARK_LEVEL)
+
+
 def model_for(project: Project) -> str:
-    """Het model dat echt gebruikt wordt: bij (deels) nachtbeeld minstens YOLOX-M, anders de instelling."""
+    """Het model voor de proefbeelden vooraf: bij (deels) nachtbeeld minstens YOLOX-M, anders de instelling.
+    Tijdens het verwerken zelf wordt per tijdsblok gekozen (zie run): overdag de instelling, in het donker
+    het nachtmodel, ook als maar een klein deel van de opname donker is."""
     model = project.settings.model
-    if model in TOO_LIGHT_FOR_NIGHT and dark_share(project.video) >= NIGHT_SHARE:
-        return NIGHT_MODEL
+    if dark_share(project.video) >= NIGHT_SHARE:
+        return night_model(model)
     return model
 
 
@@ -179,8 +194,13 @@ def light_events(project: Project, light, fps: float) -> list[Event]:
 
 
 def run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
-        max_frames: int | None = None, classifier=None):
-    """Verwerkt de video van het project en vult project.events. Geeft de gemiddelde snelheid (fps) terug."""
+        max_frames: int | None = None, classifier=None, detectors: dict | None = None):
+    """Verwerkt de video van het project en vult project.events. Geeft de gemiddelde snelheid (fps) terug.
+
+    Dag en nacht in één opname: elke 50 analyses wordt de helderheid gemeten. Daarmee wisselen per tijdsblok
+    het detectiemodel (in het donker minstens YOLOX-M), het aantal analyses per seconde, de nachtregels van de
+    teller en de lampenteller. `detectors` is een voorraad geladen modellen (naam -> Detector) die tussen
+    video's gedeeld kan worden; met `detector` ligt het model vast en wordt er niet gewisseld."""
     s = project.settings
     cap = cv2.VideoCapture(project.video)
     if not cap.isOpened():
@@ -198,7 +218,16 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     project.tijd_uitleg = why if clock else f"bestand: {fps:g} beelden per seconde ({why})"
     tfps = project.time_fps
 
-    detector = detector or Detector(model_for(project), conf=min(s.confidence, 0.1))
+    fixed = detector
+    detectors = {} if detectors is None else detectors
+    model = s.model
+
+    def detector_for(name: str) -> Detector:
+        if name not in detectors:
+            detectors[name] = Detector(name, conf=min(s.confidence, 0.1))
+        return detectors[name]
+
+    blocks: list[tuple[int, bool, str]] = []     # (eerste beeld, donker?, model) van elk tijdsblok
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
     counter = Counter(project.lines, s.doubt_threshold, s.junction)
     snap_dir = project.folder / "snapshots"
@@ -281,14 +310,18 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         ok, frame = cap.read()
         if not ok:
             break
-        det = detector.detect(frame)
-        if (idx // stride) % 50 == 0:
-            # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen.
-            counter.dark = float(np.median(frame[::8, ::8])) < DARK_LEVEL
+        if (idx // stride) % 50 == 0 or detector is None:
+            # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen, en het model wisselt mee.
+            counter.dark = is_dark(frame, counter.dark)
+            model = night_model(s.model) if counter.dark else s.model
+            detector = fixed or detector_for(model)
+            if not blocks or blocks[-1][1:] != (counter.dark, model):
+                blocks.append((idx, counter.dark, model))
             if not s.frame_stride:
                 # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
                 stride = auto_stride(fps, counter.dark)
                 tracker.max_missed = max(8, int(1.5 * fps / stride))
+        det = detector.detect(frame)
         if counter.dark and not s.junction:
             if light is None:
                 light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
@@ -327,7 +360,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 for i, l in enumerate(project.lines):
                     p1, p2 = (int(l.p1[0]), int(l.p1[1])), (int(l.p2[0]), int(l.p2[1]))
                     cv2.line(preview, p1, p2, LINE_BGR[i % len(LINE_BGR)], max(3, frame.shape[1] // 400), cv2.LINE_AA)
-            on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), sum(e.counted for e in project.events), preview))
+            on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), sum(e.counted for e in project.events),
+                                 preview, model="" if fixed else model, dark=counter.dark))
         idx += 1
     cap.release()
     for t in tracker.flush():
@@ -338,8 +372,14 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     if light is not None:
         project.events += light_events(project, light, fps)
     project.events.sort(key=lambda e: e.frame)
+    starts = [b[0] for b in blocks]
     for i, e in enumerate(project.events, 1):
         e.id = i
+        if blocks:
+            # Dag of nacht en het model van het tijdsblok waarin het voertuig de lijn kruiste.
+            _, e.dark, e.model = blocks[max(0, bisect.bisect_right(starts, e.frame) - 1)]
+            if fixed:
+                e.model = ""
         if project.tijd_fps:
             e.time_s = e.frame / project.tijd_fps
     if classifier is not None:
