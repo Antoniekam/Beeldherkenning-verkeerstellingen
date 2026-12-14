@@ -45,6 +45,12 @@ MOVE_MIN = 2         # ... dan volstaat een kern van zoveel beeldpunten (een lam
 RELATION_MIN = 10    # zoveel samenvallende lichtplekken maken het verband tussen de lijnen duidelijk
 RELATION_KEEP = 0.8  # wat van eerdere blokken meetelt
 MOVE_NEAR_S = 0.5    # een kern uit het meebewegende licht zo dicht bij een gewone kern is hetzelfde voertuig
+CHAIN_S = 0.75       # lichtkernen zonder modeltelling binnen zoveel seconden na elkaar kunnen één voertuig zijn
+CHAIN_SMALL = 100    # ... als een van de twee kleiner is dan dit (een volwaardig voertuig geeft een grotere kern)
+WAY_WINDOW_S = 1.0   # rijrichting: zoveel seconden rond de passage vergelijken tussen de evenwijdige lijnen
+WAY_LAG_S = 0.8      # grootste tijdverschil tussen twee evenwijdige lijnen
+WAY_SPAN = 0.12      # deel van de lijn rond de passage dat meedoet
+WAY_MIN = 3          # opgeteld verschil (in beelden) waaronder de richting onbekend blijft
 SMALL = 0.2         # een kern kleiner dan dit deel van de gebruikelijke kern op die lijn, vlak bij een grotere, is weerschijn
 LIGHT_HINT = "alleen lampen gezien (nacht), categorie niet te bepalen"
 
@@ -59,6 +65,7 @@ class Passage:
     t1: float
     area: int
     weak: bool = False  # alleen gezien in het meebewegende licht (zwakke lampen)
+    way: int = 0        # rijrichting gemeten uit de evenwijdige lijnen: +1 heen, -1 terug, 0 onbekend
 
     @property
     def t(self) -> float:
@@ -208,7 +215,8 @@ class LightCounter:
                 mid = (c0 + c1) // 2
                 if mid < self._skip or (not final and mid >= n - edge):
                     continue              # hoort bij het vorige of het volgende blok
-                self.passages.append(Passage(li, self._idx[mid], self._idx[c0], self._idx[c1], t0, t1, area, weak))
+                self.passages.append(Passage(li, self._idx[mid], self._idx[c0], self._idx[c1], t0, t1, area, weak,
+                                             self._way(li, mid, (t0 + t1) / 2)))
         if final:
             self._cols = [[] for _ in self._cols]
             self._side = [{d: [] for d in sc} for sc in self._side]
@@ -219,6 +227,33 @@ class LightCounter:
             self._side = [{d: c[-2 * edge:] for d, c in sc.items()} for sc in self._side]
             self._idx = self._idx[-2 * edge:]
             self._skip = edge
+
+    def _way(self, li: int, mid: int, t: float) -> int:
+        """Rijrichting van een lichtpassage: welke van de evenwijdige lijnen ziet het licht het eerst? Achterlichten
+        van een voertuig dat van de camera wegrijdt zijn net zo goed lampen als koplampen; alleen de volgorde
+        waarin het licht de lijnen passeert zegt welke kant het op gaat."""
+        side = self._side[li]
+        if not side:
+            return 0
+        lags = []
+        w, reach = int(WAY_WINDOW_S * self.fps), int(WAY_LAG_S * self.fps)
+        i0, i1 = max(0, mid - w), min(len(self._idx), mid + w)
+        for d in sorted(x for x in side if x > 0):
+            if -d not in side or i1 - i0 < 2 * reach + 3:
+                continue
+            a, b = (np.stack(side[x][i0:i1], 1).astype(np.float32) for x in (-d, d))
+            k = a.shape[0]
+            r0, r1 = int(max(0, (t - WAY_SPAN) * k)), int(min(k, (t + WAY_SPAN) * k) + 1)
+            pa, pb = a[r0:r1].max(0), b[r0:r1].max(0)
+            pa, pb = pa - np.median(pa), pb - np.median(pb)
+            best = max((float((pa[max(0, -l):len(pa) - max(0, l)] * pb[max(0, l):len(pb) - max(0, -l)]).sum()), l)
+                       for l in range(-reach, reach + 1))
+            lags.append(best[1])      # > 0: de lijn aan de kant 'heen' ziet het licht later
+        # Een verschil op de rand van het zoekgebied of twee paren die elkaar tegenspreken: geen uitspraak.
+        if not lags or any(abs(l) >= reach for l in lags) or (min(lags) < 0 < max(lags)):
+            return 0
+        total = sum(lags)
+        return 0 if abs(total) < WAY_MIN else (1 if total > 0 else -1)
 
     def _cores(self, li: int, S: np.ndarray):
         """Gewone kernen op de tellijn, aangevuld met zwakkere kernen uit het meebewegende licht."""
@@ -273,6 +308,7 @@ def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps
                 used_p.add(i)
                 used_e[j] = own[i]
         typical = float(np.median([p.area for p in own])) if own else 0.0
+        kept = []
         for i, p in enumerate(own):
             if i in used_p:
                 continue
@@ -287,8 +323,37 @@ def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps
                     q is not p and q.area > p.area and abs(q.frame - p.frame) <= MATCH_S * fps
                     and q.t0 <= p.t1 + MATCH_TOL and p.t0 <= q.t1 + MATCH_TOL for q in own):
                 continue
-            out.append(p)
+            kept.append(p)
+        out += _one_vehicle(kept, line, fps)
     return sorted(out, key=lambda p: p.frame)
+
+
+def _one_vehicle(passages: list[Passage], line: CountLine, fps: float) -> list[Passage]:
+    """Lichtpassages kort na elkaar die van één voertuig zijn: een vrachtwagen met zijlichten, een zwaailicht,
+    een knipperlicht of de lichtbundel op nat wegdek vlak voor de auto. Alleen op een lijn dwars op de weg, en
+    nooit als gemeten is dat de twee een andere kant op rijden (tegenliggers passeren elkaar wel tegelijk).
+    Twee volwaardige kernen blijven twee voertuigen: op een weg met meer stroken rijden ze naast elkaar. Een
+    kleine kern hoort bij een grote als van beide dezelfde rijrichting gemeten is; kleine kernen onderling
+    (de losse lampjes van een vrachtwagen) horen bij elkaar zolang de richting niet tegenstrijdig is. Een kleine
+    kern vlak vóór een grote is de lichtbundel op het wegdek; een kleine kern erna kan een ander voertuig zijn."""
+    p1, p2 = np.array(line.p1, float), np.array(line.p2, float)
+    if abs((p2 - p1)[0]) < 0.7 * np.hypot(*(p2 - p1)):
+        return passages
+    groups: list[list[Passage]] = []
+    for p in sorted(passages, key=lambda q: q.frame):
+        g = groups[-1] if groups else None
+        if g and p.f0 - max(q.f1 for q in g) <= CHAIN_S * fps and all(
+                q.way * p.way >= 0 and min(q.area, p.area) < CHAIN_SMALL
+                and (q.way == p.way != 0 or max(q.area, p.area) < CHAIN_SMALL or q.area < CHAIN_SMALL) for q in g):
+            g.append(p)
+        else:
+            groups.append([p])
+    out = []
+    for g in groups:
+        best = max(g, key=lambda q: q.area)
+        best.way = best.way or next((q.way for q in g if q.way), 0)
+        out.append(best)
+    return out
 
 
 def light_box(line: CountLine, p: Passage, shape, pad: float = 40.0) -> list[float]:
@@ -311,7 +376,7 @@ def direction(cap, line: CountLine, p: Passage) -> tuple[int, bool]:
     normal = np.array([-(p2 - p1)[1], (p2 - p1)[0]]) / length      # wijst naar de kant 'heen'
     prior = 1 if normal[1] > 0 else -1
     if abs(normal[1]) >= 0.7:
-        return prior, False
+        return (p.way, False) if p.way else (prior, False)
     c = p1 + p.t * (p2 - p1)
     r = int(0.5 * length * (p.t1 - p.t0) + 80)
     x0, y0 = int(max(0, c[0] - r)), int(max(0, c[1] - r))

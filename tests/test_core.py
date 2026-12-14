@@ -337,3 +337,46 @@ def test_nachtlicht_zwakke_lamp_telt_als_hij_meebeweegt():
     P = lc.finish()
     assert len(P) == 9
     assert [p.weak for p in P] == [False] * 8 + [True] and abs(P[-1].frame - 600) <= 2
+
+
+def test_nachtlicht_rijrichting_uit_evenwijdige_lijnen():
+    """Achterlichten van een voertuig dat wegrijdt zijn ook lampen: de richting komt uit de beweging van het licht."""
+    from verkeerstelling import nachtlicht as nl
+    from verkeerstelling.counting import CountLine
+    line = CountLine("A", (100, 150), (300, 150))            # dwars op de weg; 'heen' is omlaag in beeld
+    lc = nl.LightCounter([line], 30.0, (300, 400))
+    assert lc._side_pts[0]
+    cars = [(60, 10, 150), (160, -10, 250)]                  # (beeld waarop de lamp de lijn raakt, snelheid, x)
+    for idx in range(240):
+        frame = np.zeros((300, 400), np.uint8)
+        for t0, v, x in cars:
+            y = 150 + (idx - t0) * v
+            if 0 <= y < 292:
+                frame[y:y + 8, x - 10:x + 10] = 255
+        lc.observe(idx, frame)
+    P = lc.finish()
+    assert [p.way for p in P] == [1, -1]
+    assert [nl.direction(None, line, p) for p in P] == [(1, False), (-1, False)]
+
+
+def test_nachtlicht_lampjes_van_een_vrachtwagen_zijn_een_voertuig():
+    """Kleine lichtkernen kort na elkaar zijn één voertuig; twee volwaardige kernen of tegenliggers niet."""
+    from verkeerstelling import nachtlicht as nl
+    from verkeerstelling.counting import CountLine
+    line = CountLine("A", (100, 150), (300, 150))
+    P = nl.Passage
+    truck = [P(0, 100, 99, 101, 0.6, 0.7, 20), P(0, 115, 114, 116, 0.1, 0.2, 80), P(0, 125, 124, 126, 0.4, 0.5, 60, False, -1)]
+    out = nl._one_vehicle(truck, line, 30.0)
+    assert len(out) == 1 and out[0].area == 80 and out[0].way == -1
+    glow = [P(0, 100, 99, 101, 0.6, 0.7, 20, False, 1), P(0, 113, 110, 116, 0.2, 0.4, 400, False, 1)]
+    assert [p.area for p in nl._one_vehicle(glow, line, 30.0)] == [400]      # lichtbundel op nat wegdek voor de auto
+    side = [P(0, 100, 95, 105, 0.2, 0.4, 300, False, 1), P(0, 112, 108, 116, 0.6, 0.8, 250, False, 1)]
+    assert len(nl._one_vehicle(side, line, 30.0)) == 2                       # twee auto's naast elkaar
+    opposite = [P(0, 100, 99, 101, 0.6, 0.7, 20, False, -1), P(0, 105, 102, 108, 0.2, 0.4, 400, False, 1)]
+    assert len(nl._one_vehicle(opposite, line, 30.0)) == 2                   # tegenliggers passeren tegelijk
+    after = [P(0, 100, 97, 103, 0.2, 0.6, 300), P(0, 108, 108, 108, 0.8, 0.9, 9)]
+    assert len(nl._one_vehicle(after, line, 30.0)) == 2                      # kleine kern erna, richting onbekend
+    before = [P(0, 100, 99, 101, 0.6, 0.7, 30), P(0, 113, 110, 116, 0.2, 0.4, 800)]
+    assert len(nl._one_vehicle(before, line, 30.0)) == 1                     # lichtbundel voor de auto uit
+    sideways = CountLine("V", (150, 100), (150, 300))                        # lijn langs de weg: regel geldt niet
+    assert len(nl._one_vehicle(truck, sideways, 30.0)) == 3
