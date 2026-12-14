@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .categories import BROMFIETS, CATEGORIES, FIETS, MOTOR, VOETGANGER
+from .categories import BAKFIETS, BROMFIETS, FINE, FIETS, MOTOR, VOETGANGER
 from .counting import DOUBLE_HINT, PART_HINT, Counter
 from .detector import Detector
 from .project import Project
@@ -76,7 +76,7 @@ def categorize(project: Project, classifier, on_progress=None):
     if not events:
         return
     emb = np.concatenate(embs)
-    exclude = (FIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
+    exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
@@ -85,8 +85,8 @@ def categorize(project: Project, classifier, on_progress=None):
         e.confidence = round(float(p[order[0]]), 3)
         e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
-            e.reasons.append(f"lage zekerheid, mogelijk ook {CATEGORIES[order[1]]}")
-        elif name in (MOTOR, BROMFIETS) and p[CATEGORIES.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
+            e.reasons.append(f"lage zekerheid, mogelijk ook {FINE[order[1]]}")
+        elif name in (MOTOR, BROMFIETS) and p[FINE.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
             e.reasons.append("motor of brom-/snorfiets")
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)

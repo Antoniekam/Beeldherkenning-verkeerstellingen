@@ -10,6 +10,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from . import categories as cat
 from .categories import CATEGORIES
 from .project import Project
 
@@ -72,7 +73,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
             L = get_column_letter(c)
             ws.cell(row=r, column=c, value=f"=SUM({L}8:{L}{r - 1})").font = Font(bold=True)
     _widths(ws, [34] + [14] * (len(CATEGORIES) + 1))
-    ws.row_dimensions[7].height = 32
+    ws.row_dimensions[7].height = 48
 
     wi = wb.create_sheet("Per interval")
     _header(wi, 1, ["Interval", "Stroom"] + CATEGORIES + ["Totaal"])
@@ -88,7 +89,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
             wi.cell(row=r, column=c, value=per[(iv, st, k)])
         wi.cell(row=r, column=len(CATEGORIES) + 3, value=f"=SUM(C{r}:{get_column_letter(len(CATEGORIES) + 2)}{r})")
     _widths(wi, [18, 34] + [14] * (len(CATEGORIES) + 1))
-    wi.row_dimensions[1].height = 32
+    wi.row_dimensions[1].height = 48
     wi.freeze_panes = "C2"
 
     wt = wb.create_sheet("Tellingen")
@@ -111,8 +112,53 @@ def export_excel(project: Project, path: str | Path) -> Path:
     wt.freeze_panes = "A2"
     wt.auto_filter.ref = f"A1:K{max(1, len(events) + 1)}"
 
+    _bundles(wb, valid)
+    _classes(wb)
     wb.save(path)
     return path
+
+
+def _bundles(wb, valid) -> None:
+    """Tabblad met de fijne klassen gebundeld naar NDW-lengteklasse, de driedeling en de oude 9 categorieën."""
+    ws = wb.create_sheet("Bundelingen")
+    streams = sorted({e.stream for e in valid})
+    r = 1
+    blocks = (("NDW-lengteklassen", cat.NDW_NAMES, lambda c: cat.NDW_NAMES[cat.NDW[c]]),
+              ("Driedeling", cat.THREE_NAMES, lambda c: cat.THREE_NAMES[cat.THREE[c]]),
+              ("Categorieën van versie 1", cat.OLD_NAMES, lambda c: cat.OLD[c]))
+    for title, names, key in blocks:
+        ws.cell(row=r, column=1, value=title).font = Font(bold=True, size=12)
+        _header(ws, r + 1, ["Stroom"] + names + ["Totaal"])
+        ws.row_dimensions[r + 1].height = 48
+        tally = Tally((e.stream, key(e.category)) for e in valid if e.category in cat.NDW)
+        first = r + 2
+        r = first
+        for st in streams:
+            ws.cell(row=r, column=1, value=st)
+            for c, k in enumerate(names, 2):
+                ws.cell(row=r, column=c, value=tally[(st, k)])
+            ws.cell(row=r, column=len(names) + 2, value=f"=SUM(B{r}:{get_column_letter(len(names) + 1)}{r})")
+            r += 1
+        ws.cell(row=r, column=1, value="Totaal").font = Font(bold=True)
+        if streams:
+            for c in range(2, len(names) + 3):
+                L = get_column_letter(c)
+                ws.cell(row=r, column=c, value=f"=SUM({L}{first}:{L}{r - 1})").font = Font(bold=True)
+        r += 3
+    _widths(ws, [34] + [18] * 10)
+
+
+def _classes(wb) -> None:
+    """Tabblad dat per klasse uitlegt wat erin valt en waarnaar hij gebundeld wordt."""
+    ws = wb.create_sheet("Klassen")
+    _header(ws, 1, ["Klasse", "Wat valt erin", "Groep", "RDW-categorieën", "NDW-lengteklasse", "Driedeling",
+                    "Categorie versie 1"])
+    for r, c in enumerate(CATEGORIES, 2):
+        row = [c, cat.DESCRIPTIONS[c], cat.GROUP[c], cat.RDW[c], cat.NDW_NAMES[cat.NDW[c]],
+               cat.THREE_NAMES[cat.THREE[c]], cat.OLD[c]]
+        for col, v in enumerate(row, 1):
+            ws.cell(row=r, column=col, value=v).alignment = Alignment(wrap_text=True, vertical="top")
+    _widths(ws, [26, 70, 22, 34, 34, 18, 20])
 
 
 def export_csv(project: Project, path: str | Path) -> Path:

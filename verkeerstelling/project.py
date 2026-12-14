@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .categories import modern
 from .counting import CountLine, Event
 
 
@@ -83,6 +84,9 @@ class Project:
             p.settings = Settings(**d.get("settings", {}))
             p.lines = [CountLine(l["name"], tuple(l["p1"]), tuple(l["p2"])) for l in d.get("lines", [])]
             p.events = [Event(**e) for e in d.get("events", [])]
+            for e in p.events:
+                # Telling uit versie 1.x: de oude categorienaam omzetten naar de huidige klasse.
+                e.category, e.category_auto = modern(e.category), modern(e.category_auto)
         else:
             dt = parse_start_from_filename(video)
             p.start = dt.isoformat() if dt else ""

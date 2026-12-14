@@ -1,0 +1,134 @@
+# Definities van de 17 telklassen
+
+Dit document legt vast wat in welke klasse hoort. Het geldt voor het programma, voor iedereen die tellingen
+controleert en voor het labelen van trainingsvoorbeelden. Bij twijfel beslist dit document, niet het gevoel.
+
+## Algemene regels
+
+1. **Uiterlijk beslist.** De klasse volgt uit wat op het beeld te zien is: carrosserievorm, cabine, aantal delen
+   en lengte. Gewicht, vermogen, kentekenkleur en wat er op het kentekenbewijs staat tellen niet mee, want die zijn
+   niet te zien.
+2. **Eén telling is één voertuig of één combinatie.** Het trekkende voertuig met alles wat eraan hangt is samen
+   één telling. De klasse is die van de hele combinatie.
+3. **Lading telt niet.** Auto's op een autotransporter, een graafmachine op een dieplader of een boot op een
+   trailer zijn geen eigen telling en veranderen de klasse niet.
+4. **Berijder en voertuig zijn samen het voertuig.** Wie naast de fiets loopt is Voetganger.
+5. **Hulpdiensten en bedrijfsvoertuigen gaan op vorm.** Politieauto is Personenauto, ambulance is Bestelauto,
+   brandweerwagen is Vrachtwagen.
+6. **Niet te zien is niet te kiezen.** Is op geen enkel beeld van de passage te zien welke van twee klassen het is,
+   dan heet het voorbeeld bij het labelen "onduidelijk" en telt het niet mee in de nauwkeurigheid. Het programma
+   kiest dan de waarschijnlijkste klasse en zet de telling bij de twijfelgevallen.
+
+## Beslisvolgorde
+
+Loop de vragen van boven naar beneden af; het eerste "ja" bepaalt de klasse.
+
+1. Loopt de persoon (ook met kinderwagen, rollator, rolstoel, skeelers, fiets aan de hand)? **Voetganger**
+2. Tweewieler of driewieler op trapkracht?
+   - met een bak of laadplatform als deel van het frame: **Bakfiets**
+   - anders: **Fiets**
+3. Tweewieler met motor?
+   - scootermodel (voeten op een plank, kleine wielen) of brommer met smal frame: **Brom-/snorfiets**
+   - motorfiets (grote wielen, tank tussen de knieën), ook met zijspan: **Motor**
+4. Klein voertuig met drie of vier wielen dat geen auto is (brommobiel, trike, quad, scootmobiel)?
+   **Brommobiel/driewieler**
+5. Landbouwtrekker of werkmachine (shovel, graafmachine, mobiele kraan, heftruck, veegmachine)?
+   **Landbouw-/werkvoertuig**
+6. Buscarrosserie voor personenvervoer, langer dan een bestelbus?
+   - met harmonica: **Gelede bus**
+   - uit één stuk: **Bus**
+7. Vrachtwagencabine (hoge rechte cabine boven de vooras, grote wielen)?
+   - trekker zonder iets erachter: **Losse trekker**
+   - trekker met oplegger en daarachter nog een aanhanger, of bakwagen met dolly en oplegger
+     (twee knikpunten, ruim 25 m): **LZV**
+   - trekker met oplegger: **Trekker met oplegger**
+   - bakwagen met aanhanger: **Vrachtwagen met aanhanger**
+   - bakwagen alleen: **Vrachtwagen**
+8. Personen- of bestelauto?
+   - met aanhanger, caravan, paardentrailer of boottrailer: **Auto met aanhanger**
+   - dichte laadruimte zonder zijruiten achter de voorportieren, open laadbak of pick-up: **Bestelauto**
+   - anders: **Personenauto**
+
+## De klassen
+
+| Klasse | Hoort erbij | Hoort er niet bij | RDW | NDW | Driedeling |
+|---|---|---|---|---|---|
+| Voetganger | Wandelaar, hardloper, kinderwagen, rollator, rolstoel, skeeleraar, skater, fiets aan de hand | Scootmobiel | geen | geen | langzaam verkeer |
+| Fiets | Stadsfiets, e-bike, fatbike, speed-pedelec, racefiets, ligfiets, step en e-step, fiets met fietskar, longtail | Bakfiets, snorfiets | geen (speed-pedelec L1e) | geen | langzaam verkeer |
+| Bakfiets | Twee- of driewielige bakfiets, bezorgbakfiets, fietstaxi | Fiets met krat of fietskar | geen | geen | langzaam verkeer |
+| Brom-/snorfiets | Scooter, brommer, elektrische scooter | Fatbike, motorscooter op de snelweg | L1e | 1 | licht |
+| Motor | Motorfiets, motor met zijspan, grote motorscooter | Trike, quad | L3e, L4e | 1 | licht |
+| Brommobiel/driewieler | Brommobiel, trike, quad, scootmobiel, tuktuk | Kleine personenauto | L2e, L5e, L6e, L7e | 2 | licht |
+| Personenauto | Hatchback, sedan, stationwagen, SUV, MPV, sportwagen, personenbusje met ruiten rondom, taxi | Pick-up, bestelauto met dichte zijkant | M1 | 2 | licht |
+| Bestelauto | Kleine en grote bestelbus, bestelbus met bakopbouw of open laadbak, pick-up, ambulance, kampeerauto | Bakwagen met vrachtwagencabine | N1 (ook kampeerauto M1, minibus M2) | 2 | licht |
+| Auto met aanhanger | Personen- of bestelauto met aanhanger, caravan, paardentrailer, boottrailer, autoambulance-aanhanger | Auto met fietsendrager of dakkoffer | M1 of N1 met O1 of O2 | 3 | middelzwaar op lengte |
+| Vrachtwagen | Bakwagen, kipper, vuilniswagen, betonmixer, tankwagen uit één stuk, takelwagen, brandweerwagen, vrachtwagen met laadkraan | Bestelbus met bakopbouw | N2, N3 | 3 | middelzwaar |
+| Losse trekker | Trekker met koppelschotel zonder oplegger | Korte bakwagen | N3 | 3 | middelzwaar |
+| Trekker met oplegger | Huif-, koel-, tank-, kipper- en containeroplegger, dieplader, autotransporter met oplegger | Bakwagen met aanhanger | N3 met O4 | 5 | zwaar |
+| Vrachtwagen met aanhanger | Bakwagen met aanhangwagen of middenasaanhanger, autotransporter als bakwagen met aanhanger | Trekker met oplegger | N2 of N3 met O3 of O4 | 5 | zwaar |
+| LZV | Trekker met oplegger en aanhanger, bakwagen met dolly en oplegger | Gewone combinatie van 16,5 of 18,75 m | N3 met O3 en O4 | 5 | zwaar |
+| Bus | Lijnbus, touringcar, dubbeldekker, midibus met buscarrosserie, bus met bagageaanhanger | Personenbusje op basis van een bestelbus | M2, M3 | 4 | middelzwaar |
+| Gelede bus | Bus met harmonica | | M3 | 5 | zwaar |
+| Landbouw-/werkvoertuig | Landbouwtrekker met of zonder aanhanger of werktuig, shovel, graafmachine op wielen, mobiele kraan, heftruck, veegmachine | Vrachtwagen met laadkraan, quad | T, C, R, S, U | 3 | middelzwaar |
+
+Naast de 17 klassen bestaat **Licht (soort onbekend)**: een licht voertuig waarvan de soort niet te zien is,
+bijvoorbeeld een tegenligger in het donker waarvan alleen de koplampen zichtbaar zijn. Het is geen klasse
+waaruit het categoriemodel kiest; het programma gebruikt hem alleen als er geen bruikbare uitsnede is.
+
+De NDW-lengteklasse en de driedeling zijn toegekend op de lengte die bij de klasse hoort, zoals een meetlus in
+de weg het voertuig zou indelen. Een auto met caravan is naar soort een licht voertuig, maar valt op lengte in
+klasse 3. In de export staan de fijne klassen, zodat beide bundelingen mogelijk blijven.
+
+## Grensgevallen
+
+**Personenauto of Bestelauto.** Beslissend is de zijkant achter de voorportieren: ruiten is Personenauto,
+dicht plaatwerk of een open laadbak is Bestelauto. Een personenbusje (Transporter, Vito, Transit met ruiten
+rondom) is dus Personenauto, een SUV op grijs kenteken ook. Is de zijkant op geen enkel beeld te zien, dan
+beslist het model: een hoog en hoekig bestelmodel is Bestelauto, de rest Personenauto. Een pick-up is altijd
+Bestelauto.
+
+**Bestelauto of Vrachtwagen.** Beslissend is de cabine. Een bestelbus-neus (Sprinter, Daily, Master, Crafter)
+met een bak, huif of laadklep erachter blijft Bestelauto, ook als hij groot is. Een vrachtwagencabine boven de
+vooras met grote wielen is Vrachtwagen, ook als de wagen kort is.
+
+**Kampeerauto.** Elke kampeerauto is Bestelauto, ook met een opbouw boven de cabine.
+
+**Vrachtwagen of Losse trekker.** Een trekker is kort, heeft achter de cabine een open chassis met
+koppelschotel en geen laadbak.
+
+**Trekker met oplegger of Vrachtwagen met aanhanger.** Bij een oplegger begint de laadruimte direct achter de
+cabine en zit het knikpunt boven de achteras van de trekker. Bij een aanhanger zijn er twee losse laadbakken
+met een zichtbare tussenruimte. Recht van voren is dit vaak niet te zien: dan beslist een later of eerder beeld
+van dezelfde passage, en anders is het "onduidelijk".
+
+**LZV.** Alleen bij twee zichtbare knikpunten of drie delen. Een lange oplegger alleen is geen LZV.
+
+**Bus of Personenauto.** Een busje op basis van een bestelbus met ruiten rondom is Personenauto. Bus begint
+bij een echte buscarrosserie: vlakke voorkant, busdeur, duidelijk langer dan een bestelbus.
+
+**Brom-/snorfiets of Motor.** Een scootermodel is Brom-/snorfiets, een motorfiets is Motor. Op een autosnelweg
+mag geen bromfiets rijden: een scootermodel is daar Motor. Het verschil tussen bromfiets en snorfiets is niet
+te zien.
+
+**Fiets of Brom-/snorfiets.** Trappers en een fietsframe is Fiets, ook als er een motor in zit (e-bike,
+fatbike, speed-pedelec). Een scooter zonder trappers is Brom-/snorfiets.
+
+**Fiets of Bakfiets.** Bakfiets alleen als de bak of het laadplatform deel is van het frame. Een krat voorop,
+fietstassen of een kar erachter maken het geen Bakfiets.
+
+**Landbouw-/werkvoertuig of Vrachtwagen.** Een vrachtwagen met een laadkraan of een opbouw blijft
+Vrachtwagen. Een mobiele kraan of machine die als geheel een werktuig is, is Landbouw-/werkvoertuig.
+
+**Takelwagen met een auto erop.** Eén telling, Vrachtwagen (of Bestelauto bij een bestelneus).
+
+## Niet te onderscheiden met een camera
+
+Deze grenzen liggen op gewicht, vermogen of het kentekenbewijs. De klasse krijgt alle RDW-categorieën mee die
+erin kunnen vallen.
+
+- N1 tegenover N2 (3.500 kg) en N2 tegenover N3 (12.000 kg)
+- M2 tegenover M3 (5.000 kg) bij bussen
+- O1 tot en met O4 bij aanhangers
+- bromfiets tegenover snorfiets
+- fiets tegenover e-bike en speed-pedelec
+- personenauto tegenover bestelauto op grijs kenteken met dezelfde carrosserie

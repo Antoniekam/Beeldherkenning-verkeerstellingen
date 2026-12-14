@@ -22,7 +22,7 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
 3. **Verwerken.** "Verwerk deze video" of "Verwerk alle klaarstaande video's". Je ziet de voortgang, de snelheid
    en de resterende tijd.
 4. **Controleren.** De lijst toont eerst alleen de twijfelgevallen. Bij elke telling speelt het stukje video in
-   een lus. Toets 1 t/m 9 voor de categorie, Enter als het klopt, Delete als het geen voertuig of een
+   een lus. Toets de letter of het cijfer op de knop voor de categorie, Enter als het klopt, Delete als het geen voertuig of een
    dubbeltelling is. De lijst springt vanzelf naar de volgende.
 5. **Exporteren.** Naar Excel (Samenvatting, Per interval, en elke telling met link naar de snapshot) of CSV.
 

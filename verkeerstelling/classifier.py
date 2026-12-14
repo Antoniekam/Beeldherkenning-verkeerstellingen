@@ -1,7 +1,7 @@
 """Bepaalt de telcategorie van een voertuig uit zijn scherpste uitsnede.
 
 Het detectiemodel kent maar zes klassen. Dit tweede model (CLIP-beeldmodel, MIT-licentie) vergelijkt de
-uitsnede met beschrijvingen van alle negen categorieën, en daarnaast met de voorbeelden die de gebruiker
+uitsnede met beschrijvingen van alle zeventien klassen, en daarnaast met de voorbeelden die de gebruiker
 in het controlescherm heeft beoordeeld. Zo wordt het programma beter naarmate het meer gebruikt wordt.
 """
 from __future__ import annotations
@@ -19,15 +19,21 @@ CLIP_URL = "https://github.com/Antoniekam/Beeldherkenning-verkeerstellingen/rele
 MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
 STD = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
 
-# Welke categorieën mogelijk zijn gegeven wat het detectiemodel zag, met een voorkeursgewicht.
+# Welke klassen mogelijk zijn gegeven wat het detectiemodel zag, met een voorkeursgewicht.
 PRIOR = {
-    cat.COCO_PERSON: {cat.VOETGANGER: 1.0, cat.FIETS: 0.5, cat.BROMFIETS: 0.3, cat.MOTOR: 0.2},
-    cat.COCO_BICYCLE: {cat.FIETS: 1.0, cat.BROMFIETS: 0.5, cat.MOTOR: 0.2, cat.VOETGANGER: 0.2},
-    cat.COCO_MOTORCYCLE: {cat.MOTOR: 1.0, cat.BROMFIETS: 1.0, cat.FIETS: 0.4},
-    cat.COCO_CAR: {cat.LICHT: 1.0, cat.MIDDELZWAAR: 0.25, cat.LANDBOUW: 0.15, cat.ZWAAR: 0.05, cat.BUS: 0.05},
-    cat.COCO_BUS: {cat.BUS: 1.0, cat.ZWAAR: 0.4, cat.MIDDELZWAAR: 0.4, cat.LICHT: 0.3, cat.LANDBOUW: 0.1},
-    cat.COCO_TRUCK: {cat.MIDDELZWAAR: 1.0, cat.ZWAAR: 1.0, cat.LICHT: 0.6, cat.LANDBOUW: 0.6, cat.BUS: 0.3},
+    cat.COCO_PERSON: {cat.VOETGANGER: 1.0, cat.FIETS: 0.5, cat.BAKFIETS: 0.3, cat.BROMFIETS: 0.3, cat.MOTOR: 0.2},
+    cat.COCO_BICYCLE: {cat.FIETS: 1.0, cat.BAKFIETS: 0.6, cat.BROMFIETS: 0.5, cat.MOTOR: 0.2, cat.VOETGANGER: 0.2},
+    cat.COCO_MOTORCYCLE: {cat.MOTOR: 1.0, cat.BROMFIETS: 1.0, cat.FIETS: 0.4, cat.BAKFIETS: 0.4,
+                          cat.BROMMOBIEL: 0.3},
+    cat.COCO_CAR: {cat.PERSONENAUTO: 1.0, cat.BESTEL: 1.0, cat.AUTO_AANHANGER: 0.5, cat.BROMMOBIEL: 0.3,
+                   cat.VRACHT: 0.25, cat.LANDBOUW: 0.15, cat.TREKKER: 0.1, cat.OPLEGGER: 0.05, cat.BUS: 0.05},
+    cat.COCO_BUS: {cat.BUS: 1.0, cat.GELEDE_BUS: 1.0, cat.OPLEGGER: 0.4, cat.VRACHT: 0.4, cat.VRACHT_AANHANGER: 0.3,
+                   cat.BESTEL: 0.3, cat.LZV: 0.2, cat.PERSONENAUTO: 0.1, cat.LANDBOUW: 0.1},
+    cat.COCO_TRUCK: {cat.VRACHT: 1.0, cat.OPLEGGER: 1.0, cat.TREKKER: 1.0, cat.VRACHT_AANHANGER: 1.0, cat.LZV: 1.0,
+                     cat.BESTEL: 0.6, cat.AUTO_AANHANGER: 0.6, cat.LANDBOUW: 0.6, cat.BUS: 0.3,
+                     cat.GELEDE_BUS: 0.3, cat.PERSONENAUTO: 0.15},
 }
+K = len(cat.FINE)
 
 
 def prepare(crop: np.ndarray, size: int = 224) -> np.ndarray:
@@ -49,8 +55,7 @@ class Classifier:
         t = np.load(Path(__file__).with_name("clip_text.npz"), allow_pickle=False)
         self.text = t["emb"]                                  # (P, 512) per beschrijving
         self.scale = float(t["scale"])
-        cats = [("Middelzwaar" if c == "Aanhanger" else str(c)) for c in t["cat"]]
-        self.text_cat = np.array([cat.CATEGORIES.index(c) for c in cats])
+        self.text_cat = np.array([cat.FINE.index(str(c)) for c in t["cat"]])
         self.examples = np.zeros((0, 512), np.float32)        # beoordeelde voorbeelden van de gebruiker
         self.example_cat = np.zeros(0, int)
 
@@ -62,19 +67,22 @@ class Classifier:
         return np.concatenate(out) if out else np.zeros((0, 512), np.float32)
 
     def set_examples(self, emb: np.ndarray, labels: list[str]):
-        keep = [i for i, l in enumerate(labels) if l in cat.CATEGORIES]
+        # Alleen voorbeelden met een fijne klasse tellen mee. Voorbeelden uit versie 1.x met een grove naam
+        # (Licht, Middelzwaar, Zwaar) zeggen niet welke fijne klasse het was en blijven buiten beschouwing.
+        labels = [cat.from_label(l) for l in labels]
+        keep = [i for i, l in enumerate(labels) if l in cat.FINE]
         self.examples = emb[keep] if len(keep) else np.zeros((0, 512), np.float32)
-        self.example_cat = np.array([cat.CATEGORIES.index(labels[i]) for i in keep], int)
+        self.example_cat = np.array([cat.FINE.index(labels[i]) for i in keep], int)
 
     def zero_shot(self, emb: np.ndarray) -> np.ndarray:
-        """Kans per categorie op basis van de beschrijvingen. (N, 9)"""
+        """Kans per categorie op basis van de beschrijvingen. (N, 17)"""
         # Fietsers scoren op onscherp camerabeeld structureel te laag tegenover brommers; gemeten correctie.
-        bias = np.where(self.text_cat == cat.CATEGORIES.index(cat.FIETS), 0.045, 0.0)
+        bias = np.where(self.text_cat == cat.FINE.index(cat.FIETS), 0.045, 0.0)
         logits = self.scale * (emb @ self.text.T + bias)
         e = np.exp(logits - logits.max(1, keepdims=True))
         p = e / e.sum(1, keepdims=True)
-        out = np.zeros((len(emb), len(cat.CATEGORIES)), np.float32)
-        for k in range(len(cat.CATEGORIES)):
+        out = np.zeros((len(emb), K), np.float32)
+        for k in range(K):
             out[:, k] = p[:, self.text_cat == k].sum(1)
         return out
 
@@ -82,13 +90,13 @@ class Classifier:
         """Kans per categorie op basis van de meest gelijkende beoordeelde voorbeelden, plus per voertuig
         hoe zwaar die mogen meetellen (alleen als er echt gelijkende voorbeelden zijn)."""
         n = len(self.examples)
-        out = np.zeros((len(emb), len(cat.CATEGORIES)), np.float32)
+        out = np.zeros((len(emb), K), np.float32)
         if n < 5:
             return out, np.zeros(len(emb), np.float32)
         sim = emb @ self.examples.T
         idx = np.argsort(-sim, 1)[:, :k]
         # Zeldzame categorieën zwaarder laten wegen, anders overstemmen de vele auto's alles.
-        counts = np.bincount(self.example_cat, minlength=len(cat.CATEGORIES)).astype(np.float32)
+        counts = np.bincount(self.example_cat, minlength=K).astype(np.float32)
         rarity = 1.0 / np.sqrt(np.maximum(counts, 1.0))
         for i in range(len(emb)):
             w = np.exp(30.0 * (sim[i, idx[i]] - 1.0)) * rarity[self.example_cat[idx[i]]]
@@ -103,7 +111,7 @@ class Classifier:
         if speed is None:
             return {}
         if speed < 0.7:
-            return {cat.VOETGANGER: 3.0, cat.FIETS: 0.7, cat.BROMFIETS: 0.2, cat.MOTOR: 0.2}
+            return {cat.VOETGANGER: 3.0, cat.FIETS: 0.7, cat.BAKFIETS: 0.7, cat.BROMFIETS: 0.2, cat.MOTOR: 0.2}
         if speed > 1.5:
             return {cat.VOETGANGER: 0.1}
         return {}
@@ -115,17 +123,17 @@ class Classifier:
         p = (1 - w[:, None]) * p + w[:, None] * pk
         for i, votes in enumerate(coco_votes):
             total = sum(votes.values()) or 1.0
-            prior = np.full(len(cat.CATEGORIES), 0.02, np.float32)
+            prior = np.full(K, 0.02, np.float32)
             for cls, v in votes.items():
                 for c, weight in PRIOR.get(int(cls), {}).items():
-                    prior[cat.CATEGORIES.index(c)] += weight * v / total
+                    prior[cat.FINE.index(c)] += weight * v / total
             small = sum(v for c, v in votes.items() if int(c) in (cat.COCO_PERSON, cat.COCO_BICYCLE, cat.COCO_MOTORCYCLE))
             if speeds is not None and small > 0.5 * total:
                 for c, f in self.speed_prior(speeds[i]).items():
-                    prior[cat.CATEGORIES.index(c)] *= f
+                    prior[cat.FINE.index(c)] *= f
             for c in exclude:
                 # Categorieën die op deze weg niet voorkomen (autosnelweg: geen fiets, brommer of voetganger).
-                prior[cat.CATEGORIES.index(c)] = 0.0
+                prior[cat.FINE.index(c)] = 0.0
             p[i] *= prior
         p /= p.sum(1, keepdims=True) + 1e-9
-        return [cat.CATEGORIES[j] for j in p.argmax(1)], p
+        return [cat.FINE[j] for j in p.argmax(1)], p

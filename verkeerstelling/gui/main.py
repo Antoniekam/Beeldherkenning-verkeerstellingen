@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import export, pipeline, training
-from ..categories import CATEGORIES, DESCRIPTIONS
+from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
@@ -756,12 +756,12 @@ class MainWindow(QMainWindow):
         grid = QGridLayout()
         self.cat_buttons = []
         for i, c in enumerate(CATEGORIES):
-            b = QPushButton(f"{i + 1}  {c}")
+            b = QPushButton(f"{SHORTCUTS[i]}  {c}")
             b.setToolTip(DESCRIPTIONS[c])
             b.clicked.connect(lambda _, c=c: self.set_category(c))
             grid.addWidget(b, i // 3, i % 3)
             self.cat_buttons.append(b)
-            QShortcut(QKeySequence(str(i + 1)), w, activated=lambda c=c: self.set_category(c))
+            QShortcut(QKeySequence(SHORTCUTS[i]), w, activated=lambda c=c: self.set_category(c))
         rl.addLayout(grid)
         row = QHBoxLayout()
         ok = QPushButton("Klopt  (Enter)")
@@ -775,7 +775,7 @@ class MainWindow(QMainWindow):
         for key, fn in ((Qt.Key_Return, self.confirm), (Qt.Key_Enter, self.confirm), (Qt.Key_Space, self.confirm),
                         (Qt.Key_Delete, self.remove)):
             QShortcut(QKeySequence(key), w, activated=fn)
-        hint = QLabel("Sneltoetsen: 1 t/m 9 kiest de categorie, Enter of spatie bevestigt, Delete verwijdert de telling. "
+        hint = QLabel("Sneltoetsen: de letter of het cijfer op de knop kiest de categorie, Enter of spatie bevestigt, Delete verwijdert de telling. "
                       "Daarna springt de lijst vanzelf naar de volgende. Met de pijltjes blader je zelf.")
         hint.setObjectName("hint")
         hint.setWordWrap(True)

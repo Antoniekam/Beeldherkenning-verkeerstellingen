@@ -268,7 +268,7 @@ class Counter:
 
     def _make_event(self, track, crossings, fps: float) -> Event | None:
         cls, conf, area, share, votes = self._classify(track)
-        category = self.class_map.get(cls, cat.LICHT)
+        category = self.class_map.get(cls, cat.PERSONENAUTO)
         reasons = []
 
         if cls == cat.COCO_CAR:
@@ -277,11 +277,11 @@ class Counter:
         elif cls == cat.COCO_TRUCK:
             if len(self._car_areas) >= 5:
                 ratio = area / float(np.median(self._car_areas))
-                category = cat.ZWAAR if ratio >= 3.0 else cat.MIDDELZWAAR
+                category = cat.OPLEGGER if ratio >= 3.0 else cat.VRACHT
                 if 2.0 <= ratio <= 4.5:
-                    reasons.append("middelzwaar of zwaar onzeker")
+                    reasons.append("vrachtwagen of combinatie onzeker")
             else:
-                reasons.append("middelzwaar of zwaar onzeker")
+                reasons.append("vrachtwagen of combinatie onzeker")
         elif cls == cat.COCO_MOTORCYCLE:
             reasons.append("motor of brom-/snorfiets")
         if share < 0.7:

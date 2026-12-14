@@ -34,7 +34,7 @@ def _drive(lines, junction, path, cls=cat.COCO_CAR):
 def test_one_vehicle_counted_once_per_line():
     lines = [CountLine("A", (0, 100), (200, 100))]
     ev = _drive(lines, False, [(100, 40 + 8 * i) for i in range(20)])
-    assert len(ev) == 1 and ev[0].category == cat.LICHT and not ev[0].doubt
+    assert len(ev) == 1 and ev[0].category == cat.PERSONENAUTO and not ev[0].doubt
 
 
 def test_junction_stream_and_doubt_for_motorcycle():
