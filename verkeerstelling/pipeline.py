@@ -243,7 +243,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 pending[(t.id, cross_frame)] = name
         for t in finished:
             close(t)
-        if turns and (idx // stride) % 50 == 49:
+        if turns and (idx // stride) % 150 == 149:
             settle(idx)
         if on_progress and (idx // stride) % 10 == 0:
             preview = None

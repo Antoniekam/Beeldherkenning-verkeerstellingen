@@ -15,7 +15,7 @@ tellingen op, elk met maar één gekruiste lijn. Daarom gebeurt hier het volgend
 """
 from __future__ import annotations
 
-from collections import Counter as Tally, defaultdict
+from collections import Counter as Tally, defaultdict  # noqa: F401
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -218,8 +218,8 @@ class Junction:
     """Bepaalt de bewegingen uit ritten. Onthoudt de rijlijnen van volledig gevolgde voertuigen om bij een
     onvolledige rit het ontbrekende eind te schatten."""
 
-    PAIR_S = 8.0          # losse 'binnengekomen' en 'vertrokken' ritten koppelen tot zoveel seconden ertussen
-    MIN_VOTES = 4
+    PAIR_S = 90.0         # een binnenkomst wacht zo lang op een bijpassend vertrek (wachtrij voor het kruispunt)
+    PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
     GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
 
@@ -229,24 +229,20 @@ class Junction:
         self.stitcher = stitcher or Stitcher()
         mids = np.array([[(l.p1[0] + l.p2[0]) / 2, (l.p1[1] + l.p2[1]) / 2] for l in self.lines]) if self.lines else np.zeros((1, 2))
         self.centre = mids.mean(axis=0)
-        self._in_votes: dict[str, Tally] = defaultdict(Tally)      # lijn -> richting -> aantal keer 'binnenkomst'
+        self._by_name = {l.name: l for l in self.lines}
+        self._left: dict[int, tuple] = {}
+        self._open: list = []              # binnenkomsten die nog op een vertrek wachten
         self._paths: dict[tuple, list] = defaultdict(list)          # (herkomst, bestemming) -> rijlijnen
         self._count: Tally = Tally()
 
     # --- richting van een kruising: het kruispunt op of af? ---
     def inward(self, line_name: str, direction: int) -> bool:
-        """Rijdt een voertuig met deze kruising het kruispunt op? Geleerd van volledig gevolgde voertuigen; zolang
-        er daarvan te weinig zijn: de kant waar het midden van alle armen ligt."""
-        votes = self._in_votes[line_name]
-        if votes[direction] + votes[-direction] >= self.MIN_VOTES and votes[direction] != votes[-direction]:
-            return votes[direction] > votes[-direction]
-        line = next(l for l in self.lines if l.name == line_name)
+        """Rijdt een voertuig met deze kruising het kruispunt op? Het kruispunt ligt aan de kant van de lijn waar
+        het midden van alle armen ligt."""
+        line = self._by_name[line_name]
         return (line.side(self.centre) > 0) == (direction > 0)
 
     def _learn(self, m: Movement):
-        f, l = m.first, m.last
-        self._in_votes[f[1]][f[2]] += 1
-        self._in_votes[l[1]][-l[2]] += 1
         pts = np.array([_anchor(o[1]) for o in m.history])
         step = max(1, len(pts) // 40)
         key = (m.origin, m.destination)
@@ -257,8 +253,15 @@ class Junction:
 
     def has_left(self, track) -> bool:
         """Was de laatste kruising van dit spoor een vertrek van het kruispunt?"""
-        cr = [c for c in crossings_of(track.history, self.lines, 0.0)]
-        return bool(cr) and not self.inward(cr[-1][1], cr[-1][2])
+        n = len(track.history)
+        hit = self._left.get(track.id)
+        if hit is None or hit[0] != n:
+            cr = crossings_of(track.history, self.lines, 0.0)
+            hit = (n, bool(cr) and not self.inward(cr[-1][1], cr[-1][2]))
+            if len(self._left) > 20000:
+                self._left.clear()
+            self._left[track.id] = hit
+        return hit[1]
 
     def rides(self, tracks, fps: float) -> list[Ride]:
         self.fps = fps
@@ -276,7 +279,7 @@ class Junction:
                 groups.append([c])
         return groups
 
-    def movements(self, rides: list[Ride]) -> list[Movement]:
+    def movements(self, rides: list[Ride], now: int | None = None, final: bool = True) -> list[Movement]:
         """Bewegingen van een stel afgesloten ritten. Volledige ritten eerst (daarvan wordt geleerd), daarna de
         onvolledige: aan elkaar koppelen of schatten."""
         done: list[Movement] = []
@@ -292,79 +295,107 @@ class Junction:
                 lo = 0 if gi == 0 else (groups[gi - 1][-1][4] + g[0][4]) // 2
                 hi = len(ride.history) if gi == len(groups) - 1 else (g[-1][4] + groups[gi + 1][0][4]) // 2
                 part = ride.history[lo:hi] if hi - lo >= 2 else ride.history
-                if len(g) >= 2:
-                    m = Movement(ride, g[0][1], g[-1][1], g[0], g[-1], history=part)
+                # Herkomst = de eerste lijn waarover het voertuig het kruispunt op reed; bestemming = de laatste
+                # lijn waarover het er daarna af reed. Een lijn die het onderweg in de 'verkeerde' richting
+                # kruiste (bijvoorbeeld de lijn van een arm waar het langs rijdt) is geen van beide.
+                entry = next((c for c in g if self.inward(c[1], c[2])), None)
+                after = g[g.index(entry) + 1:] if entry is not None else g
+                leave = next((c for c in reversed(after) if not self.inward(c[1], c[2])), None)
+                if entry is not None and leave is not None:
+                    m = Movement(ride, entry[1], leave[1], entry, leave, history=part)
                     if ride.longest_gap > self.LONG_GAP_S * self.fps:
                         m.reasons.append(PAIRED)
                     done.append(m)
                 else:
-                    halves.append((ride, g[0], part))
+                    halves.append((ride, entry or leave, part))
         for m in done:
             self._learn(m)
-        done.extend(self._resolve_halves(halves))
+        done.extend(self._resolve_halves(halves, now, final))
         done.sort(key=lambda m: m.first[0])
         return done
 
-    def _resolve_halves(self, halves) -> list[Movement]:
+    def _resolve_halves(self, halves, now, final) -> list[Movement]:
+        """Halve ritten: 'binnengekomen en verdwenen' en 'opgedoken en vertrokken'.
+
+        Elk voertuig rijdt één keer het kruispunt op en één keer eraf. Blijft er van een voertuig alleen de
+        binnenkomst over en van een later voertuig alleen het vertrek, dan is dat meestal hetzelfde voertuig
+        dat onderweg uit beeld was (wachtrij, vrachtwagen ervoor). Daarom wordt elk vertrek gekoppeld aan de
+        oudste nog openstaande binnenkomst die erbij past: wie het eerst in de rij stond, rijdt er het eerst uit.
+        Zonder die koppeling zou het voertuig twee keer tellen."""
         out: list[Movement] = []
-        ins, outs = [], []
+        outs = []
         for ride, c, part in halves:
             if self.inward(c[1], c[2]):
-                after = [o for o in part if o[0] >= c[0]] or part
-                ins.append((ride, c, part, self._guess(c[1], after, True)))
+                self._open.append((ride, c, part))
             else:
-                before = [o for o in part if o[0] <= c[0]] or part
-                outs.append((ride, c, part, self._guess(c[1], before, False)))
-        # 1. Koppel 'binnengekomen en verdwenen' aan 'opgedoken en vertrokken' als ze dezelfde beweging beschrijven:
-        #    de geschatte bestemming van de eerste is de arm waar de tweede vertrok, en omgekeerd.
-        used_in, used_out = set(), set()
-        if ins and outs:
-            big = 1e6
-            cost = np.full((len(ins), len(outs)), big)
-            for i, (ra, ca, pa, dest) in enumerate(ins):
-                for j, (rb, cb, pb, origin) in enumerate(outs):
-                    gap = pb[0][0] - pa[-1][0]
-                    if not (0 < gap <= self.PAIR_S * self.fps) or ca[1] == cb[1]:
-                        continue
-                    if dest != cb[1] or origin != ca[1]:
-                        continue
-                    if self._downstream(pa, pb, ca[1], cb[1]):
-                        cost[i, j] = gap
-            if (cost < big).any():
-                rows, cols = linear_sum_assignment(cost)
-                for i, j in zip(rows, cols):
-                    if cost[i, j] >= big:
-                        continue
-                    (ra, ca, pa, _), (rb, cb, pb, _) = ins[i], outs[j]
-                    used_in.add(i)
-                    used_out.add(j)
-                    ride = Ride(ra.ids + rb.ids, list(pa) + list(pb), ra.joins + rb.joins + 1)
-                    m = Movement(ride, ca[1], cb[1], ca, cb, [PAIRED], list(pa) + list(pb))
-                    self._learn(m)
-                    out.append(m)
-        # 2. De rest: het ontbrekende eind is geschat (of onbekend).
-        for i, (ride, c, part, dest) in enumerate(ins):
-            if i not in used_in:
-                out.append(Movement(ride, c[1], dest, c, c, [GUESS_DEST], part))
-        for j, (ride, c, part, origin) in enumerate(outs):
-            if j not in used_out:
-                out.append(Movement(ride, origin, c[1], c, c, [GUESS_ORIGIN], part))
+                outs.append((ride, c, part))
+        self._open.sort(key=lambda h: h[2][-1][0])
+        for rb, cb, pb in sorted(outs, key=lambda h: h[2][0][0]):
+            pick = None
+            for k, (ra, ca, pa) in enumerate(self._open):
+                gap = pb[0][0] - pa[-1][0]
+                if gap <= 0:
+                    break
+                # Lang wachten kan alleen een voertuig dat stilstond toen het uit beeld raakte (wachtrij). Een
+                # rijdend voertuig duikt binnen een paar seconden weer op, of het is een ander voertuig.
+                limit = self.PAIR_S if self._stopped(pa) else self.PAIR_MOVING_S
+                if gap <= limit * self.fps and ca[1] != cb[1] and self._fits(pa, pb, ca[1], cb[1]):
+                    pick = k
+                    break
+            if pick is None:
+                before = [o for o in pb if o[0] <= cb[0]] or pb
+                out.append(Movement(rb, self._guess(cb[1], before, False), cb[1], cb, cb, [GUESS_ORIGIN], pb))
+                continue
+            ra, ca, pa = self._open.pop(pick)
+            ride = Ride(ra.ids + rb.ids, list(pa) + list(pb), ra.joins + rb.joins + 1)
+            m = Movement(ride, ca[1], cb[1], ca, cb, [PAIRED], list(pa) + list(pb))
+            self._learn(m)
+            out.append(m)
+        # Binnenkomsten waar te lang geen vertrek bij kwam: de bestemming schatten.
+        keep = []
+        for ride, c, part in self._open:
+            if final or now is None or part[-1][0] < now - self.PAIR_S * self.fps:
+                after = [o for o in part if o[0] >= c[0]] or part
+                out.append(Movement(ride, c[1], self._guess(c[1], after, True), c, c, [GUESS_DEST], part))
+            else:
+                keep.append((ride, c, part))
+        self._open = keep
         return out
 
     fps = 25.0
 
-    def _downstream(self, pa, pb, origin: str, dest: str) -> bool:
-        """Ligt het begin van rit b verder op de route van `origin` naar `dest` dan het eind van rit a?"""
-        paths = self._paths.get((origin, dest))
-        if not paths:
+    def _stopped(self, part) -> bool:
+        """Stond het voertuig (bijna) stil in de laatste seconde van dit spoor?"""
+        tail = [o for o in part if o[0] >= part[-1][0] - self.fps]
+        if len(tail) < 2:
             return False
-        a, b = np.array(_anchor(pa[-1][1])), np.array(_anchor(pb[0][1]))
-        ahead = 0
-        for path in paths[-9:]:
-            ia = int(np.argmin(np.hypot(*(path - a).T)))
-            ib = int(np.argmin(np.hypot(*(path - b).T)))
-            ahead += 1 if ib >= ia else -1
-        return ahead > 0
+        move = float(np.hypot(*(_centre(tail[-1][1]) - _centre(tail[0][1]))))
+        return move < 0.25 * _size(tail[-1][1])
+
+    def _fits(self, pa, pb, origin: str, dest: str) -> bool:
+        """Kan rit b het vervolg zijn van rit a? Het begin van b moet verder op de route liggen dan het eind van a."""
+        a, b = _centre(pa[-1][1]), _centre(pb[0][1])
+        size = (_size(pa[-1][1]) + _size(pb[0][1])) / 2
+        step = b - a
+        if float(np.hypot(*step)) <= 1.5 * size:
+            return True
+        paths = self._paths.get((origin, dest))
+        if paths:
+            ahead = 0
+            for path in paths[-9:]:
+                da, db = np.hypot(*(path - a).T), np.hypot(*(path - b).T)
+                if min(da.min(), db.min()) > self.GUESS_MAX * 2 * size:
+                    continue
+                ahead += 1 if int(np.argmin(db)) >= int(np.argmin(da)) else -1
+            if ahead != 0:
+                return ahead > 0
+        # Geen bekende rijlijn voor deze beweging: b moet liggen in de richting waarin a reed en waarin b verder rijdt.
+        for h in (pa, pb):
+            move = _centre(h[-1][1]) - _centre(h[0][1])
+            n = float(np.hypot(*move))
+            if n > size and float(np.dot(step, move)) / (n * float(np.hypot(*step))) < 0.3:
+                return False
+        return True
 
     def _guess(self, known: str, part, known_origin: bool) -> str:
         """Schat het ontbrekende eind: welke volledig gevolgde voertuigen via dezelfde arm reden dezelfde lijn?"""

@@ -249,7 +249,7 @@ class Counter:
         gone = {i for r in ready for i in r.ids}
         self._waiting = [t for t in self._waiting if t.id not in gone]
         events = []
-        for m in self.turns.movements(ready):
+        for m in self.turns.movements(ready, frame_idx, final):
             part = _Part(m.ride.ids[0], m.history)
             extra = list(m.reasons)
             if kruispunt.UNKNOWN in (m.origin, m.destination):
@@ -343,11 +343,7 @@ class Counter:
             if self.junction and len(self.lines) > 1 and "maar één tellijn gekruist" not in reasons:
                 reasons.append("maar één tellijn gekruist")
         beside = bool(first[5])
-        if beside and kruispunt.ARROW in stream:
-            # Kruispunt: de beweging is bekend, dus wel meetellen, maar laten nakijken.
-            beside = False
-            reasons.append("reed langs het einde van een tellijn")
-        elif beside:
+        if beside:
             reasons.append("reed langs het einde van de tellijn, niet meegeteld")
 
         ev = Event(
