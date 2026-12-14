@@ -15,7 +15,7 @@ detectiemodel ook al telde valt weg; de rest komt erbij als telling met de reden
 |---|---|---|---|---|---|
 | Camera 26 (`n26b`) | N, naar de camera toe | 94 | 25 (26,6%) | 93 (98,9%) | 1 (1,1%) |
 | Camera 26 (`n26c`, blind) | N, naar de camera toe | 100 | 31 (31,0%) | 98 (98,0%) | 2 (2,0%) |
-| Camera 26 (`n26b`) | V, van opzij | 90 | 49 (54,4%) | 85 (94,4%) | 5 (5,6%) |
+| Camera 26 (`n26b`) | V, van opzij | 90 | 49 (54,4%) | 87 (96,7%) | 5 (5,6%) |
 | Camera 27 (`s27n`), beide richtingen | A | 54 | 54 (100%) | 54 (100%) | 5 |
 
 Bij N staat één voertuig in de verkeerde rijrichting (een spoor van het detectiemodel op schittering); dat telt hier
@@ -37,12 +37,15 @@ van 90 (88,9%).
 **Meebewegend licht.** Naast elke tellijn volgt de lampenteller nu vier evenwijdige lijnen (40 en 80 beeldpunten aan
 weerszijden). Hoe het licht daar in tijd en plaats verschuift leert hij per blok van 30 seconden zelf uit het beeld.
 Licht dat op alle vijf de lijnen langskomt zoals een rijdend voertuig dat doet, mag zwakker zijn (drempel 90 in
-plaats van 200) en telt dan toch. Op V ging dat van 80 naar 85 van de 90; op N en op camera 27 verandert er niets.
-Van de 47 voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 44 precies één keer (was 39).
-Blind op `n26c` (`python vsimple.py n26c`): van 55 zulke voertuigen 51 precies één keer, 3 niet en 1 dubbel.
+plaats van 200) en kleiner zijn (3 beeldpunten in plaats van 5: een lamp van opzij is één beeld lang een dun streepje)
+en telt dan toch. Op V ging dat van 80 naar 87 van de 90; op N en op camera 27 verandert er niets. Van de 47
+voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 45 precies één keer en 2 dubbel (was 39
+één keer, 6 niet). Blind op `n26c` (`python vsimple.py n26c`): van 55 zulke voertuigen 51 precies één keer, 2 niet
+en 2 dubbel. De laatste stap (kleinere kernen) is gemeten op opgeslagen detecties met de code uit de app.
 
 Wat nog niet goed genoeg is:
-- Rijbaan van opzij in het donker (V): 5 van de 90 gemist en 5 dubbel of vals. De rijstroken liggen daar maar 20
+- Rijbaan van opzij in het donker (V): 3 van de 90 gemist en 5 dubbel of vals (2 daarvan zijn vrachtwagens van de
+  andere rijbaan die voor de lijn langs rijden). De rijstroken liggen daar maar 20
   beeldpunten uit elkaar en een auto is 170 beeldpunten lang, dus auto's naast elkaar en een vrachtwagen met
   zijlichten lopen door elkaar. In zulke drukke groepjes (27 van de 74 op `n26b`) is ook met de videobeelden erbij
   niet op één voertuig nauwkeurig vast te stellen hoeveel het er zijn. De handtelling is daar dus zelf onzeker, en

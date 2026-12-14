@@ -39,6 +39,7 @@ PRE_SHARP = 150     # ... als die vlek minder scherp begrensd is dan dit, en kle
 OFFSETS = (-80, -40, 40, 80)   # evenwijdige lijnen naast de tellijn (beeldpunten), voor licht dat meebeweegt
 MOVE_THRESHOLD = 90  # zwakkere lampen tellen mee als ze op alle evenwijdige lijnen langskomen ...
 MOVE_SHARP = 50      # ... en ook daar scherp begrensd zijn
+MOVE_MIN = 3         # ... dan volstaat een kern van zoveel beeldpunten (een lamp van opzij is één beeld lang een dun streepje)
 MOVE_NEAR_S = 0.5    # een kern uit het meebewegende licht zo dicht bij een gewone kern is hetzelfde voertuig
 SMALL = 0.2         # een kern kleiner dan dit deel van de gebruikelijke kern op die lijn, vlak bij een grotere, is weerschijn
 LIGHT_HINT = "alleen lampen gezien (nacht), categorie niet te bepalen"
@@ -60,7 +61,8 @@ class Passage:
         return (self.t0 + self.t1) / 2
 
 
-def find_cores(S: np.ndarray, fps: float, threshold: float = 0.0, sharp_min: float = 0.0) -> list[tuple[int, int, float, float, int]]:
+def find_cores(S: np.ndarray, fps: float, threshold: float = 0.0, sharp_min: float = 0.0,
+               min_span: int = MIN_SPAN, min_area: int = MIN_AREA) -> list[tuple[int, int, float, float, int]]:
     """Heldere kernen in een tijd-plak S (rijen = plaats op de lijn, kolommen = beelden).
     Geeft (eerste kolom, laatste kolom, t0, t1, oppervlak) per kern, op volgorde van tijd."""
     threshold = threshold or THRESHOLD
@@ -77,7 +79,7 @@ def find_cores(S: np.ndarray, fps: float, threshold: float = 0.0, sharp_min: flo
         x, y, w, h, area = (int(v) for v in stats[i])
         if w >= BAND_S * fps and h < BAND_SPAN * K:
             continue
-        if area < 3:
+        if area < min(3, min_area):
             continue
         sharp = float(step[y:y + h, max(0, x - 1):min(N - 1, x + w)].max()) if N > 1 else 0.0
         parts.append([x, x + w - 1, y, y + h, area, sharp])
@@ -95,7 +97,7 @@ def find_cores(S: np.ndarray, fps: float, threshold: float = 0.0, sharp_min: flo
                 break
         else:
             merged.append(list(p))
-    cores = [m for m in merged if m[3] - m[2] >= MIN_SPAN and m[4] >= MIN_AREA and m[5] >= sharp_min]
+    cores = [m for m in merged if m[3] - m[2] >= min_span and m[4] >= min_area and m[5] >= sharp_min]
     # De lichtbundel van een auto laat de belijning oplichten vlak voordat de lampen zelf de lijn raken.
     pre = PRE_S * fps
     cores = [a for a in cores if not (a[5] < PRE_SHARP and any(
@@ -220,7 +222,7 @@ class LightCounter:
             return base
         self._rel[li] = rel
         near = MOVE_NEAR_S * self.fps
-        extra = [c + (True,) for c in find_cores(D, self.fps, MOVE_THRESHOLD, MOVE_SHARP)
+        extra = [c + (True,) for c in find_cores(D, self.fps, MOVE_THRESHOLD, MOVE_SHARP, MOVE_MIN, MOVE_MIN)
                  if not any(max(0, c[0] - b[1], b[0] - c[1]) <= near and c[2] <= b[3] + MATCH_TOL and b[2] <= c[3] + MATCH_TOL
                             for b in base)]
         return sorted(base + extra)
