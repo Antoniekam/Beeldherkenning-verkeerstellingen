@@ -342,9 +342,11 @@ class Counter:
                 reasons.append("rijrichting onzeker")
             if self.junction and len(self.lines) > 1 and "maar één tellijn gekruist" not in reasons:
                 reasons.append("maar één tellijn gekruist")
-        beside = bool(first[5])
+        beside = bool(first[5]) and (kruispunt.ARROW not in stream or bool(last[5]))
         if beside:
             reasons.append("reed langs het einde van de tellijn, niet meegeteld")
+        elif first[5] or last[5]:
+            reasons.append("reed langs het einde van een tellijn")
 
         ev = Event(
             id=self._next_event, track_id=track.id, frame=first[0], time_s=first[0] / fps,
