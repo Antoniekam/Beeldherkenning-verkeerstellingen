@@ -178,7 +178,7 @@ Gemeten op camera's die niet in de training zaten (14 december 2026):
 | Apart beeldmodel alleen voor zware voertuigen (ResNet-18 bijgetraind) | 31 tot 90%, wisselt sterk per camera |
 
 Daarna (14 december, middag) alle resterende lange opnames doorzocht: 81 minuten camera 26, de rest van de
-A15-opname en het fietspad. Nu 93 ongelede vrachtwagens, 31 aanhangercombinaties en 545 trekkers met oplegger.
+A15-opname en het fietspad. Nu 81 ongelede vrachtwagens, 23 aanhangercombinaties en 484 trekkers met oplegger.
 Het aparte beeldmodel haalt daarmee op camera's die het niet kende nog steeds maar 18 tot 85% van de ongelede
 vrachtwagens, en van wat het ongeleed noemt klopt op snelwegcamera's 20 tot 30%.
 
