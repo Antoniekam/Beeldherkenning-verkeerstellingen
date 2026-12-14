@@ -244,17 +244,17 @@ def _speed_sheet(wb, project: Project, valid):
         groups.setdefault((e.stream, "Alle"), []).append(e)
         groups.setdefault((e.stream, e.category), []).append(e)
     r = 5
-    for (st, cat), evs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] != "Alle", kv[0][1])):
+    for (st, klasse), evs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] != "Alle", kv[0][1])):
         v = np.array([e.kmh for e in evs if e.kmh is not None])
         m = [e.kmh_marge for e in evs if e.kmh is not None]
-        row = [st, cat, len(evs), len(v)]
+        row = [st, klasse, len(evs), len(v)]
         row += ([round(float(v.mean()), 1), round(float(np.percentile(v, 50)), 1), round(float(np.percentile(v, 85)), 1),
                  round(float(v.max()), 1), round(float(np.mean(m)), 1)] if len(v) else [None] * 5)
         hist = np.histogram(v, bins=SPEED_BINS + [SPEED_BINS[-1] + 10, 1000])[0] if len(v) else [0] * len(bins)
         row += [int(x) for x in hist]
         for c, val in enumerate(row, 1):
             cell = ws.cell(row=r, column=c, value=val)
-            if cat == "Alle":
+            if klasse == "Alle":
                 cell.font = Font(bold=True)
         r += 1
     _widths(ws, [30, 18, 9, 12, 11, 8, 8, 8, 12] + [8] * len(bins))

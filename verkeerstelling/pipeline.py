@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from . import nachtlicht, snelheid
-from .categories import (BAKFIETS, BROMFIETS, CATEGORIES, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, TREKKER,
+from .categories import (BAKFIETS, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .detector import Detector
