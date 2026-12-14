@@ -368,7 +368,14 @@ class Counter:
             if dup is None:
                 break
             other, other_boxes, other_travel = dup
-            if other.stream == survivor.stream:
+            if self.turns is not None:
+                # Kruispunt: de rit die van lijn tot lijn is gevolgd is het voertuig; een rit waarvan een eind is
+                # geschat of die uit losse stukken is gekoppeld, is eerder het losse kader. Daarna: de langste weg.
+                def rank(e, t):
+                    return (not any(r in e.reasons for r in (kruispunt.GUESS_DEST, kruispunt.GUESS_ORIGIN)),
+                            kruispunt.PAIRED not in e.reasons, t)
+                keep = rank(survivor, travel) > rank(other, other_travel)
+            elif other.stream == survivor.stream:
                 keep = self._size(boxes) > self._size(other_boxes)   # het grootste spoor is het hele voertuig
             else:
                 # Zelfde voertuig, maar de sporen wijzen een andere kant op: het spoor dat de langste weg

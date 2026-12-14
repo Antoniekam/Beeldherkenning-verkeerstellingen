@@ -234,6 +234,7 @@ class Junction:
 
     PAIR_S = 90.0         # een binnenkomst wacht zo lang op een bijpassend vertrek (wachtrij voor het kruispunt)
     LEARN_FIRST = 30      # zoveel volledige ritten afwachten voordat een onbekend eind als 'losse tellijn' telt
+    HOP_S = 3.0           # uit en binnen die tijd over dezelfde arm weer in: het kader sprong over
     PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
     GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
@@ -321,6 +322,19 @@ class Junction:
             else:
                 use = cr
             groups = self._groups(use)
+            # Rijdt een spoor over een arm het kruispunt af en komt het binnen een paar tellen over dezelfde arm
+            # weer terug, dan is het kader op een ander voertuig (of een aanhanger) overgesprongen: keren buiten
+            # beeld kan niet zo snel. Wat het spoor daarna nog doet, hoort niet meer bij dit voertuig.
+            kept = groups[:1]
+            for g in groups[1:]:
+                a, b = kept[-1][-1], g[0]
+                if a[1] == b[1] and not self.inward(a[1], a[2]):
+                    if self.inward(b[1], b[2]) and b[0] - a[0] <= self.HOP_S * self.fps:
+                        break
+                    if len(g) == 1 and not self.inward(b[1], b[2]):
+                        continue        # bleef op de lijn hangen en kruiste hem nog eens naar buiten: zelfde vertrek
+                kept.append(g)
+            groups = kept
             for gi, g in enumerate(groups):
                 lo = 0 if gi == 0 else (groups[gi - 1][-1][4] + g[0][4]) // 2
                 hi = len(ride.history) if gi == len(groups) - 1 else (g[-1][4] + groups[gi + 1][0][4]) // 2
@@ -361,6 +375,12 @@ class Junction:
         for ride, c, part in halves:
             if self._shadow(part, c[1], self.inward(c[1], c[2]), c[0]):
                 continue            # een tweede kader op een voertuig dat al volledig is gevolgd
+            if c[5]:
+                # Alleen langs het einde van een lijn gereden: dat is geen bewijs dat het voertuig over het
+                # kruispunt reed (verkeer op een weg ernaast). Niet koppelen aan andere halve ritten.
+                arm_in = self.inward(c[1], c[2])
+                out.append(Movement(ride, c[1] if arm_in else UNKNOWN, UNKNOWN if arm_in else c[1], c, c, [], part))
+                continue
             if self.inward(c[1], c[2]):
                 self._open.append((ride, c, part))
             else:
@@ -474,6 +494,20 @@ class Junction:
         """Schat het ontbrekende eind: welke volledig gevolgde voertuigen via dezelfde arm reden dezelfde lijn?"""
         pts = np.array([_anchor(o[1]) for o in part])
         size = float(np.median([_size(o[1]) for o in part]))
+        # Hield het spoor vlak achter een andere armlijn op (of begon het daar), net langs het lijneinde: dat was de arm.
+        end = np.array(_anchor((part[-1] if known_origin else part[0])[1]))
+        near = None
+        for line in self.lines:
+            if line.name == known:
+                continue
+            if (line.side(end) > 0) == (line.side(self.centre) > 0):
+                continue                # nog aan de kruispuntkant van die lijn: er niet langs gereden
+            dist = self._to_line(line, end)
+            if dist <= self.NEAR_ARM * size and (near is None or dist < near[0]):
+                near = (dist, line.name)
+        if near is not None:
+            self.last_score = None
+            return near[1]
         best, best_score = UNKNOWN, None
         for (o, d), paths in self._paths.items():
             if (o if known_origin else d) != known or o == d:
@@ -492,18 +526,33 @@ class Junction:
             return self._ahead(known, part, known_origin)
         return best
 
+    NEAR_ARM = 1.0        # binnen zoveel kadergroottes van een armlijn opgehouden: dat was de arm
+
+    @staticmethod
+    def _to_line(line, p) -> float:
+        """Afstand van een punt tot het getekende lijnstuk."""
+        a, b = np.array(line.p1, float), np.array(line.p2, float)
+        u = float(np.clip(np.dot(p - a, b - a) / (np.dot(b - a, b - a) + 1e-9), 0, 1))
+        return float(np.hypot(*(p - (a + u * (b - a)))))
+
     def _ahead(self, known: str, part, forward: bool) -> str:
         """De arm waar de rijrichting aan het eind (of, terug in de tijd, aan het begin) van het spoor naar wijst."""
         h = part if forward else part[::-1]
-        tail = [o for o in h if abs(o[0] - h[-1][0]) <= self.fps] or h[-2:]
-        p0, p1 = np.array(_anchor(tail[0][1])), np.array(_anchor(tail[-1][1]))
-        move = p1 - p0
-        n = float(np.hypot(*move))
-        if n < 0.3 * _size(tail[-1][1]):
-            return UNKNOWN
+        # Rijrichting over het laatste stuk waarin het voertuig echt bewoog (aan het eind kan het stilstaan).
+        p1 = np.array(_anchor(h[-1][1]))
+        size = _size(h[-1][1])
+        tail = [h[-1]]
+        move, n = np.zeros(2), 0.0
+        for o in reversed(h[:-1]):
+            tail.append(o)
+            move = p1 - np.array(_anchor(o[1]))
+            n = float(np.hypot(*move))
+            if n >= size and abs(o[0] - h[-1][0]) >= 0.5 * self.fps:
+                break
+        tail = tail[::-1]
         best, best_t = UNKNOWN, None
         for line in self.lines:
-            if line.name == known:
+            if line.name == known or n < 0.3 * size:
                 continue
             a, b = np.array(line.p1, float), np.array(line.p2, float)
             a, b = a - 0.2 * (b - a), b + 0.2 * (b - a)            # iets ruimer dan getekend
@@ -524,10 +573,8 @@ class Junction:
             for line in self.lines:
                 if line.name == known:
                     continue
-                a, b = np.array(line.p1, float), np.array(line.p2, float)
-                u = float(np.clip(np.dot(p1 - a, b - a) / (np.dot(b - a, b - a) + 1e-9), 0, 1))
-                dist = float(np.hypot(*(p1 - (a + u * (b - a)))))
-                if dist <= max(80.0, 4.0 * _size(tail[-1][1])) and (near is None or dist < near[0]):
+                dist = self._to_line(line, p1)
+                if dist <= max(80.0, 4.0 * size) and (near is None or dist < near[0]):
                     near = (dist, line.name)
             if near is not None:
                 best = near[1]
