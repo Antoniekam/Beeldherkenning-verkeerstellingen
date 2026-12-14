@@ -264,3 +264,24 @@ def test_nachtlicht_belijning_die_oplicht_telt_niet():
     S2 = S.copy()
     S2[120:170, 110:113] = 0               # zonder lampen erna blijft de vlek een passage
     assert len(nl.find_cores(S2, 30.0)) == 1
+
+
+def test_nachtlicht_zwakke_lamp_telt_als_hij_meebeweegt():
+    """Een zwakke lamp telt alleen mee als hij ook op de evenwijdige lijnen naast de tellijn langskomt."""
+    from verkeerstelling import nachtlicht as nl
+    from verkeerstelling.counting import CountLine
+    lc = nl.LightCounter([CountLine("A", (100, 50), (100, 250))], 30.0, (300, 400))
+    assert lc._side_pts[0]                                  # de evenwijdige lijnen passen in het beeld
+    cars = [(40 + 60 * i, 255) for i in range(8)] + [(600, 130)]     # (beeld waarop de lamp de lijn raakt, helderheid)
+    for idx in range(700):
+        frame = np.zeros((300, 400), np.uint8)
+        for t0, val in cars:
+            x = 100 + (idx - t0) * 20                       # rijdt 20 beeldpunten per beeld naar rechts
+            if 0 <= x < 392:
+                frame[140:160, x:x + 8] = val
+        if idx == 650:
+            frame[140:160, 96:104] = 130                    # zwakke flits alleen op de tellijn: geen voertuig
+        lc.observe(idx, frame)
+    P = lc.finish()
+    assert len(P) == 9
+    assert [p.weak for p in P] == [False] * 8 + [True] and abs(P[-1].frame - 600) <= 2

@@ -6,12 +6,17 @@ from gtbuild import to_rows
 from evalgt import evaluate
 from verkeerstelling.counting import CountLine
 from verkeerstelling import nachtlicht as nl
-def light(frag, chunk=True):
+def light(frag, chunk=True, side=True):
     fps = FPS.get(frag, 30.0); lines = [CountLine(*l) for l in LINES[frag]]; S = [np.load(f'{GT}/{frag}_{l.name}_full.npy') for l in lines]
     lc = nl.LightCounter(lines, fps, (2000, 4000)); N = S[0].shape[1]
     if not chunk: lc.CHUNK_S = 1e9
+    import os
+    O = [{d: np.load(f'{GT}/{frag}_{l.name}_off{d}.npy') for d in nl.OFFSETS} if side and os.path.exists(f'{GT}/{frag}_{l.name}_off40.npy') else {} for l in lines]
+    lc._side_pts = [dict.fromkeys(o, None) for o in O]; lc._side = [{d: [] for d in o} for o in O]
     for i in range(N):
-        for li in range(len(lines)): lc._cols[li].append(S[li][:, i])
+        for li in range(len(lines)):
+            lc._cols[li].append(S[li][:, i])
+            for d, a in O[li].items(): lc._side[li][d].append(a[:, i])
         lc._idx.append(i)
         if len(lc._idx) >= int(lc.CHUNK_S * fps): lc._flush(False)
     return lines, fps, lc.finish()

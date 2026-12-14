@@ -36,6 +36,10 @@ ABSORB_S = 0.7      # een tweede lichtkern zo kort voor of na een telling is van
 BIGGER = 1.5        # ... tenzij die kern meer dan zoveel keer groter is dan de kern die al bij de telling hoort
 PRE_S = 0.6         # belijning die oplicht in de lichtbundel, zo kort voor de lampen zelf, is geen voertuig ...
 PRE_SHARP = 150     # ... als die vlek minder scherp begrensd is dan dit, en kleiner en veel vager dan de lampen erna
+OFFSETS = (-80, -40, 40, 80)   # evenwijdige lijnen naast de tellijn (beeldpunten), voor licht dat meebeweegt
+MOVE_THRESHOLD = 90  # zwakkere lampen tellen mee als ze op alle evenwijdige lijnen langskomen ...
+MOVE_SHARP = 50      # ... en ook daar scherp begrensd zijn
+MOVE_NEAR_S = 0.5    # een kern uit het meebewegende licht zo dicht bij een gewone kern is hetzelfde voertuig
 SMALL = 0.2         # een kern kleiner dan dit deel van de gebruikelijke kern op die lijn, vlak bij een grotere, is weerschijn
 LIGHT_HINT = "alleen lampen gezien (nacht), categorie niet te bepalen"
 
@@ -49,21 +53,24 @@ class Passage:
     t0: float           # plaats op de lijn, 0 = begin, 1 = einde
     t1: float
     area: int
+    weak: bool = False  # alleen gezien in het meebewegende licht (zwakke lampen)
 
     @property
     def t(self) -> float:
         return (self.t0 + self.t1) / 2
 
 
-def find_cores(S: np.ndarray, fps: float) -> list[tuple[int, int, float, float, int]]:
+def find_cores(S: np.ndarray, fps: float, threshold: float = 0.0, sharp_min: float = 0.0) -> list[tuple[int, int, float, float, int]]:
     """Heldere kernen in een tijd-plak S (rijen = plaats op de lijn, kolommen = beelden).
     Geeft (eerste kolom, laatste kolom, t0, t1, oppervlak) per kern, op volgorde van tijd."""
+    threshold = threshold or THRESHOLD
+    sharp_min = sharp_min or SHARP
     S = S.astype(np.float32)
     K, N = S.shape
     if N < 3:
         return []
     D = np.clip(S - np.median(S, axis=1, keepdims=True), 0, None)
-    n, lab, stats, _ = cv2.connectedComponentsWithStats((D > THRESHOLD).astype(np.uint8), connectivity=8)
+    n, lab, stats, _ = cv2.connectedComponentsWithStats((D > threshold).astype(np.uint8), connectivity=8)
     step = np.abs(np.diff(D, axis=1))
     parts = []
     for i in range(1, n):
@@ -88,12 +95,54 @@ def find_cores(S: np.ndarray, fps: float) -> list[tuple[int, int, float, float, 
                 break
         else:
             merged.append(list(p))
-    cores = [m for m in merged if m[3] - m[2] >= MIN_SPAN and m[4] >= MIN_AREA and m[5] >= SHARP]
+    cores = [m for m in merged if m[3] - m[2] >= MIN_SPAN and m[4] >= MIN_AREA and m[5] >= sharp_min]
     # De lichtbundel van een auto laat de belijning oplichten vlak voordat de lampen zelf de lijn raken.
     pre = PRE_S * fps
     cores = [a for a in cores if not (a[5] < PRE_SHARP and any(
         0 < b[0] - a[1] <= pre and b[4] > a[4] and b[5] >= 1.5 * a[5] for b in cores))]
     return [(m[0], m[1], m[2] / K, m[3] / K, m[4]) for m in cores]
+
+
+def _relation(M0: np.ndarray, Md: np.ndarray, maxlag: int, step: int = 4):
+    """Hoe ligt het licht op een evenwijdige lijn ten opzichte van de tellijn: (vertraging in beelden,
+    verschuiving in rijen, sterkte van de piek, gewone waarde). Kruiscorrelatie van de heldere plekken."""
+    K = M0.shape[0] // step
+    a = M0[:K * step].reshape(K, step, -1).max(1).astype(np.float32)
+    b = Md[:K * step].reshape(K, step, -1).max(1).astype(np.float32)
+    N = a.shape[1]
+    c = np.fft.irfft2(np.conj(np.fft.rfft2(a, s=(2 * K, 2 * N))) * np.fft.rfft2(b, s=(2 * K, 2 * N)), s=(2 * K, 2 * N))
+    rs = K // 2
+    win = np.concatenate([c[-rs:], c[:rs + 1]], 0)
+    win = np.concatenate([win[:, -maxlag:], win[:, :maxlag + 1]], 1)       # rijen: verschuiving -rs..rs, kolommen: -maxlag..maxlag
+    i, j = np.unravel_index(int(np.argmax(win)), win.shape)
+    return int(j - maxlag), int((i - rs) * step), float(win[i, j]), float(np.median(win))
+
+
+def moving_light(S0: np.ndarray, side: dict[int, np.ndarray], fps: float, known: dict | None = None):
+    """Het licht op de tellijn dat ook op de evenwijdige lijnen ernaast langskomt, op het moment en de plaats die
+    bij een rijdend voertuig horen. Gloed, weerschijn en verkeer dat alleen voor de lijn langs schuift vallen weg,
+    zodat ook zwakke lampen veilig mee kunnen tellen. Geeft (beeld, verband per lijn) of (None, verband) als het
+    verband in dit blok niet duidelijk is (te weinig verkeer) en er geen eerder verband bekend is."""
+    S0 = S0.astype(np.float32)
+    D0 = np.clip(S0 - np.median(S0, axis=1, keepdims=True), 0, None)
+    out, rel = D0.copy(), {}
+    K, N = D0.shape
+    for d, S in side.items():
+        S = S.astype(np.float32)
+        Dd = np.clip(S - np.median(S, axis=1, keepdims=True), 0, None)
+        lag, sh, peak, usual = _relation(D0 > MOVE_THRESHOLD, Dd > MOVE_THRESHOLD, max(2, int(round(fps * 0.5 * abs(d) / 80))))
+        if peak < 20 or peak < 3 * max(usual, 1.0):
+            if not known or d not in known:
+                return None, {}
+            lag, sh = known[d]
+        rel[d] = (lag, sh)
+        m = np.zeros_like(Dd)
+        r0, r1, t0, t1 = max(0, -sh), min(K, K - sh), max(0, -lag), min(N, N - lag)
+        if r1 > r0 and t1 > t0:
+            m[r0:r1, t0:t1] = Dd[r0 + sh:r1 + sh, t0 + lag:t1 + lag]
+        tol = int(4 + abs(sh) * 0.25)
+        out = np.minimum(out, cv2.dilate(m, np.ones((2 * tol + 1, 3), np.uint8)))
+    return out, rel
 
 
 class LightCounter:
@@ -105,11 +154,21 @@ class LightCounter:
         self.fps = fps
         h, w = shape[:2]
         self._pts = []
+        self._side_pts: list[dict] = []
         for l in lines:
             p1, p2 = np.array(l.p1, float), np.array(l.p2, float)
             k = int(np.clip(np.hypot(*(p2 - p1)), 20, 1200))
             pts = np.rint(p1[None] + np.linspace(0, 1, k)[:, None] * (p2 - p1)[None]).astype(int)
             self._pts.append((pts[:, 1].clip(0, h - 1), pts[:, 0].clip(0, w - 1)))
+            n = np.array([-(p2 - p1)[1], (p2 - p1)[0]]) / max(np.hypot(*(p2 - p1)), 1e-6)
+            side = {}
+            for d in OFFSETS:
+                q = np.rint(pts + n[None] * d).astype(int)
+                if ((q[:, 0] >= 0) & (q[:, 0] < w) & (q[:, 1] >= 0) & (q[:, 1] < h)).mean() >= 0.7:
+                    side[d] = (q[:, 1].clip(0, h - 1), q[:, 0].clip(0, w - 1))
+            self._side_pts.append(side if len(side) == len(OFFSETS) else {})
+        self._side: list[dict] = [{d: [] for d in sp} for sp in self._side_pts]
+        self._rel: list[dict] = [{} for _ in lines]
         self._cols: list[list] = [[] for _ in lines]
         self._idx: list[int] = []
         self._skip = 0
@@ -121,6 +180,10 @@ class LightCounter:
         for (ys, xs), cols in zip(self._pts, self._cols):
             px = frame[ys, xs]
             cols.append(px.max(1) if px.ndim == 2 else px)
+        for sp, sc in zip(self._side_pts, self._side):
+            for d, (ys, xs) in sp.items():
+                px = frame[ys, xs]
+                sc[d].append(px.max(1) if px.ndim == 2 else px)
         self._idx.append(idx)
         if len(self._idx) >= int(self.CHUNK_S * self.fps):
             self._flush(final=False)
@@ -131,19 +194,36 @@ class LightCounter:
         for li, cols in enumerate(self._cols):
             if n < 3:
                 break
-            for c0, c1, t0, t1, area in find_cores(np.stack(cols, 1), self.fps):
+            for c0, c1, t0, t1, area, weak in self._cores(li, np.stack(cols, 1)):
                 mid = (c0 + c1) // 2
                 if mid < self._skip or (not final and mid >= n - edge):
                     continue              # hoort bij het vorige of het volgende blok
-                self.passages.append(Passage(li, self._idx[mid], self._idx[c0], self._idx[c1], t0, t1, area))
+                self.passages.append(Passage(li, self._idx[mid], self._idx[c0], self._idx[c1], t0, t1, area, weak))
         if final:
             self._cols = [[] for _ in self._cols]
+            self._side = [{d: [] for d in sc} for sc in self._side]
             self._idx = []
             self._skip = 0
         else:
             self._cols = [c[-2 * edge:] for c in self._cols]
+            self._side = [{d: c[-2 * edge:] for d, c in sc.items()} for sc in self._side]
             self._idx = self._idx[-2 * edge:]
             self._skip = edge
+
+    def _cores(self, li: int, S: np.ndarray):
+        """Gewone kernen op de tellijn, aangevuld met zwakkere kernen uit het meebewegende licht."""
+        base = [c + (False,) for c in find_cores(S, self.fps)]
+        if not self._side[li]:
+            return base
+        D, rel = moving_light(S, {d: np.stack(c, 1) for d, c in self._side[li].items()}, self.fps, self._rel[li])
+        if D is None:
+            return base
+        self._rel[li] = rel
+        near = MOVE_NEAR_S * self.fps
+        extra = [c + (True,) for c in find_cores(D, self.fps, MOVE_THRESHOLD, MOVE_SHARP)
+                 if not any(max(0, c[0] - b[1], b[0] - c[1]) <= near and c[2] <= b[3] + MATCH_TOL and b[2] <= c[3] + MATCH_TOL
+                            for b in base)]
+        return sorted(base + extra)
 
     def finish(self) -> list[Passage]:
         self._flush(final=True)
@@ -189,7 +269,7 @@ def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps
             # Tweede kern van een voertuig dat al geteld is: achterlicht of weerschijn vlak voor of na de telling.
             # Een kern die veel groter is dan de kern die al bij die telling hoort, is een ander voertuig.
             if any(max(0, p.f0 - f, f - p.f1) <= ABSORB_S * slow * fps and a <= p.t1 + MATCH_TOL and p.t0 <= b + MATCH_TOL
-                   and (j not in used_e or p.area <= BIGGER * used_e[j].area)
+                   and (p.weak or j not in used_e or p.area <= BIGGER * used_e[j].area)
                    for j, (f, (a, b), slow) in enumerate(evs)):
                 continue
             if p.area < SMALL * typical and any(

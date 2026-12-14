@@ -14,19 +14,38 @@ detectiemodel ook al telde valt weg; de rest komt erbij als telling met de reden
 | Nachtbeeld | Stroom | Voertuigen | Geteld, alleen model | Geteld, met lampen | Dubbel of vals, met lampen |
 |---|---|---|---|---|---|
 | Camera 26 (`n26b`) | N, naar de camera toe | 94 | 25 (26,6%) | 93 (98,9%) | 1 (1,1%) |
-| Camera 26 (`n26b`) | V, van opzij | 84 | 49 (58,3%) | 79 (94,0%) | 6 (7,1%) |
-| Camera 27 (`s27n`), beide richtingen | A | 54 | 54 (100%) | 54 (100%) | 6 (was 5) |
+| Camera 26 (`n26c`, blind) | N, naar de camera toe | 100 | 31 (31,0%) | 98 (98,0%) | 2 (2,0%) |
+| Camera 26 (`n26b`) | V, van opzij | 90 | 49 (54,4%) | 85 (94,4%) | 5 (5,6%) |
+| Camera 27 (`s27n`), beide richtingen | A | 54 | 54 (100%) | 54 (100%) | 5 |
 
 Bij N staat één voertuig in de verkeerde rijrichting (een spoor van het detectiemodel op schittering); dat telt hier
 als geteld. Blind nagekeken op vier andere minuten van dezelfde nacht (`n26a`, geen handtelling, wel elke lichtstreep
 in het tijd-plak-beeld nagelopen): 44 strepen, 44 tellingen (alleen model: 16), waarvan 2 in de verkeerde richting.
 
+**Blinde controle (`n26c`, tien minuten die nergens voor gebruikt waren, 100 tegenliggers):** de lampenteller alleen
+vond er 99 en telde er 3 dubbel. De dubbelen kwamen van belijning die in de lichtbundel oplicht vlak voordat de lampen zelf de
+lijn raken; zo'n vlek is vager en kleiner dan de lampen erna en telt nu niet meer (0 dubbel, de andere stukken
+veranderen niet). De ene misser zijn twee auto's die als één lichtvlek over de lijn gaan. Samen met het
+detectiemodel, zoals het programma werkt: 98 van de 100 geteld en 2 dubbel (beide een dubbele telling van het model).
+
+**Correctie op de rijbaan van opzij (V).** De eerste handtelling van V (84) was gemaakt uit lichtkernen en tellingen
+en miste daardoor zelf zes zwak verlichte voertuigen. Die zijn gevonden door de rijbaan recht te trekken en het licht
+over 220 beeldpunten weg te volgen (`xt.py`, `xtv.py`, `derot.py`): elk voertuig is daar een koplampvlek met zes
+beelden later de achterlichten. De handtelling is nu 90. De eerder genoemde 79 van 84 (94,0%) was in werkelijkheid 80
+van 90 (88,9%).
+
+**Meebewegend licht.** Naast elke tellijn volgt de lampenteller nu vier evenwijdige lijnen (40 en 80 beeldpunten aan
+weerszijden). Hoe het licht daar in tijd en plaats verschuift leert hij per blok van 30 seconden zelf uit het beeld.
+Licht dat op alle vijf de lijnen langskomt zoals een rijdend voertuig dat doet, mag zwakker zijn (drempel 90 in
+plaats van 200) en telt dan toch. Op V ging dat van 80 naar 85 van de 90; op N en op camera 27 verandert er niets.
+Van de 47 voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 44 precies één keer (was 39).
+
 Wat nog niet goed genoeg is:
-- Rijbaan van opzij in het donker (V): 5 van de 84 gemist en 7% dubbel of vals. Kop- en achterlicht van één voertuig
-  geven daar twee lichtkernen kort na elkaar, en twee voertuigen vlak achter elkaar zien er net zo uit. Een kern binnen
-  0,7 seconde van een telling geldt als hetzelfde voertuig; dat kost af en toe een echt tweede voertuig.
-- De handtelling van V is gemaakt uit lichtkernen en tellingen, elk twijfelgeval beeld voor beeld bekeken. Een voertuig
-  zonder zichtbaar licht dat ook het model niet zag, staat er niet in.
+- Rijbaan van opzij in het donker (V): 5 van de 90 gemist en 5 dubbel of vals. De rijstroken liggen daar maar 20
+  beeldpunten uit elkaar en een auto is 170 beeldpunten lang, dus auto's naast elkaar en een vrachtwagen met
+  zijlichten lopen door elkaar. In zulke drukke groepjes (27 van de 74 op `n26b`) is ook met de videobeelden erbij
+  niet op één voertuig nauwkeurig vast te stellen hoeveel het er zijn. De handtelling is daar dus zelf onzeker, en
+  98% is op deze rijbaan in het donker niet hard aan te tonen.
 - Elke lampentelling krijgt categorie Licht: een vrachtwagen waarvan alleen de lampen te zien zijn, is niet te herkennen.
 - Rijrichting: bij een lijn dwars op de rijrichting is die 'naar de camera toe' (koplampen zie je alleen van voren).
   Bij een lijn waar verkeer van opzij langs komt wordt gekeken hoe het licht verschuift; lukt dat niet, dan staat er
@@ -38,7 +57,8 @@ evenwijdige lijnen (12 of 40 beeldpunten uit elkaar) klopte op de rijbaan van op
 sporen van het model gebruiken om lichtpassages af te dekken (in het donker springt een spoor over meerdere auto's en
 dekte zo echte voertuigen af).
 
-Nameten: `python slit3.py n26b s27n` (tijd-plak op volle resolutie), daarna `python nachtcombi2.py n26b`. De echte
+Nameten: `python slit3.py n26b s27n` (tijd-plak op volle resolutie) en `python slit5.py n26b s27n` (de evenwijdige
+lijnen), daarna `python nachtcombi2.py n26b`. Alleen lampen tegen de handtelling: `python lonly.py n26c N`. De echte
 verwerking: `python echt.py n26b yolox_s` en daarna `python echteval.py n26b` (gaf dezelfde uitkomst als de tabel).
 
 ## Uitkomst (13 december 2026, avond, met de nieuwe camera's)
