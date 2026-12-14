@@ -3,6 +3,84 @@
 Hiermee is gemeten hoeveel voertuigen het programma telt ten opzichte van een handtelling.
 De handtellingen staan in `handtelling/GT_<fragment>.json` (per voertuig: tellijn, beeldnummer, plek op de lijn, rijrichting).
 
+## Nacht: lampen tellen op de tellijn (14 december 2026)
+
+Op de nachtopname van camera 26 (snelweg, 10 minuten, `n26b`) zijn van de tegenliggers alleen de koplampen met veel
+schittering te zien. Het detectiemodel (YOLOX-M) telde er 24 van de 94. Op de andere rijbaan, die van opzij in beeld
+is, telde het 49 van de 84. Daarom volgt het programma in het donker ook de beeldpunten onder elke tellijn en telt het
+de heldere, scherp begrensde lichtkernen die daar passeren (`verkeerstelling/nachtlicht.py`). Een passage die het
+detectiemodel ook al telde valt weg; de rest komt erbij als telling met de reden "alleen lampen gezien (nacht)".
+
+| Nachtbeeld | Stroom | Voertuigen | Geteld, alleen model | Geteld, met lampen | Dubbel of vals, met lampen |
+|---|---|---|---|---|---|
+| Camera 26 (`n26b`) | N, naar de camera toe | 94 | 25 (26,6%) | 93 (98,9%) | 1 (1,1%) |
+| Camera 26 (`n26c`, blind) | N, naar de camera toe | 100 | 31 (31,0%) | 98 (98,0%) | 2 (2,0%) |
+| Camera 26 (`n26b`) | V, van opzij | 90 | 49 (54,4%) | 87 (96,7%) | 5 (5,6%) |
+| Camera 27 (`s27n`), beide richtingen | A | 54 | 54 (100%) | 54 (100%) | 5 |
+
+Bij N staat één voertuig in de verkeerde rijrichting (een spoor van het detectiemodel op schittering); dat telt hier
+als geteld. Blind nagekeken op vier andere minuten van dezelfde nacht (`n26a`, geen handtelling, wel elke lichtstreep
+in het tijd-plak-beeld nagelopen): 44 strepen, 44 tellingen (alleen model: 16), waarvan 2 in de verkeerde richting.
+
+**Blinde controle (`n26c`, tien minuten die nergens voor gebruikt waren, 100 tegenliggers):** de lampenteller alleen
+vond er 99 en telde er 3 dubbel. De dubbelen kwamen van belijning die in de lichtbundel oplicht vlak voordat de lampen zelf de
+lijn raken; zo'n vlek is vager en kleiner dan de lampen erna en telt nu niet meer (0 dubbel, de andere stukken
+veranderen niet). De ene misser zijn twee auto's die als één lichtvlek over de lijn gaan. Samen met het
+detectiemodel, zoals het programma werkt: 98 van de 100 geteld en 2 dubbel (beide een dubbele telling van het model).
+
+**Correctie op de rijbaan van opzij (V).** De eerste handtelling van V (84) was gemaakt uit lichtkernen en tellingen
+en miste daardoor zelf zes zwak verlichte voertuigen. Die zijn gevonden door de rijbaan recht te trekken en het licht
+over 220 beeldpunten weg te volgen (`xt.py`, `xtv.py`, `derot.py`): elk voertuig is daar een koplampvlek met zes
+beelden later de achterlichten. De handtelling is nu 90. De eerder genoemde 79 van 84 (94,0%) was in werkelijkheid 80
+van 90 (88,9%).
+
+**Meebewegend licht.** Naast elke tellijn volgt de lampenteller nu vier evenwijdige lijnen (40 en 80 beeldpunten aan
+weerszijden). Hoe het licht daar in tijd en plaats verschuift leert hij per blok van 30 seconden zelf uit het beeld.
+Licht dat op alle vijf de lijnen langskomt zoals een rijdend voertuig dat doet, mag zwakker zijn (drempel 90 in
+plaats van 200) en kleiner zijn (2 beeldpunten in plaats van 5: een lamp van opzij is één beeld lang een dun streepje)
+en telt dan toch. Op V ging dat van 80 naar 87 van de 90; op N en op camera 27 verandert er niets. Van de 47
+voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 45 precies één keer en 2 dubbel (was 39
+één keer, 6 niet). 
+Los rijdende, eenduidige voertuigen op V (`python vsimple.py FRAG`; de lijst komt uit de lengte-plak, niet uit het
+programma):
+
+| Stuk | Eenduidige voertuigen | Precies één keer geteld | Niet geteld | Dubbel |
+|---|---|---|---|---|
+| `n26b` (hierop afgesteld) | 47 | 45 | 0 | 2 |
+| `n26c` | 55 | 54 | 0 | 1 |
+| `n26d` | 52 | 52 | 0 | 0 |
+
+`n26c` en `n26d` waren bij de eerste meting blind: toen 51 van 55 (3 niet, 1 dubbel) en 51 van 52 (1 niet). De
+missers daar wezen op drie dingen die daarna zijn aangepast en die de tabel hierboven geven: een kern mag 2
+beeldpunten klein zijn, de evenwijdige lijnen zijn 9 beeldpunten breed (een snelle lamp sloeg anders een lijn over) en
+het verband tussen de lijnen wordt over de blokken heen onthouden (een blok met weinig verkeer gaf soms geen of een
+toevallig verband). Zwak licht tot 1,2 seconde rond een telling van het detectiemodel geldt als hetzelfde voertuig;
+die waarde is krap afgesteld (camera 27 heeft 1,2 nodig, bij 1,5 valt op V een echt voertuig weg). Voor de eindversie
+is dus geen stuk van deze nacht meer blind; `n26e` (zes minuten) is nog ongebruikt.
+
+Wat nog niet goed genoeg is:
+- Rijbaan van opzij in het donker (V): 3 van de 90 gemist en 5 dubbel of vals (2 daarvan zijn vrachtwagens van de
+  andere rijbaan die voor de lijn langs rijden). De rijstroken liggen daar maar 20
+  beeldpunten uit elkaar en een auto is 170 beeldpunten lang, dus auto's naast elkaar en een vrachtwagen met
+  zijlichten lopen door elkaar. In zulke drukke groepjes (27 van de 74 op `n26b`) is ook met de videobeelden erbij
+  niet op één voertuig nauwkeurig vast te stellen hoeveel het er zijn. De handtelling is daar dus zelf onzeker, en
+  98% is op deze rijbaan in het donker niet hard aan te tonen.
+- Elke lampentelling krijgt categorie Licht: een vrachtwagen waarvan alleen de lampen te zien zijn, is niet te herkennen.
+- Rijrichting: bij een lijn dwars op de rijrichting is die 'naar de camera toe' (koplampen zie je alleen van voren).
+  Bij een lijn waar verkeer van opzij langs komt wordt gekeken hoe het licht verschuift; lukt dat niet, dan staat er
+  "rijrichting onzeker" bij.
+- Op een kruispunt (stroom van lijn naar lijn) staat de lampenteller uit.
+
+Afgevallen: het zwaarste model (YOLOX-X) is op de processor te traag om te gebruiken; de rijrichting uit twee
+evenwijdige lijnen (12 of 40 beeldpunten uit elkaar) klopte op de rijbaan van opzij maar in de helft van de gevallen;
+sporen van het model gebruiken om lichtpassages af te dekken (in het donker springt een spoor over meerdere auto's en
+dekte zo echte voertuigen af).
+
+Nameten: `python slit3.py n26b s27n` (tijd-plak op volle resolutie) en `python slit5.py n26b s27n` (de evenwijdige
+lijnen), daarna `python nachtcombi2.py n26b`. Alleen lampen tegen de handtelling: `python lonly.py n26c N`. De echte
+verwerking: `python echt.py n26b yolox_s` en daarna `python echteval.py n26b` (gaf ook na de laatste wijziging dezelfde
+uitkomst als de tabel: 184 tellingen, waarvan 107 van de lampenteller).
+
 ## Uitkomst (13 december 2026, avond, met de nieuwe camera's)
 
 Er zijn handtellingen bijgekomen van vier nieuwe camera's: de A1 (10 beelden per seconde), de A15 (schuin op twee
