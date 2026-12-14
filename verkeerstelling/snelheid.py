@@ -88,8 +88,8 @@ def klok_fps(video: str, seconds: float = 40.0, windows: int = 3) -> tuple[float
     rate = float(np.median(rates))
     spread = float(np.ptp(rates)) if len(rates) > 1 else 0.0
     if spread > 0.01 * rate:
-        return None, f"klok loopt onregelmatig ({min(rates):.2f} tot {max(rates):.2f} beelden per seconde)"
-    return rate, f"{rate:.2f} beelden per klokseconde ({ticks_all} klokseconden gemeten, bestand zegt {fps:g})"
+        return None, f"klok loopt onregelmatig ({min(rates):.2f} tot {max(rates):.2f} beelden per seconde)".replace(".", ",")
+    return rate, f"{rate:.2f} beelden per klokseconde ({ticks_all} klokseconden gemeten, bestand zegt {fps:g})".replace(".", ",")
 
 
 def _klokvak(frame):
@@ -452,9 +452,9 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
             w = cal.naar_wereld([bs[0][1], bs[-1][1]])
             pers.append(abs(w[1, 1] - w[0, 1]) / (bs[-1][0] - bs[0][0]))
         if lens:
-            checks.append(f"streep {np.median(lens):.2f} m (maat {l.streep:g})")
+            checks.append(f"streep {np.median(lens):.2f} m (maat {l.streep:g})".replace(".", ","))
         if pers:
-            checks.append(f"periode {pers[0]:.2f} m (maat {l.streep + l.gat:g})")
+            checks.append(f"periode {pers[0]:.2f} m (maat {l.streep + l.gat:g})".replace(".", ","))
             rels.append(abs(pers[0] / (l.streep + l.gat) - 1))
     # Schaalfout: restfout in beeldpunten omgerekend naar meters over de geijkte lengte, en de afwijking per lijn.
     span_px = np.linalg.norm(np.ptp(obs_img, 0)) + 1e-9
@@ -467,7 +467,7 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
         cam = camera_plaats(Hm, gray.shape)
         if cam is not None:
             cal.camera = [round(float(v), 2) for v in cam]
-            cal.controle += f"; camera ca. {cam[2]:.1f} m boven de weg"
+            cal.controle += f"; camera ca. {cam[2]:.1f} m boven de weg".replace(".", ",")
     if rest > MAX_REST * (gray.shape[1] if gray is not None else 1280) or rel > MAX_REL_FOUT:
         raise ValueError(f"De ijking klopt niet goed genoeg ({cal.controle}; restfout {rest:.1f} beeldpunten). Teken "
                          "de lijnen opnieuw, precies over de streepjes, of kies twee andere onderbroken lijnen.")

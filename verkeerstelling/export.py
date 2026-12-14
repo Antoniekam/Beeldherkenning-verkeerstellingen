@@ -62,7 +62,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
     ws["D2"], ws["E2"] = "Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"
     c = project.ijking
     ws["D3"], ws["E3"] = "Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
-                                             f"±{c.rel_fout * 196:.1f}% (95%)") if c else "geen (snelheid niet gemeten)"
+                                             f"±{c.rel_fout * 196:.1f}% (95%)".replace(".", ",")) if c else "geen (snelheid niet gemeten)"
     _header(ws, 7, ["Stroom"] + CATEGORIES + ["Totaal"])
     tally = Tally((e.stream, e.category) for e in valid)
     streams = sorted({e.stream for e in valid})
