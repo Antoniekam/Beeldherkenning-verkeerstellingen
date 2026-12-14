@@ -213,14 +213,13 @@ class Worker(QThread):
                 if self.stop:
                     break
                 s = p.settings
-                model = pipeline.model_for(p)          # nachtbeeld: automatisch minstens YOLOX-M
-                if model not in detectors:
-                    detectors[model] = Detector(model, conf=min(s.confidence, 0.1))
-                self.device = detectors[model].device_label
-                if model != s.model:
-                    self.device += " · nachtbeeld, model YOLOX-M"
+                # Het model wisselt tijdens het verwerken mee met dag en nacht (zie pipeline.run); de voorraad
+                # geladen modellen wordt tussen de video's gedeeld.
+                if s.model not in detectors:
+                    detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
+                self.device = detectors[s.model].device_label
                 self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
-                pipeline.run(p, self.progress.emit, lambda: self.stop, detectors[model], classifier=classifier)
+                pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors)
                 self.videoDone.emit(p.video)
             self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
@@ -1084,7 +1083,8 @@ class MainWindow(QMainWindow):
         fps = self.worker.projects[0].fps if self.worker else 25.0
         left = (pr.total - pr.frame) / max(pr.fps, 1e-6)
         self.run_status.setText(f"{self.run_title}: {pr.counted} {'voertuig' if pr.counted == 1 else 'voertuigen'} geteld")
-        self.run_detail.setText(f"{self.worker.device}   |   {nl(pr.fps / fps)}× afspeelsnelheid "
+        night = f" · donker beeld, model {MODEL_LABELS.get(pr.model, pr.model)}" if pr.dark and pr.model else ""
+        self.run_detail.setText(f"{self.worker.device}{night}   |   {nl(pr.fps / fps)}× afspeelsnelheid "
                                 f"({pr.fps:.0f} beelden per seconde)   |   nog ongeveer {int(left // 60)} min {int(left % 60)} s")
         if pr.preview is not None:
             self.preview.setPixmap(to_pixmap(pr.preview).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -1128,9 +1128,13 @@ class MainWindow(QMainWindow):
         top.addWidget(QLabel("Toon:"))
         top.addWidget(self.filter)
         top.addStretch(1)
-        for text, fn in (("Exporteer Excel", self.do_export_excel), ("Exporteer CSV", self.do_export_csv)):
+        for text, fn, tip in (
+                ("Exporteer Excel", self.do_export_excel, "Tabellen van deze video, plus het tabblad Ruwe data (één rij per passage)."),
+                ("Exporteer CSV", self.do_export_csv, "Ruwe data van deze video: één rij per passage, voor draaitabellen."),
+                ("Ruwe data alle video's", self.do_export_all, "Eén totaalbestand (Excel of CSV) met de ruwe data van alle verwerkte video's in de lijst.")):
             b = QPushButton(text)
             b.setObjectName("primary")
+            b.setToolTip(tip)
             b.clicked.connect(fn)
             top.addWidget(b)
         lay.addLayout(top)
@@ -1324,6 +1328,24 @@ class MainWindow(QMainWindow):
 
     def do_export_csv(self):
         self._export(export.export_csv, ".csv", "CSV (*.csv)")
+
+    def do_export_all(self):
+        done = [p for p in self.projects.values() if p.processed]
+        if not done:
+            QMessageBox.information(self, "Exporteren", "Er is nog geen video verwerkt.")
+            return
+        folder = self.project.folder.parent if self.project else Path(done[0].video).parent
+        path, _ = QFileDialog.getSaveFileName(self, "Ruwe data van alle video's", str(folder / "ruwe_data_alle_videos.xlsx"),
+                                              "Excel (*.xlsx);;CSV (*.csv)")
+        if not path:
+            return
+        try:
+            export.export_raw_all(done, path)
+        except PermissionError:
+            QMessageBox.warning(self, "Exporteren", "Het bestand is nog geopend in een ander programma. Sluit het en probeer opnieuw.")
+            return
+        n = sum(len(p.events) for p in done)
+        QMessageBox.information(self, "Exporteren", f"{n} passages uit {len(done)} video's opgeslagen als:\n{path}")
 
     def closeEvent(self, e):
         self.store_setup()

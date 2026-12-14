@@ -337,3 +337,100 @@ def test_nachtlicht_zwakke_lamp_telt_als_hij_meebeweegt():
     P = lc.finish()
     assert len(P) == 9
     assert [p.weak for p in P] == [False] * 8 + [True] and abs(P[-1].frame - 600) <= 2
+
+
+def test_model_wisselt_mee_met_dag_en_nacht_binnen_een_video(tmp_path):
+    """Een opname die licht begint en donker eindigt: het donkere deel draait op het nachtmodel, ook als dat
+    deel te kort is om de hele opname als nachtopname te zien."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.detector import Detections
+    from verkeerstelling.project import Project
+
+    path = str(tmp_path / "dagnacht.avi")
+    w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    for f in range(1100):
+        w.write(np.full((48, 64, 3), 120 if f < 1000 else 10, np.uint8))     # 100 s dag, 10 s nacht
+    w.release()
+
+    class Fake:
+        def __init__(self):
+            self.frames = []
+
+        def detect(self, frame):
+            self.frames.append(int(frame.mean()))
+            return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, int))
+
+    p = Project(video=path, lines=[CountLine("A", (0, 24), (64, 24))])
+    assert pipeline.model_for(p) == "yolox_s"                    # minder dan 20% donker
+    seen = []
+    det = {"yolox_s": Fake(), "yolox_m": Fake()}
+    pipeline.run(p, on_progress=lambda pr: seen.append((pr.dark, pr.model)), detectors=det)
+    assert det["yolox_s"].frames and max(det["yolox_m"].frames) < 45 < min(det["yolox_s"].frames)
+    assert len(det["yolox_m"].frames) >= 15                      # het nachtdeel is echt met het nachtmodel bekeken
+    assert (False, "yolox_s") in seen and (True, "yolox_m") in seen
+
+    vast = Fake()                                                # een opgegeven model ligt vast
+    pipeline.run(p, detector=vast)
+    assert len(vast.frames) > 1000
+
+
+def test_schemering_klappert_niet():
+    from verkeerstelling import pipeline
+    grey = lambda v: np.full((48, 64, 3), v, np.uint8)
+    assert not pipeline.is_dark(grey(50)) and pipeline.is_dark(grey(50), was_dark=True)
+    assert pipeline.is_dark(grey(40)) and not pipeline.is_dark(grey(60), was_dark=True)
+
+
+def _raw_project(tmp_path):
+    from verkeerstelling.counting import Event
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "cam1.mp4"), start="2026-11-25T16:58:00", processed=True)
+    p.events = [
+        Event(1, 7, 30, 1.0, "A (heen)", cat.PERSONENAUTO, cat.PERSONENAUTO, 0.93, False, box=[1.0, 2.0, 30.5, 40.0],
+              kmh=48.25, kmh_marge=2.5, model="yolox_s", frame_start=10, frame_end=60, snapshot="snapshots/a.jpg"),
+        Event(2, -1, 3700, 123.4, "A (terug)", cat.LICHT, cat.LICHT, 0.5, True, reasons=["alleen lampen gezien (nacht), categorie niet te bepalen"],
+              dark=True, model="yolox_m"),
+        Event(3, 9, 4000, 133.0, "Noord → Oost", cat.VRACHT, cat.OPLEGGER, 0.6, True, reasons=["soort vrachtwagen onzeker", "x"],
+              status="verwijderd"),
+    ]
+    return p
+
+
+def test_ruwe_data_een_rij_per_passage(tmp_path):
+    import csv
+    from datetime import datetime
+    from openpyxl import load_workbook
+    from verkeerstelling import export
+    p = _raw_project(tmp_path)
+    ws = load_workbook(export.export_excel(p, tmp_path / "t.xlsx"))["Ruwe data"]
+    rows = list(ws.iter_rows(values_only=True))
+    assert list(rows[0]) == export.RAW_COLUMNS and len(set(rows[0])) == len(rows[0]) and len(rows) == 4
+    assert ws.tables["RuweData"].ref == f"A1:{ws.cell(row=4, column=len(rows[0])).coordinate}"
+    r = [dict(zip(rows[0], x)) for x in rows[1:]]
+    assert r[0]["tijdstip"] == datetime(2026, 11, 25, 16, 58, 1) and r[0]["uur"] == 16 and r[0]["weekdag"] == "woensdag"
+    assert (r[0]["tellijn"], r[0]["richting"], r[0]["snelheid_kmh"], r[0]["dag_nacht"]) == ("A", "heen", 48.25, "dag")
+    assert (r[0]["driedeling"], r[0]["rdw"], r[0]["beeldnummer"], r[0]["track_id"]) == ("Licht", "M1", 30, 7)
+    assert (r[1]["dag_nacht"], r[1]["gezien_door"], r[1]["model"], r[1]["richting"]) == ("nacht", "lampen", "yolox_m", "terug")
+    assert (r[2]["herkomst"], r[2]["bestemming"], r[2]["telt_mee"], r[2]["driedeling"]) == ("Noord", "Oost", "nee", "Zwaar")
+    assert r[2]["ndw_lengteklasse"].startswith("5") and r[2]["reden"] == "soort vrachtwagen onzeker; x"
+
+    with open(export.export_csv(p, tmp_path / "t.csv"), encoding="utf-8-sig", newline="") as f:
+        c = list(csv.reader(f, delimiter=";"))
+    assert c[0] == export.RAW_COLUMNS and len(c) == 4
+    first = dict(zip(c[0], c[1]))
+    assert first["tijdstip"] == "25-11-2026 16:58:01" and first["snelheid_kmh"] == "48,25" and first["kader_x2"] == "30,5"
+
+
+def test_ruwe_data_alle_videos_in_een_bestand(tmp_path):
+    from openpyxl import load_workbook
+    from verkeerstelling import export
+    from verkeerstelling.project import Project
+    a, b = _raw_project(tmp_path), _raw_project(tmp_path)
+    b.video = str(tmp_path / "cam2.mp4")
+    niet = Project(video=str(tmp_path / "cam3.mp4"))             # nog niet verwerkt: doet niet mee
+    ws = load_workbook(export.export_raw_all([a, b, niet], tmp_path / "alles.xlsx"))["Ruwe data"]
+    video = [r[export.RAW_COLUMNS.index("video")] for r in ws.iter_rows(min_row=2, values_only=True)]
+    assert video == ["cam1.mp4"] * 3 + ["cam2.mp4"] * 3
+    text = export.export_raw_all([a, b], tmp_path / "alles.csv").read_text(encoding="utf-8-sig")
+    assert text.count("\n") == 7

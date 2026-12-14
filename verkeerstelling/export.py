@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 from collections import Counter as Tally
 import numpy as np
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from openpyxl import Workbook
@@ -122,6 +122,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
     wt.freeze_panes = "A2"
     wt.auto_filter.ref = f"A1:M{max(1, len(events) + 1)}"
 
+    _raw_sheet(wb, raw_rows(project))
     _bundles(wb, valid)
     _classes(wb)
     wb.save(path)
@@ -262,15 +263,121 @@ def _speed_sheet(wb, project: Project, valid):
     ws.freeze_panes = "C5"
 
 
-def export_csv(project: Project, path: str | Path) -> Path:
-    path = Path(path)
+# Kolommen van de ruwe data: één rij per passage, alles wat het programma van die passage weet. Bedoeld als
+# bron voor draaitabellen; de namen zijn kort, uniek en zonder spaties, en veranderen niet tussen versies.
+RAW_COLUMNS = [
+    "nr", "video", "tijdstip", "datum", "weekdag", "uur", "interval", "tijd_in_video_s", "beeldnummer",
+    "stroom", "tellijn", "richting", "herkomst", "bestemming",
+    "klasse", "klasse_automatisch", "zekerheid", "groep", "rdw", "ndw_lengteklasse", "driedeling", "categorie_v1",
+    "snelheid_kmh", "marge_kmh",
+    "telt_mee", "status", "twijfel", "reden",
+    "dag_nacht", "gezien_door", "model",
+    "track_id", "beeld_eerste", "beeld_laatste", "kader_x1", "kader_y1", "kader_x2", "kader_y2",
+    "snapshot", "uitsnede",
+]
+RAW_WIDTHS = {"video": 28, "tijdstip": 19, "datum": 11, "interval": 17, "stroom": 24, "klasse": 22,
+              "klasse_automatisch": 22, "groep": 20, "rdw": 24, "ndw_lengteklasse": 32, "driedeling": 16,
+              "categorie_v1": 16, "reden": 44, "model": 10, "snapshot": 30, "uitsnede": 22}
+WEEKDAYS = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"]
+
+
+def _split(stream: str) -> tuple[str, str, str, str]:
+    """(tellijn, richting, herkomst, bestemming) uit een stroomnaam: 'A (heen)' of 'Noord → Oost'."""
+    od = split_stream(stream)
+    if od:
+        return "", "", od[0], od[1]
+    if stream.endswith(")") and " (" in stream:
+        line, way = stream[:-1].rsplit(" (", 1)
+        return line, way, "", ""
+    return stream, "", "", ""
+
+
+def raw_rows(project: Project) -> list[list]:
+    """De ruwe data van één video: per passage een rij met de waarden van RAW_COLUMNS (getallen en tijdstippen
+    als echte getallen en tijdstippen). Verwijderde tellingen staan er ook in, met telt_mee = nee."""
+    from .nachtlicht import LIGHT_HINT
+    start = project.start_dt()
+    video = Path(project.video).name
+    rows = []
+    for e in project.events:
+        t = start + timedelta(seconds=e.time_s) if start else None
+        line, way, origin, dest = _split(e.stream)
+        k = e.category
+        known = k in cat.NDW
+        box = list(e.box) + [None] * 4
+        lamps = e.track_id < 0 or LIGHT_HINT in e.reasons
+        rows.append([
+            e.id, video, t.replace(microsecond=0) if t else None, t.date() if t else None,
+            WEEKDAYS[t.weekday()] if t else None, t.hour if t else int(e.time_s // 3600),
+            _interval_label(project, e.time_s), round(e.time_s, 2), e.frame,
+            e.stream, line, way, origin, dest,
+            k, e.category_auto, round(e.confidence, 3), cat.GROUP.get(k, ""), cat.RDW.get(k, ""),
+            cat.NDW_NAMES[cat.NDW[k]] if known else "", cat.THREE_NAMES[cat.THREE[k]] if known else "",
+            cat.OLD.get(k, ""), e.kmh, e.kmh_marge,
+            "ja" if e.counted else "nee", e.status, "ja" if e.doubt else "nee", "; ".join(e.reasons),
+            "nacht" if e.dark else "dag", "lampen" if lamps else "model", e.model,
+            e.track_id, e.frame_start, e.frame_end, *box[:4],
+            e.snapshot.replace("\\", "/"), e.crop.replace("\\", "/"),
+        ])
+    return rows
+
+
+def _raw_sheet(wb, rows: list[list], title: str = "Ruwe data"):
+    """Tabblad met de ruwe data als Excel-tabel, zodat Invoegen > Draaitabel hem direct als bron pakt."""
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+    ws = wb.create_sheet(title)
+    ws.append(RAW_COLUMNS)
+    when, day = RAW_COLUMNS.index("tijdstip") + 1, RAW_COLUMNS.index("datum") + 1
+    for r, row in enumerate(rows, 2):
+        ws.append(row)
+        ws.cell(row=r, column=when).number_format = "dd-mm-yyyy hh:mm:ss"
+        ws.cell(row=r, column=day).number_format = "dd-mm-yyyy"
+    for i, name in enumerate(RAW_COLUMNS, 1):
+        ws.column_dimensions[get_column_letter(i)].width = RAW_WIDTHS.get(name, max(9, len(name) + 3))
+    ws.freeze_panes = "B2"
+    if rows:     # een Excel-tabel zonder rijen is ongeldig
+        table = Table(displayName="RuweData", ref=f"A1:{get_column_letter(len(RAW_COLUMNS))}{len(rows) + 1}")
+        table.tableStyleInfo = TableStyleInfo(name="TableStyleLight9", showRowStripes=True)
+        ws.add_table(table)
+    return ws
+
+
+def _csv_value(v) -> str:
+    """Zoals Nederlandse Excel het leest: komma als decimaalteken, datum als dag-maand-jaar."""
+    if v is None:
+        return ""
+    if isinstance(v, datetime):
+        return v.strftime("%d-%m-%Y %H:%M:%S")
+    if isinstance(v, date):
+        return v.strftime("%d-%m-%Y")
+    if isinstance(v, float):
+        return f"{v:.3f}".rstrip("0").rstrip(".").replace(".", ",")
+    return str(v)
+
+
+def _write_csv(path: Path, rows: list[list]) -> Path:
     with open(path, "w", newline="", encoding="utf-8-sig") as f:
         w = csv.writer(f, delimiter=";")
-        w.writerow(["nr", "tijdstip", "tijd_in_video_s", "stroom", "categorie", "categorie_automatisch",
-                    "zekerheid", "twijfel", "reden", "status", "snapshot", "snelheid_kmh", "marge_kmh"])
-        num = lambda v: "" if v is None else f"{v:.1f}".replace(".", ",")
-        for e in project.events:
-            w.writerow([e.id, project.clock(e), f"{e.time_s:.1f}", e.stream, e.category, e.category_auto,
-                        f"{e.confidence:.2f}".replace(".", ","), "ja" if e.doubt else "nee", "; ".join(e.reasons),
-                        e.status, e.snapshot, num(e.kmh), num(e.kmh_marge)])
+        w.writerow(RAW_COLUMNS)
+        w.writerows([_csv_value(v) for v in row] for row in rows)
+    return path
+
+
+def export_csv(project: Project, path: str | Path) -> Path:
+    """De ruwe data van één video als CSV (puntkomma-gescheiden, leesbaar voor Excel)."""
+    return _write_csv(Path(path), raw_rows(project))
+
+
+def export_raw_all(projects: list[Project], path: str | Path) -> Path:
+    """Eén totaalbestand met de ruwe data van alle verwerkte video's onder elkaar (kolom `video` zegt welke).
+    Met de extensie .xlsx een Excel-bestand met het tabblad "Ruwe data", anders CSV. De nummering loopt per
+    video; `video` + `nr` samen zijn uniek."""
+    path = Path(path)
+    rows = [r for p in projects if p.processed for r in raw_rows(p)]
+    if path.suffix.lower() != ".xlsx":
+        return _write_csv(path, rows)
+    wb = Workbook()
+    wb.remove(wb.active)
+    _raw_sheet(wb, rows)
+    wb.save(path)
     return path
