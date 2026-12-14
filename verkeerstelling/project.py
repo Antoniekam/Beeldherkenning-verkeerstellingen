@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import klok
 from .categories import modern
 from .counting import CountLine, Event
 from .snelheid import Ijking
@@ -48,6 +49,7 @@ class Project:
     lines: list[CountLine] = field(default_factory=list)
     settings: Settings = field(default_factory=Settings)
     start: str = ""                # ISO-tijdstip van het begin van de opname
+    start_bron: str = ""           # waar de begintijd vandaan komt: "klok" (gelezen in beeld), "bestandsnaam" of ""
     fps: float = 25.0
     events: list[Event] = field(default_factory=list)
     processed: bool = False
@@ -81,7 +83,7 @@ class Project:
     def save(self):
         self.folder.mkdir(parents=True, exist_ok=True)
         data = {
-            "video": self.video, "start": self.start, "fps": self.fps, "processed": self.processed,
+            "video": self.video, "start": self.start, "start_bron": self.start_bron, "fps": self.fps, "processed": self.processed,
             "settings": self.settings.__dict__,
             "lines": [{"name": l.name, "p1": list(l.p1), "p2": list(l.p2)} for l in self.lines],
             "events": [e.to_dict() for e in self.events],
@@ -99,6 +101,7 @@ class Project:
         if p.file.exists():
             d = json.loads(p.file.read_text(encoding="utf-8"))
             p.start, p.fps, p.processed = d.get("start", ""), d.get("fps", 25.0), d.get("processed", False)
+            p.start_bron = d.get("start_bron", "")
             p.settings = Settings(**d.get("settings", {}))
             p.lines = [CountLine(l["name"], tuple(l["p1"]), tuple(l["p2"])) for l in d.get("lines", [])]
             p.events = [Event(**e) for e in d.get("events", [])]
@@ -108,6 +111,11 @@ class Project:
                 # Telling uit versie 1.x: de oude categorienaam omzetten naar de huidige klasse.
                 e.category, e.category_auto = modern(e.category), modern(e.category_auto)
         else:
-            dt = parse_start_from_filename(video)
+            # Eerst de klok in beeld lezen (met jaartal); lukt dat niet, dan de bestandsnaam (jaar geschat).
+            dt = klok.begintijd(video) if Path(video).exists() else None
+            p.start_bron = "klok" if dt else ""
+            if dt is None:
+                dt = parse_start_from_filename(video)
+                p.start_bron = "bestandsnaam" if dt else ""
             p.start = dt.isoformat() if dt else ""
         return p

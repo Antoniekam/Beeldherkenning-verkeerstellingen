@@ -17,12 +17,17 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import export, instelcheck, pipeline, snelheid, training
+from .. import export, instelcheck, klok, pipeline, snelheid, training
 from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
 from ..project import Project
+
+
+def nl(x: float, d: int = 1) -> str:
+    """Getal met decimale komma, zoals in het Nederlands."""
+    return f"{x:.{d}f}".replace(".", ",")
 
 LINE_COLORS = ["#ff4d4d", "#33cc66", "#3399ff", "#ffaa00", "#cc66ff", "#00cccc", "#ff66aa", "#aaaa00"]
 STYLE = """
@@ -363,8 +368,10 @@ class MainWindow(QMainWindow):
         self.video_list.blockSignals(True)
         current = self.project.video if self.project else None
         self.video_list.clear()
+        busy = getattr(self, "_busy", None) if self.worker and self.worker.isRunning() else None
         for path, p in self.projects.items():
-            it = QListWidgetItem(f"{Path(path).name}\n{self.status_of(p)}")
+            status = "Bezig met verwerken…" if path == busy else self.status_of(p)
+            it = QListWidgetItem(f"{Path(path).name}\n{status}")
             it.setData(Qt.UserRole, path)
             it.setForeground(QColor("#1a7f37") if p.processed else QColor("#9a6700") if p.lines else QColor("#b00020"))
             self.video_list.addItem(it)
@@ -690,12 +697,18 @@ class MainWindow(QMainWindow):
         self.start_edit.blockSignals(True)
         self.start_edit.setDateTime(QDateTime(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
         self.start_edit.blockSignals(False)
-        box = snelheid._klokvak(frame)
+        box = klok.klokvak(frame)
         if box is not None:
             r0, r1, c0, c1 = box
-            self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(20, Qt.SmoothTransformation))
+            # Alleen tijd en datum (rechts in het vak), groot genoeg om te lezen.
+            c0 = max(c0, c1 - int(2.2 * (r1 - r0) * 5.5))
+            self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(22, Qt.SmoothTransformation))
         else:
+            self.clock_img.setPixmap(QPixmap())
             self.clock_img.setText("geen klok gevonden")
+        self.start_edit.setToolTip({"klok": "Gelezen uit de klok in beeld.",
+                                    "bestandsnaam": "Uit de bestandsnaam; het jaar staat daar niet in en is geschat."}
+                                   .get(p.start_bron, ""))
         self.frame_size = (frame.shape[1], frame.shape[0])
         self.canvas.junction = p.settings.junction
         self.canvas.langs = self._langs(p)
@@ -855,11 +868,11 @@ class MainWindow(QMainWindow):
             return
         self.ijk_status.setText(
             f"<span style='color:#1a7f37'>Snelheid wordt gemeten</span> op {c.y_max - c.y_min:.0f} m weg "
-            f"(±{c.rel_fout * 196:.1f}%). Klopt het gele raster met de weg (vakjes van 6 m lang, 3,5 m breed)? "
+            f"(±{nl(c.rel_fout * 196)}%). Klopt het gele raster met de weg (vakjes van 6 m lang, 3,5 m breed)? "
             f"Dan is de ijking goed.")
         self.ijk_status.setToolTip(
-            f"Controle: {c.controle}. Restfout {c.rest_px:.1f} beeldpunt. Onzekerheid van de schaal "
-            f"±{c.rel_fout * 196:.1f}% (95%). Snelheid wordt alleen op dit stuk gemeten, tot ca. 12 m naast de "
+            f"Controle: {c.controle}. Restfout {nl(c.rest_px)} beeldpunt. Onzekerheid van de schaal "
+            f"±{nl(c.rel_fout * 196)}% (95%). Snelheid wordt alleen op dit stuk gemeten, tot ca. 12 m naast de "
             f"buitenste ijklijn.")
 
     # ---------------------------------------------------------------- Hulp bij het instellen
@@ -888,6 +901,7 @@ class MainWindow(QMainWindow):
         self._start_unknown = False
         if self.project:
             self.project.start = self.start_edit.dateTime().toPython().isoformat()
+            self.project.start_bron = "hand"
         self.refresh_checks()
 
     @staticmethod
@@ -918,6 +932,9 @@ class MainWindow(QMainWindow):
         if p is self.project and self._start_unknown:
             out.append(instelcheck.Punt(1, "Vul de begintijd van de opname in (vergelijk met de klok in beeld). "
                                            "Anders kloppen de tijden in Excel niet."))
+        elif p.start_bron == "bestandsnaam":
+            out.append(instelcheck.Punt(1, "De begintijd komt uit de bestandsnaam; het jaar staat daar niet in en is "
+                                           "geschat. Vergelijk met de klok in beeld."))
         return out
 
     def refresh_checks(self):
@@ -1050,6 +1067,8 @@ class MainWindow(QMainWindow):
 
     def on_video_started(self, i, n, name):
         self.run_title = f"Video {i} van {n}: {name}" if n > 1 else name
+        self._busy = self.worker.projects[i - 1].video if self.worker else None
+        self.refresh_list()
 
     def stop_processing(self):
         if self.worker:
@@ -1065,7 +1084,7 @@ class MainWindow(QMainWindow):
         fps = self.worker.projects[0].fps if self.worker else 25.0
         left = (pr.total - pr.frame) / max(pr.fps, 1e-6)
         self.run_status.setText(f"{self.run_title}: {pr.counted} {'voertuig' if pr.counted == 1 else 'voertuigen'} geteld")
-        self.run_detail.setText(f"{self.worker.device}   |   {pr.fps / fps:.1f}× afspeelsnelheid "
+        self.run_detail.setText(f"{self.worker.device}   |   {nl(pr.fps / fps)}× afspeelsnelheid "
                                 f"({pr.fps:.0f} beelden per seconde)   |   nog ongeveer {int(left // 60)} min {int(left % 60)} s")
         if pr.preview is not None:
             self.preview.setPixmap(to_pixmap(pr.preview).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
@@ -1327,6 +1346,9 @@ def self_test() -> int:
         clf = Classifier()
         emb = clf.embed([frame[:200, :300]])
         lines.append(f"categoriemodel: {clf.provider}, {emb.shape}")
+        if clf.head is None:
+            raise RuntimeError("klassenlaag (klassen_model.npz) ontbreekt: alleen tekstbeschrijvingen beschikbaar")
+        lines.append(f"klassenlaag: {clf.head[0].shape}, klok-tekens: {len(klok._CHARS)}")
         code = 0
     except Exception as e:
         import traceback

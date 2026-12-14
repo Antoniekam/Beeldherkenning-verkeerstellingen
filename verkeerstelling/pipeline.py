@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from . import nachtlicht, snelheid
-from .categories import (BAKFIETS, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, TREKKER,
+from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .detector import Detector
@@ -83,6 +83,7 @@ def categorize(project: Project, classifier, on_progress=None):
     exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
     thr = project.settings.doubt_threshold
+    night = dark_share(project.video) >= NIGHT_SHARE
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
         e.category_auto = e.category = name
@@ -96,6 +97,9 @@ def categorize(project: Project, classifier, on_progress=None):
             # Gemeten: ongelede vrachtwagen, aanhangercombinatie en trekker met oplegger worden uit één uitsnede
             # nog te vaak verwisseld. De telling klopt, de soort moet iemand bevestigen.
             e.reasons.append("soort vrachtwagen onzeker")
+        elif night and name not in (PERSONENAUTO, BESTEL):
+            # In het donker lijkt een schittering van koplampen soms op een zeldzame klasse (gezien: werkvoertuig).
+            e.reasons.append("donker beeld, soort onzeker")
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
@@ -126,6 +130,16 @@ def dark_share(video: str, samples: int = 12) -> float:
         dark += float(np.median(frame[::8, ::8])) < DARK_LEVEL
     cap.release()
     return dark / seen if seen else 0.0
+
+
+def _moved(track) -> bool:
+    """Heeft dit spoor zich verplaatst? Stilstaande dingen (borden, geparkeerde auto's) krijgen in het
+    voorbeeldbeeld geen kader; ze worden ook niet geteld, omdat ze geen tellijn kruisen."""
+    if not track.history:
+        return False
+    a, b = track.history[0][1], track.box
+    h = max(1.0, float(b[3] - b[1]))
+    return abs((a[0] + a[2]) / 2 - (b[0] + b[2]) / 2) + abs(a[3] - b[3]) > 0.4 * h
 
 
 def model_for(project: Project) -> str:
@@ -307,7 +321,7 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
             if (idx // stride) % 30 == 0:
                 preview = frame.copy()
                 for t in tracks:
-                    if t.missed == 0 and t.confirmed:
+                    if t.missed == 0 and t.confirmed and _moved(t):
                         x1, y1, x2, y2 = t.box.astype(int)
                         cv2.rectangle(preview, (x1, y1), (x2, y2), (0, 220, 255), 2)
                 for i, l in enumerate(project.lines):
