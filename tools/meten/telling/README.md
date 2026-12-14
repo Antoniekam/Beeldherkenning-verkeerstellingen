@@ -39,6 +39,7 @@ weerszijden). Hoe het licht daar in tijd en plaats verschuift leert hij per blok
 Licht dat op alle vijf de lijnen langskomt zoals een rijdend voertuig dat doet, mag zwakker zijn (drempel 90 in
 plaats van 200) en telt dan toch. Op V ging dat van 80 naar 85 van de 90; op N en op camera 27 verandert er niets.
 Van de 47 voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 44 precies één keer (was 39).
+Blind op `n26c` (`python vsimple.py n26c`): van 55 zulke voertuigen 51 precies één keer, 3 niet en 1 dubbel.
 
 Wat nog niet goed genoeg is:
 - Rijbaan van opzij in het donker (V): 5 van de 90 gemist en 5 dubbel of vals. De rijstroken liggen daar maar 20
