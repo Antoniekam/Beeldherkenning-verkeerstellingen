@@ -334,7 +334,8 @@ def _one_vehicle(passages: list[Passage], line: CountLine, fps: float) -> list[P
     nooit als gemeten is dat de twee een andere kant op rijden (tegenliggers passeren elkaar wel tegelijk).
     Twee volwaardige kernen blijven twee voertuigen: op een weg met meer stroken rijden ze naast elkaar. Een
     kleine kern hoort bij een grote als van beide dezelfde rijrichting gemeten is; kleine kernen onderling
-    (de losse lampjes van een vrachtwagen) horen bij elkaar zolang de richting niet tegenstrijdig is."""
+    (de losse lampjes van een vrachtwagen) horen bij elkaar zolang de richting niet tegenstrijdig is. Een kleine
+    kern vlak vóór een grote is de lichtbundel op het wegdek; een kleine kern erna kan een ander voertuig zijn."""
     p1, p2 = np.array(line.p1, float), np.array(line.p2, float)
     if abs((p2 - p1)[0]) < 0.7 * np.hypot(*(p2 - p1)):
         return passages
@@ -343,7 +344,7 @@ def _one_vehicle(passages: list[Passage], line: CountLine, fps: float) -> list[P
         g = groups[-1] if groups else None
         if g and p.f0 - max(q.f1 for q in g) <= CHAIN_S * fps and all(
                 q.way * p.way >= 0 and min(q.area, p.area) < CHAIN_SMALL
-                and (q.way == p.way != 0 or max(q.area, p.area) < CHAIN_SMALL) for q in g):
+                and (q.way == p.way != 0 or max(q.area, p.area) < CHAIN_SMALL or q.area < CHAIN_SMALL) for q in g):
             g.append(p)
         else:
             groups.append([p])

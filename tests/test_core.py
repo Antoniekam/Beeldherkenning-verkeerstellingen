@@ -374,7 +374,9 @@ def test_nachtlicht_lampjes_van_een_vrachtwagen_zijn_een_voertuig():
     assert len(nl._one_vehicle(side, line, 30.0)) == 2                       # twee auto's naast elkaar
     opposite = [P(0, 100, 99, 101, 0.6, 0.7, 20, False, -1), P(0, 105, 102, 108, 0.2, 0.4, 400, False, 1)]
     assert len(nl._one_vehicle(opposite, line, 30.0)) == 2                   # tegenliggers passeren tegelijk
-    unknown = [P(0, 100, 99, 101, 0.8, 0.9, 9), P(0, 105, 102, 108, 0.2, 0.6, 300)]
-    assert len(nl._one_vehicle(unknown, line, 30.0)) == 2                    # richting onbekend: niet samenvoegen
+    after = [P(0, 100, 97, 103, 0.2, 0.6, 300), P(0, 108, 108, 108, 0.8, 0.9, 9)]
+    assert len(nl._one_vehicle(after, line, 30.0)) == 2                      # kleine kern erna, richting onbekend
+    before = [P(0, 100, 99, 101, 0.6, 0.7, 30), P(0, 113, 110, 116, 0.2, 0.4, 800)]
+    assert len(nl._one_vehicle(before, line, 30.0)) == 1                     # lichtbundel voor de auto uit
     sideways = CountLine("V", (150, 100), (150, 300))                        # lijn langs de weg: regel geldt niet
     assert len(nl._one_vehicle(truck, sideways, 30.0)) == 3
