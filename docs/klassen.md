@@ -186,3 +186,11 @@ De oorzaak is tweeledig. Ongelede vrachtwagens zijn in het Nederlandse vrachtver
 de acht zware voertuigen), en van voren of van achteren is het verschil met een oplegger vaak niet te zien.
 Meer beeld van dezelfde camera's lost dit niet op; wat wel kan helpen is beeld van meer verschillende camera's
 die het verkeer van opzij zien. Alle beoordeelde uitsnedes staan in `tools/meten/klassen/labels.csv`.
+
+Ook geprobeerd (14 december): een openbare set met vrachtwagens recht van opzij (Zenodo 10.5281/zenodo.17128113,
+CC BY 4.0, Braziliaanse wegen, deels uit een simulator). Daaruit 728 uitsnedes als extra trainingsbeeld
+(503 ongeleed, 225 met oplegger), nooit als controle. Het aparte beeldmodel herkent daarmee op de drie
+groepen Nederlandse camera's 70%, 76% en 22% van de ongelede vrachtwagens, en van wat het ongeleed noemt
+klopt 45%, 17% en 30%. Trekkers met oplegger worden er juist slechter door (82%, 45% en 73% herkend, was
+72%, 80% en 97%). Geen verbetering dus: de set toont vrachtwagens vanaf de grond en recht van opzij, de
+verkeerscamera's kijken van boven en schuin van voren of achteren. De set zit niet in het programma.
