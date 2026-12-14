@@ -701,8 +701,8 @@ class MainWindow(QMainWindow):
         if box is not None:
             r0, r1, c0, c1 = box
             # Alleen tijd en datum (rechts in het vak), groot genoeg om te lezen.
-            c0 = max(c0, c1 - int(2.2 * (r1 - r0) * 5.5))
-            self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(22, Qt.SmoothTransformation))
+            c0 = max(c0, c1 - int(9.4 * (r1 - r0)))      # 19 tekens: uu:mm:ss dd/mm/jjjj
+            self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(20, Qt.SmoothTransformation))
         else:
             self.clock_img.setPixmap(QPixmap())
             self.clock_img.setText("geen klok gevonden")
@@ -1315,7 +1315,8 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Exporteren", "Het bestand is nog geopend in een ander programma. Sluit het en probeer opnieuw.")
             return
         todo = sum(1 for e in self.project.events if e.doubt and e.status == "auto")
-        extra = f"\n\nLet op: er staan nog {todo} twijfelgevallen open." if todo else ""
+        extra = (f"\n\nLet op: er staat nog 1 twijfelgeval open." if todo == 1 else
+                 f"\n\nLet op: er staan nog {todo} twijfelgevallen open." if todo else "")
         QMessageBox.information(self, "Exporteren", f"Opgeslagen als:\n{path}{extra}")
 
     def do_export_excel(self):
