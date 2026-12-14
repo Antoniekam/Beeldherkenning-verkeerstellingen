@@ -11,7 +11,7 @@ def light(frag, chunk=True, side=True):
     lc = nl.LightCounter(lines, fps, (2000, 4000)); N = S[0].shape[1]
     if not chunk: lc.CHUNK_S = 1e9
     import os
-    O = [{d: np.load(f'{GT}/{frag}_{l.name}_off{d}.npy') for d in nl.OFFSETS} if side and os.path.exists(f'{GT}/{frag}_{l.name}_off40.npy') else {} for l in lines]
+    O = [{d: np.load(f'{GT}/{frag}_{l.name}_thick{d}.npy') for d in (0,) + tuple(nl.OFFSETS)} if side and os.path.exists(f'{GT}/{frag}_{l.name}_thick40.npy') else {} for l in lines]
     lc._side_pts = [dict.fromkeys(o, None) for o in O]; lc._side = [{d: [] for d in o} for o in O]
     for i in range(N):
         for li in range(len(lines)):
