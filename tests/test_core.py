@@ -256,7 +256,7 @@ def test_nachtlicht_belijning_die_oplicht_telt_niet():
     """Vlak voor de lampen licht de belijning op in de lichtbundel: vager, kleiner, en geen eigen passage."""
     from verkeerstelling import nachtlicht as nl
     S = np.zeros((200, 300), np.float32)
-    for k, v in enumerate((60, 120, 180, 230, 230, 230, 180, 120, 60)):   # belijning: loopt in stappen op en af
+    for k, v in enumerate((120, 240, 240, 240, 120)):   # belijning: loopt in stappen op en af
         S[80:95, 96 + k] = v
     S[120:170, 110:113] = 255                             # de lampen zelf, 8 beelden later
     cores = nl.find_cores(S, 30.0)
