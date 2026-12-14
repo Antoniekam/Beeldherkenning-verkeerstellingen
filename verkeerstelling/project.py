@@ -18,10 +18,17 @@ def parse_start_from_filename(name: str, year: int | None = None) -> datetime | 
     if not m:
         return None
     mo, d, h, mi, s = map(int, m.groups())
+    now = datetime.now()
     try:
-        return datetime(year or datetime.now().year, mo, d, h, mi, s)
+        dt = datetime(year or now.year, mo, d, h, mi, s)
     except ValueError:
         return None
+    if year is None and dt > now:          # het jaar staat niet in de naam: een datum in de toekomst is vorig jaar
+        try:
+            dt = dt.replace(year=dt.year - 1)
+        except ValueError:                 # 29 februari
+            pass
+    return dt
 
 
 @dataclass
