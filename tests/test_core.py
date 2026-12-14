@@ -250,3 +250,17 @@ def test_lichtpassage_naast_telling_van_model_valt_weg():
     ev = Event(id=1, track_id=1, frame=110, time_s=3.7, stream="A (heen)", category_auto="Licht", category="Licht",
                confidence=0.9, doubt=False, box=[30, 60, 90, 110])
     assert nl.unmatched([seen, alone], [ev], [line], 30.0) == [alone]
+
+
+def test_nachtlicht_belijning_die_oplicht_telt_niet():
+    """Vlak voor de lampen licht de belijning op in de lichtbundel: vager, kleiner, en geen eigen passage."""
+    from verkeerstelling import nachtlicht as nl
+    S = np.zeros((200, 300), np.float32)
+    for k, v in enumerate((60, 120, 180, 230, 230, 230, 180, 120, 60)):   # belijning: loopt in stappen op en af
+        S[80:95, 96 + k] = v
+    S[120:170, 110:113] = 255                             # de lampen zelf, 8 beelden later
+    cores = nl.find_cores(S, 30.0)
+    assert len(cores) == 1 and cores[0][0] == 110
+    S2 = S.copy()
+    S2[120:170, 110:113] = 0               # zonder lampen erna blijft de vlek een passage
+    assert len(nl.find_cores(S2, 30.0)) == 1

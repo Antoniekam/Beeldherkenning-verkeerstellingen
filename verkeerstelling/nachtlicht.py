@@ -34,6 +34,8 @@ SLOW = 1.2          # tijdvenster in seconden = dit gedeeld door de snelheid in 
 SLOW_MAX = 4.0      # ... tot hooguit zoveel keer het gewone venster
 ABSORB_S = 0.7      # een tweede lichtkern zo kort voor of na een telling is van hetzelfde voertuig (achterlicht, weerschijn)
 BIGGER = 1.5        # ... tenzij die kern meer dan zoveel keer groter is dan de kern die al bij de telling hoort
+PRE_S = 0.6         # belijning die oplicht in de lichtbundel, zo kort voor de lampen zelf, is geen voertuig ...
+PRE_SHARP = 150     # ... als die vlek minder scherp begrensd is dan dit, en kleiner en veel vager dan de lampen erna
 SMALL = 0.2         # een kern kleiner dan dit deel van de gebruikelijke kern op die lijn, vlak bij een grotere, is weerschijn
 LIGHT_HINT = "alleen lampen gezien (nacht), categorie niet te bepalen"
 
@@ -86,8 +88,12 @@ def find_cores(S: np.ndarray, fps: float) -> list[tuple[int, int, float, float, 
                 break
         else:
             merged.append(list(p))
-    return [(m[0], m[1], m[2] / K, m[3] / K, m[4]) for m in merged
-            if m[3] - m[2] >= MIN_SPAN and m[4] >= MIN_AREA and m[5] >= SHARP]
+    cores = [m for m in merged if m[3] - m[2] >= MIN_SPAN and m[4] >= MIN_AREA and m[5] >= SHARP]
+    # De lichtbundel van een auto laat de belijning oplichten vlak voordat de lampen zelf de lijn raken.
+    pre = PRE_S * fps
+    cores = [a for a in cores if not (a[5] < PRE_SHARP and any(
+        0 < b[0] - a[1] <= pre and b[4] > a[4] and b[5] >= 1.5 * a[5] for b in cores))]
+    return [(m[0], m[1], m[2] / K, m[3] / K, m[4]) for m in cores]
 
 
 class LightCounter:
