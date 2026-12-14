@@ -164,3 +164,19 @@ Totaal 95,9% in de juiste klasse en 99,1% in de juiste groep. "Herkend" is het d
 klasse dat het programma ook zo noemde, "zuiver" het deel van wat het programma zo noemde dat het ook was.
 Zolang de soort vrachtwagen onvoldoende scoort, zet het programma die tellingen op twijfel met de reden
 "soort vrachtwagen onzeker", zodat iemand ze in het controlescherm bevestigt.
+
+### Soort vrachtwagen: wat geprobeerd is
+
+Ongeleed, trekker met oplegger en vrachtwagen met aanhanger worden uit één uitsnede nog te vaak verwisseld.
+Gemeten op camera's die niet in de training zaten (14 december 2026):
+
+| Aanpak | Ongelede vrachtwagen herkend |
+|---|---|
+| Getrainde laag op het beeldmodel (nu in het programma) | 31 tot 41% |
+| Daarbij de kadergrootte ten opzichte van personenauto's op dezelfde tellijn | 64% binnen de zware voertuigen |
+| 330 extra nagelopen voorbeelden uit de lange opnames | geen verbetering |
+| Apart beeldmodel alleen voor zware voertuigen (ResNet-18 bijgetraind) | 31 tot 85%, wisselt sterk per camera |
+
+De oorzaak is het aantal voorbeelden: 65 ongelede vrachtwagens en 20 aanhangercombinaties, verdeeld over tien
+camera's. Een apart beeldmodel is de kansrijkste weg, maar vraagt enkele honderden voorbeelden per soort.
+Alle beoordeelde uitsnedes staan in `tools/meten/klassen/labels.csv`.
