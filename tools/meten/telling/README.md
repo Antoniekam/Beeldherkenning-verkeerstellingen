@@ -59,7 +59,8 @@ dekte zo echte voertuigen af).
 
 Nameten: `python slit3.py n26b s27n` (tijd-plak op volle resolutie) en `python slit5.py n26b s27n` (de evenwijdige
 lijnen), daarna `python nachtcombi2.py n26b`. Alleen lampen tegen de handtelling: `python lonly.py n26c N`. De echte
-verwerking: `python echt.py n26b yolox_s` en daarna `python echteval.py n26b` (gaf dezelfde uitkomst als de tabel).
+verwerking: `python echt.py n26b yolox_s` en daarna `python echteval.py n26b` (gaf ook na de laatste wijziging dezelfde
+uitkomst als de tabel: 184 tellingen, waarvan 107 van de lampenteller).
 
 ## Uitkomst (13 december 2026, avond, met de nieuwe camera's)
 
