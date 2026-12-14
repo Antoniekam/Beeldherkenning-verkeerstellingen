@@ -34,6 +34,10 @@ op de weg hoeft niet precies te kloppen, die heeft geen invloed op de snelheid. 
 streepjes, controleert de uitkomst (lengte van de streepjes, periode per lijn, restfout) en weigert een ijking die
 niet klopt. Het gele raster moet daarna 6 m langs en 3,5 m dwars op de weg liggen.
 
+Op een **tweestrooksweg** met maar één onderbroken middenstreep: teken die streep en de kantstrepen aan beide kanten
+(als "Doorgetrokken lijn"), met dwarsafstanden in de juiste verhouding (bijv. −3, 0 en +3). Een **groothoeklens**
+(kromme lijnen in beeld) wordt zelf herkend en meegerekend; de marge wordt dan wat ruimer.
+
 - Elke telling krijgt een snelheid in km/h met een **95%-marge** (meetspreiding van het spoor en onzekerheid van de
   ijking samen). In Excel staat een blad "Snelheid" met per stroom en categorie het gemiddelde, V50, V85, maximum en
   een verdeling per 10 km/h; in "Tellingen" en de CSV staan snelheid en marge per voertuig.
@@ -42,7 +46,8 @@ niet klopt. Het gele raster moet daarna 6 m langs en 3,5 m dwars op de weg ligge
 - De tijd komt uit de klok die de camera in beeld zet: bij één camera bleek het bestand 25 beelden/s te zeggen
   terwijl de camera er 30 per seconde opnam (alle snelheden zouden 17% te laag zijn). Het programma meet dat zelf.
 - Gemeten tegen een onafhankelijke referentie (176 voertuigen, A1 en A15): gemiddeld −0,4% afwijking; per rijrichting
-  tussen −1,4% en +0,5%. Zie `tools/meten/snelheid/`.
+  tussen −1,4% en +0,5%. Camera 26 (groothoek, alleen streepjes in de verte): binnen ongeveer ±4%, marge ≈6%.
+  Zie `tools/meten/snelheid/`.
 
 ## Het programma leert van je correcties
 
