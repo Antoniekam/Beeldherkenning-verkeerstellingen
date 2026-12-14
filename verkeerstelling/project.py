@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from .counting import CountLine, Event
+from .snelheid import Ijking
 
 
 def parse_start_from_filename(name: str, year: int | None = None) -> datetime | None:
@@ -42,6 +43,14 @@ class Project:
     fps: float = 25.0
     events: list[Event] = field(default_factory=list)
     processed: bool = False
+    ijking: Ijking | None = None   # snelheidsijking op wegmarkering; None = geen snelheid meten
+    tijd_fps: float | None = None  # echte beelden per seconde volgens de cameraklok (None = niet gemeten)
+    tijd_uitleg: str = ""
+
+    @property
+    def time_fps(self) -> float:
+        """Beelden per echte seconde: de cameraklok als die gemeten is, anders wat het bestand opgeeft."""
+        return self.tijd_fps or self.fps
 
     @property
     def folder(self) -> Path:
@@ -68,6 +77,8 @@ class Project:
             "settings": self.settings.__dict__,
             "lines": [{"name": l.name, "p1": list(l.p1), "p2": list(l.p2)} for l in self.lines],
             "events": [e.to_dict() for e in self.events],
+            "ijking": self.ijking.to_dict() if self.ijking else None,
+            "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg,
         }
         tmp = self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -83,6 +94,8 @@ class Project:
             p.settings = Settings(**d.get("settings", {}))
             p.lines = [CountLine(l["name"], tuple(l["p1"]), tuple(l["p2"])) for l in d.get("lines", [])]
             p.events = [Event(**e) for e in d.get("events", [])]
+            p.ijking = Ijking.from_dict(d["ijking"]) if d.get("ijking") else None
+            p.tijd_fps, p.tijd_uitleg = d.get("tijd_fps"), d.get("tijd_uitleg", "")
         else:
             dt = parse_start_from_filename(video)
             p.start = dt.isoformat() if dt else ""

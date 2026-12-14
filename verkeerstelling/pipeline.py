@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import nachtlicht
+from . import nachtlicht, snelheid
 from .categories import BROMFIETS, CATEGORIES, FIETS, LICHT, MOTOR, VOETGANGER
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .detector import Detector
@@ -170,6 +170,12 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         total = min(total, max_frames)
     stride = s.frame_stride or auto_stride(fps)
     project.fps = fps
+    # Tijd: hoeveel beelden per echte seconde volgens de klok in beeld. Wijkt dat meer dan 0,5% af van het
+    # bestand, dan rekenen tijdstippen en snelheden met de klok.
+    clock, why = snelheid.klok_fps(project.video)
+    project.tijd_fps = clock if clock and abs(clock / fps - 1) > 0.005 else None
+    project.tijd_uitleg = why if clock else f"bestand: {fps:g} beelden per seconde ({why})"
+    tfps = project.time_fps
 
     detector = detector or Detector(model_for(project), conf=min(s.confidence, 0.1))
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
@@ -189,6 +195,10 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
         crops = best.pop(track.id, {})
         for n, ev in enumerate(counter.finish(track, fps)):
             ev.snapshot = pending.pop((track.id, ev.frame), "")
+            if project.ijking is not None:
+                m = snelheid.meet(track.history, project.ijking, tfps, ev.frame_start, ev.frame_end)
+                if m is not None:
+                    ev.kmh, ev.kmh_marge = m.kmh, m.marge
             # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
             own = [c for c in crops.values() if ev.frame_start <= c[1] <= ev.frame_end]
             if own:
@@ -274,6 +284,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     project.events.sort(key=lambda e: e.frame)
     for i, e in enumerate(project.events, 1):
         e.id = i
+        if project.tijd_fps:
+            e.time_s = e.frame / project.tijd_fps
     if classifier is not None:
         categorize(project, classifier, on_progress)
     project.processed = True
