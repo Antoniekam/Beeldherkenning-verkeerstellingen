@@ -1,0 +1,581 @@
+"""Afslagbewegingen op een kruispunt of rotonde: van welke arm naar welke arm reed een voertuig?
+
+Op elke arm ligt een tellijn. Een voertuig dat eerst lijn A en later lijn B kruist, telt als beweging 'A → B'.
+Op een kruispunt raakt de tracker een voertuig vaker kwijt dan op een rechte weg: het verdwijnt achter een
+vrachtwagen, een paal of een wachtrij en krijgt daarna een nieuw spoor. Zonder maatregelen levert dat twee halve
+tellingen op, elk met maar één gekruiste lijn. Daarom gebeurt hier het volgende:
+
+1. Sporen die op elkaar aansluiten (het ene houdt op, het andere begint kort daarna op de plek waar het eerste
+   voertuig dan zou zijn) worden aan elkaar geknoopt tot één rit.
+2. Van elke rit worden de gekruiste lijnen op volgorde gezet: de eerste is de herkomst, de laatste de bestemming.
+3. Een rit die maar één lijn kruiste (het voertuig kwam in beeld of verdween midden op het kruispunt) wordt eerst
+   gekoppeld aan een losse rit die erbij past (binnengekomen + vertrokken). Lukt dat niet, dan wordt het
+   ontbrekende eind geschat uit de rijlijnen van voertuigen die wel volledig zijn gevolgd, en krijgt de telling
+   een twijfelvlag.
+"""
+from __future__ import annotations
+
+from collections import Counter as Tally, defaultdict  # noqa: F401
+from dataclasses import dataclass, field
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+ARROW = " → "
+UNKNOWN = "onbekend"
+GUESS_DEST = "bestemming geschat (spoor hield op midden op het kruispunt)"
+GUESS_ORIGIN = "herkomst geschat (spoor begon midden op het kruispunt)"
+PAIRED = "spoor onderbroken, twee stukken aan elkaar gekoppeld"
+UTURN = "gekeerd op het kruispunt"
+
+
+def split_stream(stream: str) -> tuple[str, str] | None:
+    """('A', 'B') voor een stroom 'A → B', anders None."""
+    if ARROW in stream:
+        a, b = stream.split(ARROW, 1)
+        return a, b
+    return None
+
+
+def _anchor(box):
+    return ((box[0] + box[2]) / 2.0, float(box[3]))
+
+
+def _centre(box):
+    return np.array([(box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0])
+
+
+def _size(box) -> float:
+    return float(np.sqrt(max(1.0, (box[2] - box[0]) * (box[3] - box[1]))))
+
+
+def crossings_of(history, lines, end_tolerance: float = 0.5):
+    """Alle lijnkruisingen van een rit, op volgorde: (beeld, lijn, richting, kader, index, langs het lijneinde).
+
+    Zelfde regels als bij een gewone tellijn: trillen rond de lijn telt niet opnieuw; pas als het voertuig er
+    duidelijk vandaan is geweest, is opnieuw kruisen een nieuwe kruising."""
+    out = []
+    state = {l.name: [0.0, False] for l in lines}
+    for k in range(1, len(history)):
+        box = history[k][1]
+        a, b = _anchor(history[k - 1][1]), _anchor(box)
+        away = max(20.0, 0.6 * float(box[3] - box[1]))
+        beside = None
+        new = False
+        for line in lines:
+            st = state[line.name]
+            st[0] = max(st[0], line.distance(a))
+            changed = (line.side(a) > 0) != (line.side(b) > 0)
+            d = line.crossed(a, b)
+            if d:
+                if not st[1] or st[0] >= away:
+                    out.append((history[k][0], line.name, d, [float(v) for v in box], k, False))
+                    st[1] = True
+                    new = True
+            elif changed and end_tolerance > 0 and (not st[1] or st[0] >= away):
+                d2, over = line.passed_beside(a, b)
+                if d2 and over <= end_tolerance * float(box[2] - box[0]) and (beside is None or over < beside[0]):
+                    beside = (over, line, d2)
+            if changed and not (beside is not None and beside[1] is line):
+                st[0] = 0.0
+        if beside is not None and not new:
+            _, line, d2 = beside
+            out.append((history[k][0], line.name, d2, [float(v) for v in box], k, True))
+            state[line.name] = [0.0, True]
+        elif beside is not None:
+            state[beside[1].name][0] = 0.0
+    return out
+
+
+@dataclass
+class Ride:
+    """Eén of meer aan elkaar geknoopte sporen van (naar we aannemen) hetzelfde voertuig."""
+    ids: list
+    history: list
+    joins: int = 0                 # aantal keer dat een onderbroken spoor is doorgeknoopt
+    longest_gap: int = 0           # langste onderbreking, in beelden
+    crossings: list = field(default_factory=list)
+
+    @property
+    def start(self) -> int:
+        return self.history[0][0]
+
+    @property
+    def end(self) -> int:
+        return self.history[-1][0]
+
+
+def _motion(history, fps: float, tail: bool):
+    """Plek (midden van het kader), snelheid in beeldpunten per beeld en grootte aan het begin of eind van een spoor."""
+    h = history[-6:] if tail else history[:6]
+    c = np.array([_centre(o[1]) for o in h])
+    f = np.array([o[0] for o in h], float)
+    if len(h) >= 2 and f[-1] > f[0]:
+        v = (c[-1] - c[0]) / (f[-1] - f[0])
+    else:
+        v = np.zeros(2)
+    ref = h[-1] if tail else h[0]
+    return _centre(ref[1]), v, float(np.median([_size(o[1]) for o in h]))
+
+
+class Stitcher:
+    """Knoopt sporen aan elkaar. `gap_s`: langste onderbreking die nog wordt overbrugd."""
+
+    def __init__(self, gap_s: float = 4.0, max_cost: float = 1.2, max_reach: float = 3.0, overlap_s: float = 0.5):
+        self.gap_s, self.max_cost, self.max_reach, self.overlap_s = gap_s, max_cost, max_reach, overlap_s
+
+    def cost(self, a_hist, b_hist, fps: float) -> float | None:
+        """Hoe slecht past het begin van spoor b op het eind van spoor a? None = kan niet hetzelfde voertuig zijn.
+        De fout is de afstand tussen de verwachte en de gevonden plek, in kadergroottes."""
+        gap = b_hist[0][0] - a_hist[-1][0]
+        if gap > self.gap_s * fps:
+            return None
+        if gap < 1:
+            # Overdracht met overlap: het nieuwe spoor begon al terwijl het oude nog een paar beelden doorliep.
+            # Alleen als het nieuwe spoor begint op de plek waar het oude op dat moment was, en daarna verder loopt.
+            if gap < -self.overlap_s * fps or b_hist[-1][0] <= a_hist[-1][0] or b_hist[0][0] <= a_hist[0][0]:
+                return None
+            ref = next((o for o in reversed(a_hist) if o[0] <= b_hist[0][0]), None)
+            if ref is None:
+                return None
+            a, b = ref[1], b_hist[0][1]
+            iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+            small = min(_size(a), _size(b)) ** 2
+            if iw <= 0 or ih <= 0 or iw * ih < 0.5 * small:
+                return None                      # het ene kader moet grotendeels in het andere liggen
+            return float(np.hypot(*(_centre(a) - _centre(b)))) / ((_size(a) + _size(b)) / 2)
+        ca, va, sa = _motion(a_hist, fps, True)
+        cb, vb, sb = _motion(b_hist, fps, False)
+        ratio = sa / sb
+        slack = 1.0 + gap / fps
+        if not (1 / (1.6 * slack) <= ratio <= 1.6 * slack):
+            return None
+        size = (sa + sb) / 2
+        # Twee voertuigen die elkaar tegemoet rijden zijn nooit hetzelfde voertuig.
+        na, nb = float(np.hypot(*va)), float(np.hypot(*vb))
+        if na > 0.02 * size and nb > 0.02 * size and float(np.dot(va, vb)) / (na * nb) < 0.0:
+            return None
+        # Verder dan een paar voertuiglengtes vooruit of terug rekenen is gokken: dan is het voertuig zo lang uit
+        # beeld geweest dat een ander voertuig net zo goed past.
+        reach = self.max_reach * size
+        da, db = va * gap, vb * gap
+        if float(np.hypot(*da)) > reach and float(np.hypot(*db)) > reach:
+            return None
+        da = da * min(1.0, reach / (float(np.hypot(*da)) + 1e-9))
+        db = db * min(1.0, reach / (float(np.hypot(*db)) + 1e-9))
+        fwd = float(np.hypot(*(ca + da - cb)))            # vooruit vanaf het eind van a
+        bwd = float(np.hypot(*(cb - db - ca)))            # achteruit vanaf het begin van b
+        mid = float(np.hypot(*(ca + da / 2 - (cb - db / 2))))
+        still = float(np.hypot(*(ca - cb))) + 0.15 * size * gap / fps      # stilstaand (wachtrij)
+        err = min(max(fwd, bwd), mid, still) / size
+        limit = self.max_cost * (0.6 + 0.4 * min(gap / fps, 2.5))
+        return float(err) if err <= limit else None
+
+    def join(self, tracks, fps: float, left=None) -> list[Ride]:
+        """Maakt ritten van afgesloten sporen (elk met .id en .history). `left(spoor)` zegt of het voertuig het
+        kruispunt al heeft verlaten: zo'n spoor krijgt geen vervolg (anders wordt een vertrekkend voertuig in
+        de verte aan een tegenligger geknoopt)."""
+        tracks = sorted(tracks, key=lambda t: t.history[0][0])
+        n = len(tracks)
+        if n == 0:
+            return []
+        big = 1e6
+        cost = np.full((n, n), big)
+        ends = np.array([t.history[-1][0] for t in tracks])
+        starts = np.array([t.history[0][0] for t in tracks])
+        for i in range(n):
+            if left is not None and left(tracks[i]):
+                continue
+            lo = np.searchsorted(starts, ends[i] - self.overlap_s * fps)
+            hi = np.searchsorted(starts, ends[i] + self.gap_s * fps, side="right")
+            for j in range(lo, hi):
+                if j != i:
+                    c = self.cost(tracks[i].history, tracks[j].history, fps)
+                    if c is not None:
+                        cost[i, j] = c
+        nxt = {}
+        if (cost < big).any():
+            rows, cols = linear_sum_assignment(cost)
+            nxt = {r: c for r, c in zip(rows, cols) if cost[r, c] < big}
+        has_prev = set(nxt.values())
+        rides = []
+        for i in range(n):
+            if i in has_prev:
+                continue
+            ids, hist, joins, k, longest = [tracks[i].id], list(tracks[i].history), 0, i, 0
+            while k in nxt:
+                k = nxt[k]
+                ids.append(tracks[k].id)
+                longest = max(longest, tracks[k].history[0][0] - hist[-1][0])
+                hist.extend(o for o in tracks[k].history if o[0] > hist[-1][0])
+                joins += 1
+            rides.append(Ride(ids, hist, joins, longest))
+        return rides
+
+
+@dataclass
+class Movement:
+    ride: Ride
+    origin: str
+    destination: str
+    first: tuple                   # kruising waarop de telling wordt vastgelegd (tijdstip, kader)
+    last: tuple
+    reasons: list = field(default_factory=list)
+    history: list = field(default_factory=list)   # het deel van de rit dat bij deze beweging hoort
+
+    @property
+    def stream(self) -> str:
+        return f"{self.origin}{ARROW}{self.destination}"
+
+
+class Junction:
+    """Bepaalt de bewegingen uit ritten. Onthoudt de rijlijnen van volledig gevolgde voertuigen om bij een
+    onvolledige rit het ontbrekende eind te schatten."""
+
+    PAIR_S = 90.0         # een binnenkomst wacht zo lang op een bijpassend vertrek (wachtrij voor het kruispunt)
+    LEARN_FIRST = 30      # zoveel volledige ritten afwachten voordat een onbekend eind als 'losse tellijn' telt
+    HOP_S = 3.0           # uit en binnen die tijd over dezelfde arm weer in: het kader sprong over
+    PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
+    LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
+    GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
+
+    def __init__(self, lines, end_tolerance: float = 0.5, stitcher: Stitcher | None = None):
+        self.lines = list(lines)
+        self.end_tolerance = end_tolerance
+        self.stitcher = stitcher or Stitcher()
+        mids = np.array([[(l.p1[0] + l.p2[0]) / 2, (l.p1[1] + l.p2[1]) / 2] for l in self.lines]) if self.lines else np.zeros((1, 2))
+        self.centre = mids.mean(axis=0)
+        self._by_name = {l.name: l for l in self.lines}
+        self._left: dict[int, tuple] = {}
+        self._open: list = []              # binnenkomsten die nog op een vertrek wachten
+        self._deferred: list = []          # vertrekken die wachten tot er rijlijnen bekend zijn
+        self._full: list = []              # de laatste volledig gevolgde bewegingen
+        self._paths: dict[tuple, list] = defaultdict(list)          # (herkomst, bestemming) -> rijlijnen
+        self._count: Tally = Tally()
+
+    # --- richting van een kruising: het kruispunt op of af? ---
+    def inward(self, line_name: str, direction: int) -> bool:
+        """Rijdt een voertuig met deze kruising het kruispunt op? Het kruispunt ligt aan de kant van de lijn waar
+        het midden van alle armen ligt."""
+        line = self._by_name[line_name]
+        return (line.side(self.centre) > 0) == (direction > 0)
+
+    def _learn(self, m: Movement):
+        self._full.append(m)
+        if len(self._full) > 150:
+            self._full.pop(0)
+        pts = np.array([_anchor(o[1]) for o in m.history])
+        step = max(1, len(pts) // 40)
+        key = (m.origin, m.destination)
+        self._count[key] += 1
+        self._paths[key].append(pts[::step])
+        if len(self._paths[key]) > 25:
+            self._paths[key].pop(0)
+
+    def has_left(self, track) -> bool:
+        """Was de laatste kruising van dit spoor een vertrek van het kruispunt?"""
+        n = len(track.history)
+        hit = self._left.get(track.id)
+        if hit is None or hit[0] != n:
+            cr = crossings_of(track.history, self.lines, 0.0)
+            hit = (n, bool(cr) and not self.inward(cr[-1][1], cr[-1][2]))
+            if len(self._left) > 20000:
+                self._left.clear()
+            self._left[track.id] = hit
+        return hit[1]
+
+    def rides(self, tracks, fps: float) -> list[Ride]:
+        self.fps = fps
+        return self.stitcher.join(tracks, fps, self.has_left)
+
+    # --- van rit naar beweging(en) ---
+    def _groups(self, crossings):
+        """Verdeelt de kruisingen in passages: een lijn die opnieuw wordt gekruist begint een nieuwe passage
+        (gekeerd, of het spoor is op een ander voertuig overgesprongen)."""
+        groups: list[list] = []
+        for c in crossings:
+            if groups and all(g[1] != c[1] for g in groups[-1]):
+                groups[-1].append(c)
+            else:
+                groups.append([c])
+        return groups
+
+    def movements(self, rides: list[Ride], now: int | None = None, final: bool = True) -> list[Movement]:
+        """Bewegingen van een stel afgesloten ritten. Volledige ritten eerst (daarvan wordt geleerd), daarna de
+        onvolledige: aan elkaar koppelen of schatten."""
+        done: list[Movement] = []
+        halves: list[tuple] = []          # (rit, kruising, deel van de rit, komt binnen?)
+        for ride in sorted(rides, key=lambda r: r.start):
+            cr = crossings_of(ride.history, self.lines, self.end_tolerance)
+            strict = [c for c in cr if not c[5]]
+            # Een kruising langs het einde van een lijn (lijn iets te kort getekend) telt alleen om een rit compleet
+            # te maken: als binnenkomst vóór de eerste echte kruising, of als vertrek na de laatste.
+            use = list(strict)
+            if strict:
+                first, last = strict[0], strict[-1]
+                if not self.inward(first[1], first[2]):
+                    pre = [c for c in cr if c[5] and c[0] < first[0] and c[1] != first[1] and self.inward(c[1], c[2])]
+                    use = pre[:1] + use
+                if self.inward(last[1], last[2]):
+                    post = [c for c in cr if c[5] and c[0] > last[0] and c[1] != last[1] and not self.inward(c[1], c[2])]
+                    use = use + post[-1:]
+            else:
+                use = cr
+            groups = self._groups(use)
+            # Rijdt een spoor over een arm het kruispunt af en komt het binnen een paar tellen over dezelfde arm
+            # weer terug, dan is het kader op een ander voertuig (of een aanhanger) overgesprongen: keren buiten
+            # beeld kan niet zo snel. Wat het spoor daarna nog doet, hoort niet meer bij dit voertuig.
+            kept = groups[:1]
+            for g in groups[1:]:
+                a, b = kept[-1][-1], g[0]
+                if a[1] == b[1] and not self.inward(a[1], a[2]):
+                    if self.inward(b[1], b[2]) and b[0] - a[0] <= self.HOP_S * self.fps:
+                        break
+                    if len(g) == 1 and not self.inward(b[1], b[2]):
+                        continue        # bleef op de lijn hangen en kruiste hem nog eens naar buiten: zelfde vertrek
+                kept.append(g)
+            groups = kept
+            for gi, g in enumerate(groups):
+                lo = 0 if gi == 0 else (groups[gi - 1][-1][4] + g[0][4]) // 2
+                hi = len(ride.history) if gi == len(groups) - 1 else (g[-1][4] + groups[gi + 1][0][4]) // 2
+                part = ride.history[lo:hi] if hi - lo >= 2 else ride.history
+                # Herkomst = de eerste lijn waarover het voertuig het kruispunt op reed; bestemming = de laatste
+                # lijn waarover het er daarna af reed. Een lijn die het onderweg in de 'verkeerde' richting
+                # kruiste (bijvoorbeeld de lijn van een arm waar het langs rijdt) is geen van beide.
+                entry = next((c for c in g if self.inward(c[1], c[2])), None)
+                after = g[g.index(entry) + 1:] if entry is not None else g
+                leave = next((c for c in reversed(after) if not self.inward(c[1], c[2])), None)
+                if entry is not None and leave is not None:
+                    m = Movement(ride, entry[1], leave[1], entry, leave, history=part)
+                    if ride.longest_gap > self.LONG_GAP_S * self.fps:
+                        m.reasons.append(PAIRED)
+                    done.append(m)
+                else:
+                    halves.append((ride, entry or leave, part))
+        for m in done:
+            self._learn(m)
+        done.extend(self._resolve_halves(halves, now, final))
+        done.sort(key=lambda m: m.first[0])
+        return done
+
+    def _resolve_halves(self, halves, now, final) -> list[Movement]:
+        """Halve ritten: 'binnengekomen en verdwenen' en 'opgedoken en vertrokken'.
+
+        Elk voertuig rijdt één keer het kruispunt op en één keer eraf. Blijft er van een voertuig alleen de
+        binnenkomst over en van een later voertuig alleen het vertrek, dan is dat meestal hetzelfde voertuig
+        dat onderweg uit beeld was (wachtrij, vrachtwagen ervoor). Daarom wordt elk vertrek gekoppeld aan de
+        oudste nog openstaande binnenkomst die erbij past: wie het eerst in de rij stond, rijdt er het eerst uit.
+        Zonder die koppeling zou het voertuig twee keer tellen."""
+        out: list[Movement] = []
+        outs = []
+        halves = self._deferred + list(halves)
+        self._deferred = []
+        # Aan het begin van de video zijn er nog geen rijlijnen om van te schatten: dan wacht de halve rit.
+        early = not final and sum(self._count.values()) < self.LEARN_FIRST
+        for ride, c, part in halves:
+            if self._shadow(part, c[1], self.inward(c[1], c[2]), c[0]):
+                continue            # een tweede kader op een voertuig dat al volledig is gevolgd
+            if c[5]:
+                # Alleen langs het einde van een lijn gereden: dat is geen bewijs dat het voertuig over het
+                # kruispunt reed (verkeer op een weg ernaast). Niet koppelen aan andere halve ritten.
+                arm_in = self.inward(c[1], c[2])
+                out.append(Movement(ride, c[1] if arm_in else UNKNOWN, UNKNOWN if arm_in else c[1], c, c, [], part))
+                continue
+            if self.inward(c[1], c[2]):
+                self._open.append((ride, c, part))
+            else:
+                outs.append((ride, c, part))
+        # Een binnenkomst die achteraf een tweede kader op een volledig gevolgd voertuig blijkt, vervalt alsnog.
+        self._open = [h for h in self._open if not self._shadow(h[2], h[1][1], True, h[1][0])]
+        self._open.sort(key=lambda h: h[2][-1][0])
+        for rb, cb, pb in sorted(outs, key=lambda h: h[2][0][0]):
+            pick = None
+            for k, (ra, ca, pa) in enumerate(self._open):
+                gap = pb[0][0] - pa[-1][0]
+                if gap <= 0:
+                    break
+                # Lang wachten kan alleen een voertuig dat stilstond toen het uit beeld raakte (wachtrij). Een
+                # rijdend voertuig duikt binnen een paar seconden weer op, of het is een ander voertuig.
+                limit = self.PAIR_S if self._stopped(pa) else self.PAIR_MOVING_S
+                if gap <= limit * self.fps and ca[1] != cb[1] and self._fits(pa, pb, ca[1], cb[1]):
+                    pick = k
+                    break
+            if pick is None:
+                before = [o for o in pb if o[0] <= cb[0]] or pb
+                origin = self._guess(cb[1], before, False)
+                if origin == UNKNOWN and early:
+                    self._deferred.append((rb, cb, pb))
+                else:
+                    out.append(Movement(rb, origin, cb[1], cb, cb, [GUESS_ORIGIN], pb))
+                continue
+            ra, ca, pa = self._open.pop(pick)
+            ride = Ride(ra.ids + rb.ids, list(pa) + list(pb), ra.joins + rb.joins + 1)
+            m = Movement(ride, ca[1], cb[1], ca, cb, [PAIRED], list(pa) + list(pb))
+            self._learn(m)
+            out.append(m)
+        # Binnenkomsten waar te lang geen vertrek bij kwam: de bestemming schatten.
+        keep = []
+        for ride, c, part in self._open:
+            if final or now is None or part[-1][0] < now - self.PAIR_S * self.fps:
+                after = [o for o in part if o[0] >= c[0]] or part
+                dest = self._guess(c[1], after, True)
+                if dest == UNKNOWN and early:
+                    keep.append((ride, c, part))
+                else:
+                    out.append(Movement(ride, c[1], dest, c, c, [GUESS_DEST], part))
+            else:
+                keep.append((ride, c, part))
+        self._open = keep
+        return out
+
+    fps = 25.0
+
+    def _shadow(self, part, arm: str, entering: bool, cross_frame: int) -> bool:
+        """Is deze halve rit een tweede kader op een voertuig dat via dezelfde arm reed en wel volledig is gevolgd
+        (cabine van een vrachtwagen, voorruit van een bus)? Dan ligt het kader bijna steeds binnen dat van het
+        hele voertuig. Het moet een duidelijk kleiner kader zijn dat in het grotere ligt zolang beide sporen lopen."""
+        boxes = {o[0]: o[1] for o in part}
+        for m in self._full:
+            if (m.origin if entering else m.destination) != arm or m.last[0] < part[0][0] - 2 * self.fps \
+                    or m.history[0][0] > part[-1][0]:
+                continue
+            inside = n = 0
+            for o in m.history:
+                b = boxes.get(o[0])
+                if b is None:
+                    continue
+                n += 1
+                a = o[1]
+                iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+                area_a, area_b = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
+                small, large = min(area_a, area_b), max(area_a, area_b)
+                if iw > 0 and ih > 0 and iw * ih >= 0.7 * small and small <= 0.7 * large:
+                    inside += 1
+            # Zolang beide sporen liepen lag het ene kader in het andere, en ze kruisten de armlijn samen.
+            together = m.history[0][0] - self.fps <= cross_frame <= m.history[-1][0] + self.fps
+            if n >= 3 and inside >= 0.7 * n and together:
+                return True
+        return False
+
+    def _stopped(self, part) -> bool:
+        """Stond het voertuig (bijna) stil in de laatste seconde van dit spoor?"""
+        tail = [o for o in part if o[0] >= part[-1][0] - self.fps]
+        if len(tail) < 2:
+            return False
+        move = float(np.hypot(*(_centre(tail[-1][1]) - _centre(tail[0][1]))))
+        return move < 0.25 * _size(tail[-1][1])
+
+    def _fits(self, pa, pb, origin: str, dest: str) -> bool:
+        """Kan rit b het vervolg zijn van rit a? Het begin van b moet verder op de route liggen dan het eind van a."""
+        a, b = _centre(pa[-1][1]), _centre(pb[0][1])
+        size = (_size(pa[-1][1]) + _size(pb[0][1])) / 2
+        step = b - a
+        if float(np.hypot(*step)) <= 1.5 * size:
+            return True
+        paths = self._paths.get((origin, dest))
+        if paths:
+            ahead = 0
+            for path in paths[-9:]:
+                da, db = np.hypot(*(path - a).T), np.hypot(*(path - b).T)
+                if min(da.min(), db.min()) > self.GUESS_MAX * 2 * size:
+                    continue
+                ahead += 1 if int(np.argmin(db)) >= int(np.argmin(da)) else -1
+            if ahead != 0:
+                return ahead > 0
+        # Geen bekende rijlijn voor deze beweging: b moet liggen in de richting waarin a reed en waarin b verder rijdt.
+        for h in (pa, pb):
+            move = _centre(h[-1][1]) - _centre(h[0][1])
+            n = float(np.hypot(*move))
+            if n > size and float(np.dot(step, move)) / (n * float(np.hypot(*step))) < 0.3:
+                return False
+        return True
+
+    def _guess(self, known: str, part, known_origin: bool) -> str:
+        """Schat het ontbrekende eind: welke volledig gevolgde voertuigen via dezelfde arm reden dezelfde lijn?"""
+        pts = np.array([_anchor(o[1]) for o in part])
+        size = float(np.median([_size(o[1]) for o in part]))
+        # Hield het spoor vlak achter een andere armlijn op (of begon het daar), net langs het lijneinde: dat was de arm.
+        end = np.array(_anchor((part[-1] if known_origin else part[0])[1]))
+        near = None
+        for line in self.lines:
+            if line.name == known:
+                continue
+            if (line.side(end) > 0) == (line.side(self.centre) > 0):
+                continue                # nog aan de kruispuntkant van die lijn: er niet langs gereden
+            dist = self._to_line(line, end)
+            if dist <= self.NEAR_ARM * size and (near is None or dist < near[0]):
+                near = (dist, line.name)
+        if near is not None:
+            self.last_score = None
+            return near[1]
+        best, best_score = UNKNOWN, None
+        for (o, d), paths in self._paths.items():
+            if (o if known_origin else d) != known or o == d:
+                continue
+            dists = []
+            for path in paths:
+                dd = np.hypot(pts[:, None, 0] - path[None, :, 0], pts[:, None, 1] - path[None, :, 1]).min(axis=1)
+                dists.append(float(np.mean(dd)) / size)
+            dists.sort()
+            score = float(np.mean(dists[:3])) - 0.02 * min(self._count[(o, d)], 20)
+            if best_score is None or score < best_score:
+                best, best_score = (d if known_origin else o), score
+        self.last_score = best_score
+        if best_score is None or best_score > self.GUESS_MAX:
+            # Geen bekende rijlijn lijkt erop: kijk naar welke arm het voertuig op weg was (of van welke het kwam).
+            return self._ahead(known, part, known_origin)
+        return best
+
+    NEAR_ARM = 1.0        # binnen zoveel kadergroottes van een armlijn opgehouden: dat was de arm
+
+    @staticmethod
+    def _to_line(line, p) -> float:
+        """Afstand van een punt tot het getekende lijnstuk."""
+        a, b = np.array(line.p1, float), np.array(line.p2, float)
+        u = float(np.clip(np.dot(p - a, b - a) / (np.dot(b - a, b - a) + 1e-9), 0, 1))
+        return float(np.hypot(*(p - (a + u * (b - a)))))
+
+    def _ahead(self, known: str, part, forward: bool) -> str:
+        """De arm waar de rijrichting aan het eind (of, terug in de tijd, aan het begin) van het spoor naar wijst."""
+        h = part if forward else part[::-1]
+        # Rijrichting over het laatste stuk waarin het voertuig echt bewoog (aan het eind kan het stilstaan).
+        p1 = np.array(_anchor(h[-1][1]))
+        size = _size(h[-1][1])
+        tail = [h[-1]]
+        move, n = np.zeros(2), 0.0
+        for o in reversed(h[:-1]):
+            tail.append(o)
+            move = p1 - np.array(_anchor(o[1]))
+            n = float(np.hypot(*move))
+            if n >= size and abs(o[0] - h[-1][0]) >= 0.5 * self.fps:
+                break
+        tail = tail[::-1]
+        best, best_t = UNKNOWN, None
+        for line in self.lines:
+            if line.name == known or n < 0.3 * size:
+                continue
+            a, b = np.array(line.p1, float), np.array(line.p2, float)
+            a, b = a - 0.2 * (b - a), b + 0.2 * (b - a)            # iets ruimer dan getekend
+            d, e = move / n, b - a
+            den = d[0] * e[1] - d[1] * e[0]
+            if abs(den) < 1e-6:
+                continue
+            t = ((a[0] - p1[0]) * e[1] - (a[1] - p1[1]) * e[0]) / den
+            u = ((a[0] - p1[0]) * d[1] - (a[1] - p1[1]) * d[0]) / den
+            if t <= 0 or not 0 <= u <= 1:
+                continue
+            direction = 1 if line.side(p1 + d * (t + 1)) > 0 else -1
+            if self.inward(line.name, direction) == (not forward) and (best_t is None or t < best_t):
+                best, best_t = line.name, t
+        if best == UNKNOWN:
+            # Het spoor eindigde (of begon) vlak bij een armlijn zonder hem te kruisen: die arm was het.
+            near = None
+            for line in self.lines:
+                if line.name == known:
+                    continue
+                dist = self._to_line(line, p1)
+                if dist <= max(80.0, 4.0 * size) and (near is None or dist < near[0]):
+                    near = (dist, line.name)
+            if near is not None:
+                best = near[1]
+        return best

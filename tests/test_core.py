@@ -28,6 +28,7 @@ def _drive(lines, junction, path, cls=cat.COCO_CAR):
             counter.observe(t, f)
     for t in tracker.flush():
         events.extend(counter.finish(t, 25.0))
+    events.extend(counter.settle(len(path), 25.0, final=True))
     return events
 
 
@@ -205,6 +206,57 @@ def test_auto_stride_dag_elk_beeld_nacht_tien_per_seconde():
     from verkeerstelling.pipeline import auto_stride
     assert [auto_stride(f) for f in (10, 25, 30, 50, 60)] == [1, 1, 1, 2, 2]
     assert [auto_stride(f, True) for f in (10, 25, 30, 50)] == [1, 2, 3, 5]
+
+
+def _junction_run(paths, lines, fps=25.0, gap_frames=()):
+    """Rijdt meerdere voertuigen (elk een lijst (beeld, x, y)) over een kruispunt; in `gap_frames` is niets te zien."""
+    tracker, counter, events = Tracker(max_missed=8), Counter(lines, junction=True), []
+    last = max(p[-1][0] for p in paths)
+    for f in range(last + 1):
+        boxes = [[x - 20, y - 30, x + 20, y] for p in paths for (pf, x, y) in p if pf == f and f not in gap_frames]
+        b = np.array(boxes, np.float32).reshape(-1, 4)
+        tracks, done = tracker.update(f, b, np.full(len(b), 0.9), np.full(len(b), cat.COCO_CAR))
+        for t in tracks:
+            counter.observe(t, f)
+        for t in done:
+            events.extend(counter.finish(t, fps))
+    for t in tracker.flush():
+        events.extend(counter.finish(t, fps))
+    events.extend(counter.settle(last + 1, fps, final=True))
+    return [e for e in events if e.id not in counter.dropped and e.counted]
+
+
+CROSS = [CountLine("Noord", (100, 100), (300, 100)), CountLine("Zuid", (100, 500), (300, 500)),
+         CountLine("West", (50, 200), (50, 400)), CountLine("Oost", (350, 200), (350, 400))]
+
+
+def test_turning_movement_survives_broken_track():
+    """Een voertuig dat midden op het kruispunt een seconde uit beeld is, telt één keer met de juiste beweging."""
+    path = [(f, 200, 40 + 6 * f) for f in range(45)] + [(45 + f, 200 + 6 * f, 310) for f in range(35)]   # Noord -> Oost
+    ev = _junction_run([path], CROSS, gap_frames=set(range(38, 60)))
+    assert [e.stream for e in ev] == ["Noord → Oost"]
+
+
+def test_direction_decides_origin_and_destination():
+    """Herkomst is de arm waar het voertuig het kruispunt op reed, ook als het spoor daarna nog een lijn raakt."""
+    path = [(f, 20 + 6 * f, 300) for f in range(65)]            # West -> Oost
+    ev = _junction_run([path], CROSS)
+    assert [e.stream for e in ev] == ["West → Oost"]
+
+
+def test_export_has_turning_sheets(tmp_path):
+    from openpyxl import load_workbook
+    from verkeerstelling.counting import Event
+    from verkeerstelling.export import export_excel
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "v.mp4"), lines=CROSS)
+    for i, s in enumerate(["Noord → Oost", "Noord → Oost", "West → Zuid"], 1):
+        p.events.append(Event(i, i, i * 10, i * 1.0, s, cat.LICHT, cat.LICHT, 0.9, False))
+    wb = load_workbook(export_excel(p, tmp_path / "t.xlsx"))
+    ws = wb["Afslagbewegingen"]
+    head = [c.value for c in ws[2]]
+    row = next(r for r in ws.iter_rows(min_row=3, values_only=True) if r[0] == "Noord")
+    assert row[head.index("Oost")] == 2 and "Afslag per interval" in wb.sheetnames
 
 
 def _slit(rows=200, frames=300):

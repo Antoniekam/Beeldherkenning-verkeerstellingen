@@ -192,19 +192,50 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     pending: dict[tuple, str] = {}    # (track_id, frame van kruisen) -> snapshotbestand
     bucket = max(1, int(round(fps)))
 
+    turns = counter.turns is not None       # kruispunt: tellingen komen pas als de hele rit bekend is
+    kept: dict[int, tuple] = {}             # kruispunt: spoor -> (kwaliteit, beeld, bestand) van de scherpste uitsnede
+
+    def attach(ev, n, crops):
+        # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
+        own = [c for c in crops if ev.frame_start <= c[1] <= ev.frame_end]
+        if own:
+            ev.crop = f"crops/t{ev.track_id:06d}_{n}.jpg"
+            cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
+                        [cv2.IMWRITE_JPEG_QUALITY, 92])
+        project.events.append(ev)
+
     def close(track):
         crops = best.pop(track.id, {})
+        if turns:
+            # Het spoor wacht bij de teller; bewaar alleen de scherpste uitsnede, op schijf.
+            counter.finish(track, fps)
+            if crops and track.hits >= 3:
+                q, f, img = max(crops.values(), key=lambda c: c[0])
+                name = f"crops/t{track.id:06d}_0.jpg"
+                cv2.imwrite(str(project.folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+                kept[track.id] = (q, f, name)
+            return
         for n, ev in enumerate(counter.finish(track, fps)):
             ev.snapshot = pending.pop((track.id, ev.frame), "")
-            # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
-            own = [c for c in crops.values() if ev.frame_start <= c[1] <= ev.frame_end]
-            if own:
-                ev.crop = f"crops/t{track.id:06d}_{n}.jpg"
-                cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
-                            [cv2.IMWRITE_JPEG_QUALITY, 92])
-            project.events.append(ev)
+            attach(ev, n, list(crops.values()))
         for key in [k for k in pending if k[0] == track.id]:
             pending.pop(key)
+
+    def settle(frame_idx, final=False):
+        """Kruispunt: haalt de tellingen op van ritten die af zijn en hangt er snapshot en uitsnede aan."""
+        for ev in counter.settle(frame_idx, fps, tracker.tracks, final):
+            ids = counter.event_tracks.get(ev.id, [ev.track_id])
+            snaps = [(abs(k[1] - ev.frame), pending[k]) for k in pending if k[0] in ids]
+            ev.snapshot = min(snaps)[1] if snaps else ""
+            own = [kept[i] for i in ids if i in kept]
+            if own:
+                ev.crop = max(own, key=lambda c: c[0])[2]
+            project.events.append(ev)
+        if final:
+            used = {e.snapshot for e in project.events} | {e.crop for e in project.events}
+            for f in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
+                if f"{f.parent.name}/{f.name}" not in used:
+                    f.unlink()
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
     t0 = time.time()
@@ -259,6 +290,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                 pending[(t.id, cross_frame)] = name
         for t in finished:
             close(t)
+        if turns and (idx // stride) % 150 == 149:
+            settle(idx)
         if on_progress and (idx // stride) % 10 == 0:
             preview = None
             if (idx // stride) % 30 == 0:
@@ -275,6 +308,8 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     cap.release()
     for t in tracker.flush():
         close(t)
+    if turns:
+        settle(idx, final=True)
     project.events = [e for e in project.events if e.id not in counter.dropped]
     if light is not None:
         project.events += light_events(project, light, fps)

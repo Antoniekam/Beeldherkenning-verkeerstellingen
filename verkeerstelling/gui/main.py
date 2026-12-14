@@ -427,9 +427,15 @@ class MainWindow(QMainWindow):
             bb.clicked.connect(fn)
             row.addWidget(bb)
         gl.addLayout(row)
-        self.junction = QCheckBox("Kruispunt: tel per stroom van lijn naar lijn")
-        self.junction.setToolTip("Teken een lijn op elke arm van het kruispunt. Een voertuig dat lijn A en daarna "
-                                 "lijn B kruist telt als stroom ‘A → B’.")
+        self.junction = QCheckBox("Kruispunt of rotonde: tel afslagbewegingen (van arm naar arm)")
+        self.junction.setToolTip(
+            "Teken op elke arm één lijn, dwars over alle rijstroken in beide richtingen, en geef hem de naam van "
+            "de arm (bijvoorbeeld de straatnaam of Noord). Leg de lijn een stukje van het midden af, op een plek "
+            "waar de voertuigen goed zichtbaar zijn, en niet vlak naast de lijn van een andere arm.\n\n"
+            "Een voertuig dat het kruispunt via arm A oprijdt en via arm B verlaat telt als ‘A → B’. Raakt het "
+            "onderweg even uit beeld, dan worden de stukken aan elkaar geknoopt. Kwam het pas midden op het "
+            "kruispunt in beeld, dan wordt de herkomst geschat en krijgt de telling een twijfelvlag.\n\n"
+            "In Excel komt er een tabblad ‘Afslagbewegingen’ bij met de herkomst-bestemmingstabel.")
         gl.addWidget(self.junction)
         self.motorway = QCheckBox("Autosnelweg: geen fietsers, brommers en voetgangers")
         self.motorway.setToolTip("Aanvinken bij een weg waar alleen snelverkeer rijdt. Een tweewieler telt dan "

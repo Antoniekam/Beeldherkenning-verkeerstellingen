@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, asdict
 import numpy as np
 
 from . import categories as cat
-from . import zelfde
+from . import kruispunt, zelfde
 
 
 @dataclass
@@ -149,6 +149,10 @@ class Counter:
         self.dropped: set[int] = set()     # tellingen die een dubbeltelling van hetzelfde voertuig bleken
         self.merges: list = []             # (telling die blijft, telling die erin opging), voor controle achteraf
         self.dark = False                  # donker beeld (nacht): koplampen geven vaak een tweede kader
+        # Kruispunt: sporen wachten tot duidelijk is bij welke rit ze horen (zie kruispunt.py).
+        self.turns = kruispunt.Junction(lines, end_tolerance) if junction and len(lines) > 1 else None
+        self._waiting: list = []
+        self.event_tracks: dict[int, list] = {}    # telling -> sporen waaruit de rit bestaat (kruispunt)
 
     def observe(self, track, frame_idx: int):
         """Kijkt of de laatste beweging van een track een tellijn kruist. Geeft nieuwe kruisingen terug.
@@ -212,6 +216,10 @@ class Counter:
         """Maakt de tellingen van een afgelopen track: één per passage over een tellijn."""
         crossings = self.crossings.pop(track.id, [])
         self._line_state.pop(track.id, None)
+        if self.turns is not None:
+            if track.hits >= 3:
+                self._waiting.append(track)
+            return []
         # Een passage langs het einde van een lijn vervalt als hetzelfde voertuig een andere lijn gewoon kruist:
         # dan hoorde het bij die andere lijn (bijvoorbeeld twee rijbanen naast elkaar, elk met een eigen lijn).
         strict = {c[1] for c in crossings if not c[5]}
@@ -225,6 +233,39 @@ class Counter:
             if ev is not None:
                 events.append(ev)
         return events
+
+    SETTLE_S = 12.0       # kruispunt: zo lang na het eind van een rit wachten op een vervolgspoor
+
+    def settle(self, frame_idx: int, fps: float, active=(), final: bool = False) -> list[Event]:
+        """Kruispunt: maakt de tellingen van ritten die af zijn. `active`: de sporen die nog lopen (een rit kan
+        daar nog op aansluiten). Met final=True wordt alles afgerond (einde van de video)."""
+        if self.turns is None:
+            return []
+        live = [] if final else [t for t in active if t.hits >= 3 and len(t.history) >= 2]
+        live_ids = {t.id for t in live}
+        rides = self.turns.rides(self._waiting + live, fps)
+        hold = frame_idx - self.SETTLE_S * fps
+        ready = [r for r in rides if final or (r.end < hold and not live_ids.intersection(r.ids))]
+        gone = {i for r in ready for i in r.ids}
+        self._waiting = [t for t in self._waiting if t.id not in gone]
+        events = []
+        for m in self.turns.movements(ready, frame_idx, final):
+            part = _Part(m.ride.ids[0], m.history)
+            extra = list(m.reasons)
+            if kruispunt.UNKNOWN in (m.origin, m.destination):
+                stream, extra = None, ["maar één tellijn gekruist"]      # geen arm, maar een losse tellijn
+            else:
+                stream = m.stream
+            ev = self._make_event(part, [m.first, m.last], fps, stream, extra)
+            if ev is not None:
+                self.event_tracks[ev.id] = list(m.ride.ids)
+                events.append(ev)
+        return events
+
+    @property
+    def waiting(self) -> int:
+        """Aantal sporen dat nog op afronding wacht (kruispunt)."""
+        return len(self._waiting)
 
     def _passages(self, track, crossings):
         """Verdeelt de kruisingen van een spoor in passages, elk met het bijbehorende deel van het spoor.
@@ -266,7 +307,7 @@ class Counter:
                 out.append((part, group))
         return out
 
-    def _make_event(self, track, crossings, fps: float) -> Event | None:
+    def _make_event(self, track, crossings, fps: float, stream: str | None = None, extra=()) -> Event | None:
         cls, conf, area, share, votes = self._classify(track)
         category = self.class_map.get(cls, cat.PERSONENAUTO)
         reasons = []
@@ -288,20 +329,24 @@ class Counter:
             reasons.append("model wisselde van klasse")
         if conf < self.doubt_threshold:
             reasons.append("lage zekerheid")
-        beside = bool(crossings[0][5])
-        if beside:
-            reasons.append("reed langs het einde van de tellijn, niet meegeteld")
-
         first, last = crossings[0], crossings[-1]
-        if self.junction and len(crossings) >= 2:
+        reasons.extend(extra)
+        if stream is not None:
+            pass
+        elif self.junction and len(crossings) >= 2 and first[1] != last[1]:
             stream = f"{first[1]} → {last[1]}"
         else:
             direction, unsure = self._direction(track, first[1], first[2])
             stream = f"{first[1]} ({'heen' if direction > 0 else 'terug'})"
             if unsure:
                 reasons.append("rijrichting onzeker")
-            if self.junction and len(self.lines) > 1:
+            if self.junction and len(self.lines) > 1 and "maar één tellijn gekruist" not in reasons:
                 reasons.append("maar één tellijn gekruist")
+        beside = bool(first[5]) and (kruispunt.ARROW not in stream or bool(last[5]))
+        if beside:
+            reasons.append("reed langs het einde van de tellijn, niet meegeteld")
+        elif first[5] or last[5]:
+            reasons.append("reed langs het einde van een tellijn")
 
         ev = Event(
             id=self._next_event, track_id=track.id, frame=first[0], time_s=first[0] / fps,
@@ -323,7 +368,14 @@ class Counter:
             if dup is None:
                 break
             other, other_boxes, other_travel = dup
-            if other.stream == survivor.stream:
+            if self.turns is not None:
+                # Kruispunt: de rit die van lijn tot lijn is gevolgd is het voertuig; een rit waarvan een eind is
+                # geschat of die uit losse stukken is gekoppeld, is eerder het losse kader. Daarna: de langste weg.
+                def rank(e, t):
+                    return (not any(r in e.reasons for r in (kruispunt.GUESS_DEST, kruispunt.GUESS_ORIGIN)),
+                            kruispunt.PAIRED not in e.reasons, t)
+                keep = rank(survivor, travel) > rank(other, other_travel)
+            elif other.stream == survivor.stream:
                 keep = self._size(boxes) > self._size(other_boxes)   # het grootste spoor is het hele voertuig
             else:
                 # Zelfde voertuig, maar de sporen wijzen een andere kant op: het spoor dat de langste weg

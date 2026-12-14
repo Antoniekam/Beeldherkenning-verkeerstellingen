@@ -12,6 +12,7 @@ from openpyxl.utils import get_column_letter
 
 from . import categories as cat
 from .categories import CATEGORIES
+from .kruispunt import split_stream
 from .project import Project
 
 HEAD = PatternFill("solid", fgColor="1F3864")
@@ -92,6 +93,8 @@ def export_excel(project: Project, path: str | Path) -> Path:
     wi.row_dimensions[1].height = 48
     wi.freeze_panes = "C2"
 
+    _turn_sheets(wb, project, valid)
+
     wt = wb.create_sheet("Tellingen")
     _header(wt, 1, ["Nr", "Tijdstip", "Tijd in video (s)", "Stroom", "Categorie", "Categorie automatisch",
                     "Zekerheid", "Twijfel", "Reden", "Status", "Snapshot"])
@@ -159,6 +162,61 @@ def _classes(wb) -> None:
         for col, v in enumerate(row, 1):
             ws.cell(row=r, column=col, value=v).alignment = Alignment(wrap_text=True, vertical="top")
     _widths(ws, [26, 70, 22, 34, 34, 18, 20])
+
+
+def _matrix(ws, row: int, title: str, arms: list[str], tally) -> int:
+    """Schrijft één herkomst-bestemmingstabel (rijen = herkomst, kolommen = bestemming). Geeft de volgende vrije rij."""
+    ws.cell(row=row, column=1, value=title).font = Font(bold=True, size=12)
+    _header(ws, row + 1, ["Van \\ naar"] + arms + ["Totaal"])
+    r = row + 2
+    last = get_column_letter(len(arms) + 1)
+    for a in arms:
+        ws.cell(row=r, column=1, value=a).font = Font(bold=True)
+        for c, b in enumerate(arms, 2):
+            ws.cell(row=r, column=c, value=tally[(a, b)])
+        ws.cell(row=r, column=len(arms) + 2, value=f"=SUM(B{r}:{last}{r})")
+        r += 1
+    ws.cell(row=r, column=1, value="Totaal").font = Font(bold=True)
+    for c in range(2, len(arms) + 3):
+        L = get_column_letter(c)
+        ws.cell(row=r, column=c, value=f"=SUM({L}{row + 2}:{L}{r - 1})").font = Font(bold=True)
+    return r + 2
+
+
+def _turn_sheets(wb, project: Project, valid):
+    """Kruispunt of rotonde: herkomst-bestemmingstabellen (totaal en per categorie) en de bewegingen per interval."""
+    turns = [(e, split_stream(e.stream)) for e in valid]
+    turns = [(e, od) for e, od in turns if od]
+    if not turns:
+        return
+    arms = [l.name for l in project.lines if any(l.name in od for _, od in turns)]
+    arms += sorted({a for _, od in turns for a in od} - set(arms))
+    ws = wb.create_sheet("Afslagbewegingen")
+    row = _matrix(ws, 1, "Alle voertuigen", arms, Tally(od for _, od in turns))
+    for k in CATEGORIES:
+        tally = Tally(od for e, od in turns if e.category == k)
+        if tally:
+            row = _matrix(ws, row, k, arms, tally)
+    _widths(ws, [22] + [12] * (len(arms) + 1))
+
+    wi = wb.create_sheet("Afslag per interval")
+    _header(wi, 1, ["Interval", "Van", "Naar"] + CATEGORIES + ["Totaal"])
+    per = Tally((_interval_label(project, e.time_s), od[0], od[1], e.category) for e, od in turns)
+    order: dict[str, int] = {}
+    for e, _ in sorted(turns, key=lambda t: t[0].time_s):
+        order.setdefault(_interval_label(project, e.time_s), len(order))
+    rank = {a: i for i, a in enumerate(arms)}
+    keys = sorted({k[:3] for k in per}, key=lambda k: (order[k[0]], rank[k[1]], rank[k[2]]))
+    for r, (iv, a, b) in enumerate(keys, 2):
+        for c, v in enumerate((iv, a, b), 1):
+            wi.cell(row=r, column=c, value=v)
+        for c, k in enumerate(CATEGORIES, 4):
+            wi.cell(row=r, column=c, value=per[(iv, a, b, k)])
+        wi.cell(row=r, column=len(CATEGORIES) + 4, value=f"=SUM(D{r}:{get_column_letter(len(CATEGORIES) + 3)}{r})")
+    _widths(wi, [18, 16, 16] + [14] * (len(CATEGORIES) + 1))
+    wi.row_dimensions[1].height = 32
+    wi.freeze_panes = "D2"
+    wi.auto_filter.ref = f"A1:{get_column_letter(len(CATEGORIES) + 4)}{max(1, len(keys) + 1)}"
 
 
 def export_csv(project: Project, path: str | Path) -> Path:
