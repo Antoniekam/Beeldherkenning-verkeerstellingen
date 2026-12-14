@@ -1,0 +1,46 @@
+3278 nagelopen uitsnedes, 10 camera's
+== Meting 1: camera die niet in de training zat: 3079 van 3278 juist (93.9%), zelfde groep 98.7%
+Klasse                       aantal  herkend   zuiver  verward met
+Voetganger                        1       0%        -  Fiets (1)
+Fiets                            47      87%      87%  Brom-/snorfiets (4), Personenauto (1), Motor (1)
+Bakfiets                          2       0%        -  Fiets (2)
+Brom-/snorfiets                  17      41%      58%  Motor (6), Fiets (3), Personenauto (1)
+Motor                            18      89%      67%  Personenauto (1), Brom-/snorfiets (1)
+Personenauto                   2372      98%      99%  Bestelauto (53), Auto met aanhanger (3), Motor (1)
+Bestelauto                      489      90%      88%  Personenauto (25), Vrachtwagen (12), Auto met aanhanger (8)
+Auto met aanhanger               20      55%      46%  Bestelauto (2), Trekker met oplegger (2), Personenauto (2)
+Vrachtwagen                      44      41%      40%  Trekker met oplegger (22), Landbouw-/werkvoertuig (1), Vrachtwagen met aanhanger (1)
+Losse trekker                     2       0%       0%  Trekker met oplegger (1), Personenauto (1)
+Trekker met oplegger            212      92%      82%  Vrachtwagen (10), Bestelauto (2), Vrachtwagen met aanhanger (2)
+Vrachtwagen met aanhanger        16       0%       0%  Trekker met oplegger (15), Vrachtwagen (1)
+Bus                              32     100%      94%  
+Landbouw-/werkvoertuig            6      67%      80%  Vrachtwagen (2)
+Twijfel (kans onder 0.7): 7.2% van de voertuigen; fout zonder twijfel: 99 van 3041
+   camera 0201: 1 van 1 (100.0%)
+   camera 27: 86 van 90 (95.6%)
+   camera 28: 222 van 232 (95.7%)
+   camera 61: 673 van 732 (91.9%)
+   camera 6mm: 441 van 467 (94.4%)
+   camera 76: 29 van 34 (85.3%)
+   camera c10: 471 van 503 (93.6%)
+   camera d26: 283 van 293 (96.6%)
+   camera dcc: 773 van 808 (95.7%)
+   camera f01: 100 van 118 (84.7%)
+
+== Meting 2: controlestukken (niet in de training): 1256 van 1308 juist (96.0%), zelfde groep 99.2%
+Klasse                       aantal  herkend   zuiver  verward met
+Fiets                            10     100%     100%  
+Brom-/snorfiets                   2     100%     100%  
+Motor                             4     100%      80%  
+Personenauto                    981      99%      99%  Bestelauto (12), Motor (1)
+Bestelauto                      192      91%      94%  Personenauto (8), Vrachtwagen (5), Auto met aanhanger (3)
+Auto met aanhanger                9      56%      56%  Vrachtwagen (2), Personenauto (2)
+Vrachtwagen                      15      33%      33%  Trekker met oplegger (8), Vrachtwagen met aanhanger (1), Auto met aanhanger (1)
+Losse trekker                     1       0%        -  Trekker met oplegger (1)
+Trekker met oplegger             89      96%      87%  Vrachtwagen (3), Vrachtwagen met aanhanger (1)
+Vrachtwagen met aanhanger         2       0%       0%  Trekker met oplegger (2)
+Bus                               1     100%     100%  
+Landbouw-/werkvoertuig            2      50%     100%  Trekker met oplegger (1)
+Twijfel (kans onder 0.7): 5.8% van de voertuigen; fout zonder twijfel: 25 van 1232
+
+Ter vergelijking, alleen beschrijvingen op de controlestukken: 90.4%

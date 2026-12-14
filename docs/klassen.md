@@ -132,3 +132,35 @@ erin kunnen vallen.
 - bromfiets tegenover snorfiets
 - fiets tegenover e-bike en speed-pedelec
 - personenauto tegenover bestelauto op grijs kenteken met dezelfde carrosserie
+
+## Voorbeelden uit de eigen camerabeelden
+
+![Voorbeelden per klasse](klassen_voorbeelden.jpg)
+
+Het getal onder de naam is het aantal nagelopen voorbeelden waarmee getraind en gemeten is. Bij 0 voorbeelden
+werkt het programma alleen op de beschrijving van de klasse en is er niets gemeten.
+
+## Gemeten nauwkeurigheid (14 december 2026)
+
+Gemeten met de echte verwerking op acht controlestukken van zeven camera's die niet in de training zaten
+(1.308 voertuigen met een nagelopen klasse). Volledige uitkomst: `tools/meten/klassen/uitkomst_echt.txt`,
+opnieuw meten met `tools/meten/klassen/train.py`.
+
+| Klasse | Aantal | Herkend | Zuiver | Oordeel |
+|---|---|---|---|---|
+| Personenauto | 981 | 99% | 99% | goed |
+| Bestelauto | 192 | 91% | 94% | goed |
+| Trekker met oplegger | 89 | 94% | 87% | redelijk, krijgt er ten onrechte ongelede vrachtwagens bij |
+| Fiets | 10 | 100% | 100% | goed, weinig voorbeelden |
+| Motor | 4 | 100% | 80% | weinig voorbeelden |
+| Bus | 1 (32 op andere camera's: 100%) | 100% | | goed |
+| Vrachtwagen (ongeleed) | 15 | 33% | 33% | onvoldoende |
+| Auto met aanhanger | 9 | 56% | 56% | onvoldoende |
+| Vrachtwagen met aanhanger | 2 | 0% | 0% | onvoldoende |
+| Losse trekker, Brom-/snorfiets, Landbouw-/werkvoertuig, Voetganger, Bakfiets | 0 tot 2 | | | te weinig om te meten |
+| LZV, Gelede bus, Brommobiel/driewieler | 0 | | | kwam in de beelden niet voor |
+
+Totaal 95,9% in de juiste klasse en 99,1% in de juiste groep. "Herkend" is het deel van de voertuigen van die
+klasse dat het programma ook zo noemde, "zuiver" het deel van wat het programma zo noemde dat het ook was.
+Zolang de soort vrachtwagen onvoldoende scoort, zet het programma die tellingen op twijfel met de reden
+"soort vrachtwagen onzeker", zodat iemand ze in het controlescherm bevestigt.

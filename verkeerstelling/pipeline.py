@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from .categories import BAKFIETS, BROMFIETS, FINE, FIETS, MOTOR, VOETGANGER
+from .categories import BAKFIETS, BROMFIETS, FINE, FIETS, LZV, MOTOR, OPLEGGER, TREKKER, VOETGANGER, VRACHT, VRACHT_AANHANGER
 from .counting import DOUBLE_HINT, PART_HINT, Counter
 from .detector import Detector
 from .project import Project
@@ -26,6 +26,8 @@ class Progress:
 
 LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 102, 204), (204, 204, 0)]
 
+
+ZWAAR_SOORTEN = (VRACHT, TREKKER, OPLEGGER, VRACHT_AANHANGER, LZV)
 
 def auto_stride(fps: float, night: bool = False) -> int:
     """Hoeveel beelden per analyse. Gemeten op handtellingen van acht camera's: bij elk derde beeld raakt de
@@ -88,6 +90,10 @@ def categorize(project: Project, classifier, on_progress=None):
             e.reasons.append(f"lage zekerheid, mogelijk ook {FINE[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[FINE.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
             e.reasons.append("motor of brom-/snorfiets")
+        elif name in ZWAAR_SOORTEN and (name != OPLEGGER or sum(p[FINE.index(c)] for c in ZWAAR_SOORTEN if c != name) > 0.15):
+            # Gemeten: ongelede vrachtwagen, aanhangercombinatie en trekker met oplegger worden uit één uitsnede
+            # nog te vaak verwisseld. De telling klopt, de soort moet iemand bevestigen.
+            e.reasons.append("soort vrachtwagen onzeker")
         e.doubt = bool(e.reasons)
     np.save(project.folder / "embeddings.npy", emb)
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")

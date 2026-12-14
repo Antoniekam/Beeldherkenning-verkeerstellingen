@@ -1,0 +1,15 @@
+== Echte verwerking op de controlestukken: 1255 van 1308 juist (95.9%), zelfde groep 99.1%
+Klasse                       aantal  herkend   zuiver  verward met
+Fiets                            10     100%     100%  
+Brom-/snorfiets                   2     100%     100%  
+Motor                             4     100%      80%  
+Personenauto                    981      99%      99%  Bestelauto (12), Motor (1)
+Bestelauto                      192      91%      94%  Personenauto (8), Vrachtwagen (5), Auto met aanhanger (3)
+Auto met aanhanger                9      56%      56%  Vrachtwagen (2), Personenauto (2)
+Vrachtwagen                      15      33%      33%  Trekker met oplegger (8), Vrachtwagen met aanhanger (1), Auto met aanhanger (1)
+Losse trekker                     1       0%        -  Trekker met oplegger (1)
+Trekker met oplegger             89      94%      87%  Vrachtwagen (3), Vrachtwagen met aanhanger (1), Bus (1)
+Vrachtwagen met aanhanger         2       0%       0%  Trekker met oplegger (2)
+Bus                               1     100%      50%  
+Landbouw-/werkvoertuig            2      50%     100%  Trekker met oplegger (1)
+Twijfel (kans onder 0.5): 11.9% van de voertuigen; fout zonder twijfel: 19 van 1153

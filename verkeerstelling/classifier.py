@@ -56,6 +56,14 @@ class Classifier:
         self.text = t["emb"]                                  # (P, 512) per beschrijving
         self.scale = float(t["scale"])
         self.text_cat = np.array([cat.FINE.index(str(c)) for c in t["cat"]])
+        # Getrainde laag bovenop het beeldmodel: begint bij de beschrijvingen en is bijgeleerd op nagelopen
+        # uitsnedes van verkeerscamera's (tools/meten/klassen/train.py). Ontbreekt hij, dan gelden de beschrijvingen.
+        head = Path(__file__).with_name("klassen_model.npz")
+        self.head = None
+        if head.exists():
+            h = np.load(head, allow_pickle=False)
+            if [str(c) for c in h["classes"]] == cat.FINE:
+                self.head = (h["W"].astype(np.float32), h["b"].astype(np.float32))
         self.examples = np.zeros((0, 512), np.float32)        # beoordeelde voorbeelden van de gebruiker
         self.example_cat = np.zeros(0, int)
 
@@ -85,6 +93,13 @@ class Classifier:
         for k in range(K):
             out[:, k] = p[:, self.text_cat == k].sum(1)
         return out
+
+    def trained(self, emb: np.ndarray) -> np.ndarray:
+        """Kans per klasse volgens de getrainde laag. (N, 17)"""
+        W, b = self.head
+        logits = emb @ W + b
+        e = np.exp(logits - logits.max(1, keepdims=True))
+        return (e / e.sum(1, keepdims=True)).astype(np.float32)
 
     def from_examples(self, emb: np.ndarray, k: int = 5):
         """Kans per categorie op basis van de meest gelijkende beoordeelde voorbeelden, plus per voertuig
@@ -118,7 +133,7 @@ class Classifier:
 
     def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None, exclude=()):
         """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel."""
-        p = self.zero_shot(emb)
+        p = self.trained(emb) if self.head is not None else self.zero_shot(emb)
         pk, w = self.from_examples(emb)
         p = (1 - w[:, None]) * p + w[:, None] * pk
         for i, votes in enumerate(coco_votes):
