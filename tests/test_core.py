@@ -28,6 +28,7 @@ def _drive(lines, junction, path, cls=cat.COCO_CAR):
             counter.observe(t, f)
     for t in tracker.flush():
         events.extend(counter.finish(t, 25.0))
+    events.extend(counter.settle(len(path), 25.0, final=True))
     return events
 
 
