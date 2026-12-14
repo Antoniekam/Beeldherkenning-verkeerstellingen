@@ -37,11 +37,12 @@ van 90 (88,9%).
 **Meebewegend licht.** Naast elke tellijn volgt de lampenteller nu vier evenwijdige lijnen (40 en 80 beeldpunten aan
 weerszijden). Hoe het licht daar in tijd en plaats verschuift leert hij per blok van 30 seconden zelf uit het beeld.
 Licht dat op alle vijf de lijnen langskomt zoals een rijdend voertuig dat doet, mag zwakker zijn (drempel 90 in
-plaats van 200) en kleiner zijn (3 beeldpunten in plaats van 5: een lamp van opzij is één beeld lang een dun streepje)
+plaats van 200) en kleiner zijn (2 beeldpunten in plaats van 5: een lamp van opzij is één beeld lang een dun streepje)
 en telt dan toch. Op V ging dat van 80 naar 87 van de 90; op N en op camera 27 verandert er niets. Van de 47
 voertuigen op V die los rijden en eenduidig zijn, telt het programma er nu 45 precies één keer en 2 dubbel (was 39
-één keer, 6 niet). Blind op `n26c` (`python vsimple.py n26c`): van 55 zulke voertuigen 51 precies één keer, 2 niet
-en 2 dubbel. De laatste stap (kleinere kernen) is gemeten op opgeslagen detecties met de code uit de app.
+één keer, 6 niet). Op `n26c` (`python vsimple.py n26c`): van 55 zulke voertuigen 53 precies één keer, 1 niet en 1 dubbel; blind was dat
+51, 3 en 1, de kleinere kern is daarna gekozen en `n26c` is voor V dus niet meer blind. De laatste stap is gemeten op
+opgeslagen detecties met de code uit de app.
 
 Wat nog niet goed genoeg is:
 - Rijbaan van opzij in het donker (V): 3 van de 90 gemist en 5 dubbel of vals (2 daarvan zijn vrachtwagens van de
