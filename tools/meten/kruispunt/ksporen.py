@@ -6,7 +6,7 @@ from common import *
 import numpy as np, cv2
 from verkeerstelling.tracker import Tracker
 from verkeerstelling.counting import anchor
-FPS = {'k02a': 25.0, 'k02b': 25.0}
+FPS = {'k02a': 25.0, 'k02b': 25.0, 'rba': 25.0, 'rbb': 25.0, 'rbc': 25.0}
 def fps_of(frag): return FPS.get(frag, 30.0)
 def tracks(frag, model='yolox_s', stride=1, confidence=0.25, **kw):
     z = np.load(f'{CACHE}/{frag}_{model}.npz'); det, n = z['det'], int(z['n']); fps = fps_of(frag)

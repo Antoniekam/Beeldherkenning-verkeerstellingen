@@ -16,6 +16,7 @@ tellingen op, elk met maar één gekruiste lijn. Daarom gebeurt hier het volgend
 from __future__ import annotations
 
 from collections import Counter as Tally, defaultdict  # noqa: F401
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -234,6 +235,8 @@ class Junction:
 
     PAIR_S = 90.0         # een binnenkomst wacht zo lang op een bijpassend vertrek (wachtrij voor het kruispunt)
     LEARN_FIRST = 30      # zoveel volledige ritten afwachten voordat een onbekend eind als 'losse tellijn' telt
+    MIN_MOVE = 1.5        # een rit moet minstens zoveel kadergroottes afleggen om te tellen
+    PARKED_S = 4.0        # zo lang stil aan het begin van een spoor: stond op een geparkeerd voertuig
     HOP_S = 3.0           # uit en binnen die tijd over dezelfde arm weer in: het kader sprong over
     PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
@@ -286,7 +289,27 @@ class Junction:
 
     def rides(self, tracks, fps: float) -> list[Ride]:
         self.fps = fps
-        return self.stitcher.join(tracks, fps, self.has_left)
+        moving = []
+        for t in tracks:
+            h = self._drop_parked(t.history)
+            pts = np.array([_anchor(o[1]) for o in h])
+            size = float(np.median([_size(o[1]) for o in h]))
+            if len(h) >= 2 and float(np.hypot(*(pts.max(axis=0) - pts.min(axis=0)))) >= self.MIN_MOVE * size:
+                moving.append(t if len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
+        return self.stitcher.join(moving, fps, self.has_left)
+
+    def _drop_parked(self, history):
+        """Een kader dat seconden lang op een geparkeerde auto (of een bord) stond en daarna met een passerend
+        voertuig meeging: het stilstaande begin hoort niet bij dat voertuig. Alleen als in dat begin geen
+        armlijn is gekruist (een voertuig dat ná de lijn staat te wachten houdt zijn binnenkomst)."""
+        p0 = np.array(_anchor(history[0][1]))
+        reach = 0.75 * _size(history[0][1])
+        k = next((i for i, o in enumerate(history) if np.hypot(*(np.array(_anchor(o[1])) - p0)) > reach), None)
+        if k is None or k < 2 or history[k - 1][0] - history[0][0] < self.PARKED_S * self.fps:
+            return history
+        if crossings_of(history[:k], self.lines, self.end_tolerance):
+            return history
+        return history[k - 1:]
 
     # --- van rit naar beweging(en) ---
     def _groups(self, crossings):
@@ -306,6 +329,10 @@ class Junction:
         done: list[Movement] = []
         halves: list[tuple] = []          # (rit, kruising, deel van de rit, komt binnen?)
         for ride in sorted(rides, key=lambda r: r.start):
+            pts = np.array([_anchor(o[1]) for o in ride.history])
+            if float(np.hypot(*(pts.max(axis=0) - pts.min(axis=0)))) < self.MIN_MOVE * float(
+                    np.median([_size(o[1]) for o in ride.history])):
+                continue                # geparkeerd of stilstaand: het kader trilt alleen over de lijn
             cr = crossings_of(ride.history, self.lines, self.end_tolerance)
             strict = [c for c in cr if not c[5]]
             # Een kruising langs het einde van een lijn (lijn iets te kort getekend) telt alleen om een rit compleet

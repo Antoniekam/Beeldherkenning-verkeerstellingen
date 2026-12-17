@@ -9,6 +9,8 @@ KL = {
 KL['k28b'] = KL['k28c'] = KL['k28d'] = KL['k28a']
 KL['k02a']=[('Links',(250,320),(250,420)),('Rechts',(1700,320),(1700,420)),('Onder',(300,760),(1750,760))]
 KL['k02b']=KL['k02c']=KL['k02a']
+# Rotonde Best, camera 120 (1920x1080): toeloop Zuid vooraan, straat West links, arm Oost rechts.
+KL['rba'] = KL['rbb'] = KL['rbc'] = [('W',(330,497),(270,615)),('Z',(396,936),(1800,936)),('O',(1680,516),(1680,672))]
 if __name__=='__main__':
     frag=sys.argv[1]
     ev=runcount.count(frag,lines=KL[frag],junction=True,stride=1,keep_beside=True)
