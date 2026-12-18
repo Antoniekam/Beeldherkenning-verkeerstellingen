@@ -108,7 +108,13 @@ class Ride:
 
 def _motion(history, fps: float, tail: bool):
     """Plek (midden van het kader), snelheid in beeldpunten per beeld en grootte aan het begin of eind van een spoor."""
-    h = history[-6:] if tail else history[:6]
+    edge = history[-1][0] if tail else history[0][0]
+    near = [o for o in history if abs(o[0] - edge) <= fps]
+    # Verdwijnt een voertuig achter iets (of komt het erachter vandaan), dan krimpt het kader in de laatste
+    # beelden: die zeggen niets over plek, grootte of richting. Reken met de beelden waarop het nog heel was.
+    med = float(np.median([_size(o[1]) for o in near]))
+    whole = [o for o in near if _size(o[1]) >= 0.7 * med]
+    h = whole[-6:] if tail else whole[:6]
     c = np.array([_centre(o[1]) for o in h])
     f = np.array([o[0] for o in h], float)
     if len(h) >= 2 and f[-1] > f[0]:
@@ -116,13 +122,14 @@ def _motion(history, fps: float, tail: bool):
     else:
         v = np.zeros(2)
     ref = h[-1] if tail else h[0]
-    return _centre(ref[1]), v, float(np.median([_size(o[1]) for o in h]))
+    at = _centre(ref[1]) + v * (edge - ref[0])          # doorgerekend naar het echte eind (of begin) van het spoor
+    return at, v, float(np.median([_size(o[1]) for o in h]))
 
 
 class Stitcher:
     """Knoopt sporen aan elkaar. `gap_s`: langste onderbreking die nog wordt overbrugd."""
 
-    def __init__(self, gap_s: float = 4.0, max_cost: float = 1.2, max_reach: float = 3.0, overlap_s: float = 0.5):
+    def __init__(self, gap_s: float = 4.0, max_cost: float = 1.2, max_reach: float = 3.0, overlap_s: float = 1.0):
         self.gap_s, self.max_cost, self.max_reach, self.overlap_s = gap_s, max_cost, max_reach, overlap_s
 
     def cost(self, a_hist, b_hist, fps: float) -> float | None:
@@ -184,13 +191,20 @@ class Stitcher:
         cost = np.full((n, n), big)
         ends = np.array([t.history[-1][0] for t in tracks])
         starts = np.array([t.history[0][0] for t in tracks])
+        # Een voetganger wordt geen auto: zulke sporen horen nooit bij dezelfde rit (COCO: 0 = persoon,
+        # 2/5/7 = auto/bus/vrachtwagen). Fiets en motor mogen wel: de berijder wordt vaak los als persoon gezien.
+        kind = []
+        for t in tracks:
+            cls = [o[3] for o in t.history if len(o) > 3]
+            top = max(set(cls), key=cls.count) if cls else -1
+            kind.append(0 if top == 0 else 1 if top in (2, 5, 7) else -1)
         for i in range(n):
             if left is not None and left(tracks[i]):
                 continue
             lo = np.searchsorted(starts, ends[i] - self.overlap_s * fps)
             hi = np.searchsorted(starts, ends[i] + self.gap_s * fps, side="right")
             for j in range(lo, hi):
-                if j != i:
+                if j != i and not (kind[i] >= 0 and kind[j] >= 0 and kind[i] != kind[j]):
                     c = self.cost(tracks[i].history, tracks[j].history, fps)
                     if c is not None:
                         cost[i, j] = c
@@ -236,8 +250,9 @@ class Junction:
     PAIR_S = 90.0         # een binnenkomst wacht zo lang op een bijpassend vertrek (wachtrij voor het kruispunt)
     LEARN_FIRST = 30      # zoveel volledige ritten afwachten voordat een onbekend eind als 'losse tellijn' telt
     MIN_MOVE = 1.5        # een rit moet minstens zoveel kadergroottes afleggen om te tellen
-    PARKED_S = 4.0        # zo lang stil aan het begin van een spoor: stond op een geparkeerd voertuig
+    PARKED_S = 2.0        # zo lang stil aan het begin van een spoor: stond op een geparkeerd voertuig
     HOP_S = 3.0           # uit en binnen die tijd over dezelfde arm weer in: het kader sprong over
+    OVERLAP_S = 2.0       # zoveel mogen twee halve ritten van hetzelfde voertuig elkaar in tijd overlappen
     PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
     GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
@@ -294,9 +309,19 @@ class Junction:
             h = self._drop_parked(t.history)
             pts = np.array([_anchor(o[1]) for o in h])
             size = float(np.median([_size(o[1]) for o in h]))
-            if len(h) >= 2 and float(np.hypot(*(pts.max(axis=0) - pts.min(axis=0)))) >= self.MIN_MOVE * size:
+            if len(h) >= 2 and self._moved(pts) >= self.MIN_MOVE * size:
                 moving.append(t if len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
         return self.stitcher.join(moving, fps, self.has_left)
+
+    @staticmethod
+    def _moved(pts) -> float:
+        """Hoe ver het voertuig echt is verplaatst. Een geparkeerde auto 'beweegt' alleen doordat het kader trilt:
+        de uitschieters tellen daarom niet mee. Een voertuig dat lang in de rij stond en dan wegreed, heeft wel
+        een duidelijk ander begin- dan eindpunt."""
+        spread = float(np.hypot(*(np.percentile(pts, 95, axis=0) - np.percentile(pts, 5, axis=0))))
+        k = max(1, min(5, len(pts) // 10))      # kort: wie lang in de rij stond, reed pas op het eind weg
+        net = float(np.hypot(*(np.median(pts[-k:], axis=0) - np.median(pts[:k], axis=0))))
+        return max(spread, net)
 
     def _drop_parked(self, history):
         """Een kader dat seconden lang op een geparkeerde auto (of een bord) stond en daarna met een passerend
@@ -304,8 +329,9 @@ class Junction:
         armlijn is gekruist (een voertuig dat ná de lijn staat te wachten houdt zijn binnenkomst)."""
         p0 = np.array(_anchor(history[0][1]))
         reach = 0.75 * _size(history[0][1])
-        k = next((i for i, o in enumerate(history) if np.hypot(*(np.array(_anchor(o[1])) - p0)) > reach), None)
-        if k is None or k < 2 or history[k - 1][0] - history[0][0] < self.PARKED_S * self.fps:
+        near = [i for i, o in enumerate(history) if np.hypot(*(np.array(_anchor(o[1])) - p0)) <= reach]
+        k = near[-1] + 1                      # het laatste moment dat het kader nog op de beginplek stond
+        if k >= len(history) or k < 2 or history[k - 1][0] - history[0][0] < self.PARKED_S * self.fps:
             return history
         if crossings_of(history[:k], self.lines, self.end_tolerance):
             return history
@@ -330,7 +356,7 @@ class Junction:
         halves: list[tuple] = []          # (rit, kruising, deel van de rit, komt binnen?)
         for ride in sorted(rides, key=lambda r: r.start):
             pts = np.array([_anchor(o[1]) for o in ride.history])
-            if float(np.hypot(*(pts.max(axis=0) - pts.min(axis=0)))) < self.MIN_MOVE * float(
+            if self._moved(pts) < self.MIN_MOVE * float(
                     np.median([_size(o[1]) for o in ride.history])):
                 continue                # geparkeerd of stilstaand: het kader trilt alleen over de lijn
             cr = crossings_of(ride.history, self.lines, self.end_tolerance)
@@ -420,7 +446,12 @@ class Junction:
             for k, (ra, ca, pa) in enumerate(self._open):
                 gap = pb[0][0] - pa[-1][0]
                 if gap <= 0:
-                    break
+                    # Het nieuwe kader begon al voordat het oude ophield (voertuig kwam achter een middeneiland
+                    # of paal vandaan): alleen hetzelfde voertuig als beide vlak bij elkaar liggen.
+                    if gap >= -self.OVERLAP_S * self.fps and ca[1] != cb[1] and self._close(pa, pb):
+                        pick = k
+                        break
+                    continue
                 # Lang wachten kan alleen een voertuig dat stilstond toen het uit beeld raakte (wachtrij). Een
                 # rijdend voertuig duikt binnen een paar seconden weer op, of het is een ander voertuig.
                 limit = self.PAIR_S if self._stopped(pa) else self.PAIR_MOVING_S
@@ -491,6 +522,12 @@ class Junction:
             return False
         move = float(np.hypot(*(_centre(tail[-1][1]) - _centre(tail[0][1]))))
         return move < 0.25 * _size(tail[-1][1])
+
+    @staticmethod
+    def _close(pa, pb) -> bool:
+        """Ligt het begin van b vlak bij het eind van a?"""
+        size = (_size(pa[-1][1]) + _size(pb[0][1])) / 2
+        return float(np.hypot(*(_centre(pb[0][1]) - _centre(pa[-1][1])))) <= 1.5 * size
 
     def _fits(self, pa, pb, origin: str, dest: str) -> bool:
         """Kan rit b het vervolg zijn van rit a? Het begin van b moet verder op de route liggen dan het eind van a."""
