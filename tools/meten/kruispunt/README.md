@@ -163,3 +163,20 @@ blind gemeten: daarvoor is een nieuw stuk nodig.
 Les voor het instellen: een armlijn in een straat met geparkeerde auto's vlak langs de rijbaan geeft valse halve
 tellingen. Leg de lijn waar geen geparkeerde auto's binnen een autolengte staan, of kies een standpunt dat de arm
 van dichterbij ziet.
+
+### Derde blinde meting: rbj (Best, 27 nov 11:00-11:05, zon)
+
+Gemeten na al het herstel hierboven. De tool telde 75 bewegingen (69 motorvoertuigen, 6 fietsers/voetgangers).
+
+| | aantal |
+|---|---|
+| zonder geschat begin of eind | 63; 20 op beeld bekeken, alle juist |
+| motorvoertuig met geschatte kant | 7: 2 reden al bij het begin van het stuk, 5 echte voertuigen waarvan één kant niet is gezien |
+| fietser/voetganger met geschatte kant | 5, waarvan 1 fietser dubbel |
+| vals of dubbel motorvoertuig | geen gevonden |
+| lijnkruising van de gewone telling zonder beweging | 3 (W, O en Z elk 1): mogelijk gemist, niet zeker vast te stellen |
+
+Per armlijn: W 63 van 67 gelijk aan de gewone telling, Z 59 van 60, O 18 van 20. Dit is de eerste blinde meting op de
+rotonde zonder aangetoonde valse of dubbele motorvoertuigen. Open blijft: de 3 mogelijke missers (hooguit 4%) en de 5
+voertuigen met een geschatte herkomst of bestemming (7%). Daarmee is 98% per beweging nog niet bewezen, maar de
+grote foutenbron (geparkeerde auto's bij de W-arm, kaders rond het middeneiland) is weg.
