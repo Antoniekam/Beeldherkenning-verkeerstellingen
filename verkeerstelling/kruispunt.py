@@ -271,6 +271,8 @@ class Junction:
     OVERLAP_S = 2.0       # zoveel mogen twee halve ritten van hetzelfde voertuig elkaar in tijd overlappen
     JUMP_S = 0.6          # zo lang geen waarneming en dan verder weg dan JUMP_SIZES kadergroottes: spoor knippen
     JUMP_SIZES = 2.0
+    PARKED_HALF_S = 6.0   # een halve rit die zo lang duurde en vooral stilstond telt niet
+    PARKED_HALF_SHARE = 0.7
     PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
     GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
@@ -481,6 +483,8 @@ class Junction:
         # Aan het begin van de video zijn er nog geen rijlijnen om van te schatten: dan wacht de halve rit.
         early = not final and sum(self._count.values()) < self.LEARN_FIRST
         for ride, c, part in halves:
+            if self._mostly_parked(part):
+                continue            # een kader dat vooral stilstond en maar één lijn 'kruiste': geparkeerd voertuig
             if self._shadow(part, c[1], self.inward(c[1], c[2]), c[0]):
                 continue            # een tweede kader op een voertuig dat al volledig is gevolgd
             if c[5]:
@@ -542,6 +546,24 @@ class Junction:
         return out
 
     fps = 25.0
+
+    def _mostly_parked(self, part) -> bool:
+        """Stond dit halve spoor het grootste deel van de tijd stil? Een rijdend voertuig waarvan één kant niet is
+        gezien, is seconden in beeld; een kader op een geparkeerde auto bij een armlijn staat er tientallen
+        seconden en schuift alleen af en toe wat op."""
+        if part[-1][0] - part[0][0] < self.PARKED_HALF_S * self.fps:
+            return False
+        step = max(1, int(round(self.fps)))
+        frames = np.array([o[0] for o in part])
+        pts = np.array([_centre(o[1]) for o in part])
+        size = float(np.median([_size(o[1]) for o in part]))
+        still = n = 0
+        for f in range(int(frames[0]), int(frames[-1]) - step + 1, step):
+            i, j = int(np.searchsorted(frames, f)), int(np.searchsorted(frames, f + step))
+            j = min(j, len(part) - 1)
+            n += 1
+            still += float(np.hypot(*(pts[j] - pts[i]))) < 0.3 * size
+        return n > 0 and still >= self.PARKED_HALF_SHARE * n
 
     def _shadow(self, part, arm: str, entering: bool, cross_frame: int) -> bool:
         """Is deze halve rit een tweede kader op een voertuig dat via dezelfde arm reed en wel volledig is gevolgd

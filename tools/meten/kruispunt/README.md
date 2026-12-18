@@ -141,3 +141,25 @@ niet opnieuw blind gemeten. Camera 28 ongewijzigd (108 en 121).
 
 Stand rotonde Best: van elke 100 getelde bewegingen zijn er ruim 80 volledig gevolgd en juist; de rest is
 gemarkeerd als geschat en bevat de fouten. 98% per beweging is hier dus nog niet gehaald.
+
+### Tweede blinde meting met nakijken: rbi (Best, 25 nov 12:05-12:10)
+
+Gemeten na het herstel uit rbh. De tool telde 89 bewegingen; de eerste 80 zijn op de nakijkbladen bekeken.
+
+| | aantal (van de 80 bekeken) |
+|---|---|
+| zonder geschat begin of eind | 67, op beeld alle juist |
+| fietser of scooter op het fietspad, geschat | 3 |
+| echt voertuig, geschatte kant niet na te gaan | 2 |
+| vals: kader op een geparkeerde auto bij de W-arm (of de O-arm) dat één lijn kruist | 8 |
+
+Blind dus ongeveer 10% te veel, weer uitsluitend in gemarkeerde bewegingen. Gemist: geen gevonden (lijnkruisingen
+Z 70/70, O 14/16 waarvan 1 vals, W niet bruikbaar door de geparkeerde auto's op de lijn).
+
+Na de meting hersteld: een halve rit die 6 s of langer duurde en voor 70% stilstond telt niet (`_mostly_parked`).
+Daarmee rbi 85 (5 van de valse weg, 3 à 4 over), rbh 65, rbf 146, rbg 169; camera 28 ongewijzigd. Niet opnieuw
+blind gemeten: daarvoor is een nieuw stuk nodig.
+
+Les voor het instellen: een armlijn in een straat met geparkeerde auto's vlak langs de rijbaan geeft valse halve
+tellingen. Leg de lijn waar geen geparkeerde auto's binnen een autolengte staan, of kies een standpunt dat de arm
+van dichterbij ziet.
