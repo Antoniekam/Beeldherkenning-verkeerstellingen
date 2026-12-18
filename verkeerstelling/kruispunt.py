@@ -332,7 +332,11 @@ class Junction:
                 size = float(np.median([_size(o[1]) for o in h]))
                 if len(h) >= 2 and self._moved(pts) >= self.MIN_MOVE * size:
                     moving.append(t if len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
-        return self.stitcher.join(moving, fps, self.has_left)
+        rides = self.stitcher.join(moving, fps, self.has_left)
+        for r in rides:
+            if r.joins:                 # een geparkeerd kader kan ook vooraan een aaneengeknoopte rit hangen
+                r.history = self._drop_parked(r.history)
+        return rides
 
     def _split(self, history):
         """Knipt een spoor waar het kader na een tijd zonder waarneming ver weg weer opduikt. De volger heeft het
@@ -384,7 +388,9 @@ class Junction:
             return history
         if crossings_of(history[:k], self.lines, self.end_tolerance):
             return history
-        return history[k - 1:]
+        # Na een gat (het stilstaande kader hield op, verderop begon een rijdend voertuig) hoort ook het laatste
+        # stilstaande punt er niet bij: de lijn ertussen zou anders een armlijn kunnen kruisen.
+        return history[k:] if history[k][0] - history[k - 1][0] >= self.JUMP_S * self.fps else history[k - 1:]
 
     # --- van rit naar beweging(en) ---
     def _groups(self, crossings):
