@@ -19,8 +19,14 @@ out.mkdir(parents=True, exist_ok=True)
 weights = out / "vit_b_16_laion400m.pt"
 if not weights.exists():
     urllib.request.urlretrieve(WEIGHTS, weights)
-model, _, _ = open_clip.create_model_and_transforms("ViT-B-16", pretrained=str(weights))
-model.eval()
+# Het gewichtenbestand is in het oude torch-formaat; nieuwere versies van torch/open_clip weigeren dat via
+# `pretrained=`. Daarom zelf inlezen (bron: de officiële open_clip-release hierboven) en in het model zetten.
+model, _, _ = open_clip.create_model_and_transforms("ViT-B-16", pretrained=None)
+state = torch.load(weights, map_location="cpu", weights_only=False)
+state = state if isinstance(state, dict) else state.state_dict()
+state = {k: v for k, v in state.items() if k not in ("input_resolution", "context_length", "vocab_size")}
+model.load_state_dict(state)
+model = model.float().eval()
 
 
 FINE = Path(__file__).parent / "meten" / "klassen" / "beeldlaag.npz"
