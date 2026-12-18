@@ -269,6 +269,8 @@ class Junction:
     PARKED_S = 2.0        # zo lang stil aan het begin van een spoor: stond op een geparkeerd voertuig
     HOP_S = 3.0           # uit en binnen die tijd over dezelfde arm weer in: het kader sprong over
     OVERLAP_S = 2.0       # zoveel mogen twee halve ritten van hetzelfde voertuig elkaar in tijd overlappen
+    JUMP_S = 0.6          # zo lang geen waarneming en dan verder weg dan JUMP_SIZES kadergroottes: spoor knippen
+    JUMP_SIZES = 2.0
     PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
     GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
@@ -322,12 +324,43 @@ class Junction:
         self.fps = fps
         moving = []
         for t in tracks:
-            h = self._drop_parked(t.history)
-            pts = np.array([_anchor(o[1]) for o in h])
-            size = float(np.median([_size(o[1]) for o in h]))
-            if len(h) >= 2 and self._moved(pts) >= self.MIN_MOVE * size:
-                moving.append(t if len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
+            for piece in self._split(t.history):
+                if len(piece) < 2:
+                    continue
+                h = self._drop_parked(piece)
+                pts = np.array([_anchor(o[1]) for o in h])
+                size = float(np.median([_size(o[1]) for o in h]))
+                if len(h) >= 2 and self._moved(pts) >= self.MIN_MOVE * size:
+                    moving.append(t if len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
         return self.stitcher.join(moving, fps, self.has_left)
+
+    def _split(self, history):
+        """Knipt een spoor waar het kader na een tijd zonder waarneming ver weg weer opduikt. De volger heeft het
+        dan op goed geluk aan een andere detectie gehangen (een bord, een geparkeerde auto); de rechte lijn
+        ertussen zou een armlijn kruisen die het voertuig nooit kruiste. Of de stukken toch bij elkaar horen,
+        beslist daarna het aaneenknopen, met dezelfde regels als voor losse sporen."""
+        pieces, start = [], 0
+        for i in range(1, len(history)):
+            a, b = history[i - 1], history[i]
+            if b[0] - a[0] >= self.JUMP_S * self.fps and float(np.hypot(*(_centre(b[1]) - _centre(a[1])))) \
+                    > self.JUMP_SIZES * max(_size(a[1]), _size(b[1])):
+                pieces.append(history[start:i])
+                start = i
+        pieces.append(history[start:])
+        if len(pieces) == 1:
+            return [history]
+        # Alleen knippen als het kader ná de sprong op iets stilstaands zit. Een voertuig dat even niet is gezien
+        # en verderop gewoon doorrijdt, blijft één spoor.
+        out = [pieces[0]]
+        for piece in pieces[1:]:
+            pts = np.array([_anchor(o[1]) for o in piece])
+            still = piece[-1][0] - piece[0][0] >= self.fps and self._moved(pts) < self.MIN_MOVE * float(
+                np.median([_size(o[1]) for o in piece]))
+            if still:
+                out.append(piece)
+            else:
+                out[-1] = out[-1] + piece
+        return out if len(out) > 1 else [history]
 
     @staticmethod
     def _moved(pts) -> float:

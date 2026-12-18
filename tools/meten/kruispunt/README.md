@@ -114,3 +114,30 @@ armlijnen); een onafhankelijke handtelling per beweging is voor de rotonde nog n
 Conclusie: op de rotonde is 98% per beweging nog niet aangetoond. Nodig: een standpunt waarbij alle armen en de
 hele rijbaan rond het eiland in beeld zijn (hoger, of twee camera's), of het volgen achter het eiland verder
 verbeteren. Camera 28 (kruispunt) is na deze wijzigingen ongewijzigd: k28c 109, k28d 121 tellingen.
+
+### Blinde meting met nakijken per beweging: rbh (Best, 25 nov 12:00-12:05, bewolkt)
+
+Stuk niet gebruikt voor ontwikkelen. De tool telde 68 bewegingen; alle 68 zijn op de nakijkbladen bekeken.
+
+| | aantal |
+|---|---|
+| geteld door de tool | 68 |
+| van armlijn tot armlijn gevolgd (geen twijfelvlag) | 53, op beeld alle 53 juiste herkomst en bestemming |
+| begin of eind geschat (door de tool gemarkeerd) | 15 |
+| waarvan fietser/voetganger op het fietspad (kruist één lijn) | 4 |
+| waarvan echt voertuig, geschatte kant niet na te gaan (2 reden al bij het begin van het stuk) | 6 |
+| waarvan vals of dubbel | 5 |
+| gemist (lijnkruising zonder beweging) | 0 tot 2 (niet zeker vast te stellen) |
+
+De 5 valse of dubbele: 2 keer een kader dat na een paar beelden zonder waarneming naar een bord in de zijstraat
+versprong (de rechte lijn ertussen kruiste de W-lijn), 1 tweede kader op hetzelfde voertuig in de W-straat, 1
+waarschijnlijk tweede helft van een al getelde auto, en 1 bestelbus die de rotonde rond reed (W terug naar W) en
+als twee bewegingen is geteld.
+
+Echte bewegingen dus ongeveer 63 tot 65; de tool zat blind 5 te hoog (ca. 8%). Geen enkele fout zat in een
+beweging zonder twijfelvlag. Na de meting hersteld: een spoor wordt geknipt waar het kader na een gat op iets
+stilstaands terechtkomt (`_split`). Daarmee telt de tool op dit stuk 66 (de twee versprongen kaders zijn weg);
+niet opnieuw blind gemeten. Camera 28 ongewijzigd (108 en 121).
+
+Stand rotonde Best: van elke 100 getelde bewegingen zijn er ruim 80 volledig gevolgd en juist; de rest is
+gemarkeerd als geschat en bevat de fouten. 98% per beweging is hier dus nog niet gehaald.

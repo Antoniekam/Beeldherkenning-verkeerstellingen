@@ -12,7 +12,7 @@ KL['k02b']=KL['k02c']=KL['k02a']
 # Rotonde Best, camera 120 (1920x1080): toeloop Zuid vooraan, straat West links, arm Oost rechts.
 # Rotonde Heerlen D, camera 4 (1280x720): de noordarm ligt achter de beplanting van het middeneiland en is niet te meten.
 KL['hla'] = [('W',(60,250),(60,345)),('Z',(60,640),(1110,640)),('O',(1190,320),(1190,450))]
-KL['rbf'] = KL['rbg'] = KL['rba'] = KL['rbb'] = KL['rbc'] = KL['rbd'] = KL['rbe'] = [('W',(504,480),(360,720)),('Z',(396,936),(1800,936)),('O',(1680,516),(1680,672))]
+KL['rbh'] = KL['rbf'] = KL['rbg'] = KL['rba'] = KL['rbb'] = KL['rbc'] = KL['rbd'] = KL['rbe'] = [('W',(504,480),(360,720)),('Z',(396,936),(1800,936)),('O',(1680,516),(1680,672))]
 if __name__=='__main__':
     frag=sys.argv[1]
     ev=runcount.count(frag,lines=KL[frag],junction=True,stride=1,keep_beside=True)
