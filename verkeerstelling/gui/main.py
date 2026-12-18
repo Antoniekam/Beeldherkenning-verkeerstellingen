@@ -1372,6 +1372,9 @@ def self_test() -> int:
         if clf.head is None:
             raise RuntimeError("klassenlaag (klassen_model.npz) ontbreekt: alleen tekstbeschrijvingen beschikbaar")
         lines.append(f"klassenlaag: {clf.head[0].shape}, klok-tekens: {len(klok._CHARS)}")
+        if not clf.has_fine:
+            raise RuntimeError("bijgetrainde beeldlaag ontbreekt in clip_vision.onnx (tools/meten/klassen/beeldlaag.npz)")
+        lines.append("beeldlaag: aanwezig")
         code = 0
     except Exception as e:
         import traceback

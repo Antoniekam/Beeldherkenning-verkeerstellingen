@@ -194,3 +194,39 @@ groepen Nederlandse camera's 70%, 76% en 22% van de ongelede vrachtwagens, en va
 klopt 45%, 17% en 30%. Trekkers met oplegger worden er juist slechter door (82%, 45% en 73% herkend, was
 72%, 80% en 97%). Geen verbetering dus: de set toont vrachtwagens vanaf de grond en recht van opzij, de
 verkeerscamera's kijken van boven en schuin van voren of achteren. De set zit niet in het programma.
+
+## Bijgetrainde beeldlaag (18 december 2026)
+
+Naast de klassenlaag is het laatste blok van het beeldmodel bijgetraind op 4.881 nagelopen uitsnedes
+(2.635 van eerder, 2.246 nieuwe uit 331 stukken van 10 minuten uit het projectarchief). De meting gebruikt
+voertuigen die niet in de training zaten, via de echte `Classifier` met het geëxporteerde model.
+
+| Meetset | Voertuigen | Klassenlaag (1.2) | Beeldlaag | Zelfde groep (was) |
+|---|---|---|---|---|
+| Oude controlestukken (8 stukken, 6 camera's) | 1.308 | 95,3% | 97,2% | 99,7% (99,4%) |
+| Blinde nieuwe camera's (40 camera's) | 326 | 86,2% | 90,2% | 96,6% (94,2%) |
+
+Per klasse met de beeldlaag (herkend / zuiver):
+
+| Klasse | Controlestukken | Blinde nieuwe camera's |
+|---|---|---|
+| Personenauto | 99% / 99% (981) | 99% / 100% (87) |
+| Bestelauto | 96% / 93% (192) | 91% / 97% (69) |
+| Vrachtwagen | 60% / 82% (15) | 88% / 75% (41) |
+| Trekker met oplegger | 96% / 91% (89) | 85% / 89% (40) |
+| Losse trekker | 1 van 1 | 57% / 80% (7) |
+| Auto met aanhanger | 33% / 75% (9) | 0 van 1 |
+| Bus | 1 van 1 | 94% / 94% (16) |
+| Fiets | 100% (10) | 87% / 97% (38) |
+| Brom-/snorfiets | 2 van 2 | 78% / 78% (9) |
+| Motor | 4 van 4 | 92% / 79% (12) |
+
+De lat van 98% per klasse is alleen voor Personenauto gehaald. De blinde nieuwe camera's zijn moeilijker dan
+de controlestukken: veel grijs 720p-beeld met lage bitrate en voertuigen recht van voren. Van de nieuwe
+uitsnedes is ruim de helft niet gelabeld omdat de klasse op het beeld niet met zekerheid te zien was; die
+voertuigen zitten niet in de meting, dus in de praktijk ligt het aandeel twijfel hoger. Soort vrachtwagen
+blijft het zwakke punt en staat bij twijfel op "lage zekerheid". Te weinig voorbeelden om te meten: Vrachtwagen
+met aanhanger (4), Gelede bus (8), Bakfiets (3), Brommobiel/driewieler (2), LZV (0). In de beelden rijden ook
+trams (Den Haag); daar is geen klasse voor.
+
+Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.

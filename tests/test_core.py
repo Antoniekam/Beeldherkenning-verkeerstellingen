@@ -434,3 +434,25 @@ def test_ruwe_data_alle_videos_in_een_bestand(tmp_path):
     assert video == ["cam1.mp4"] * 3 + ["cam2.mp4"] * 3
     text = export.export_raw_all([a, b], tmp_path / "alles.csv").read_text(encoding="utf-8-sig")
     assert text.count("\n") == 7
+
+
+def test_beeldlaag_gaat_voor_op_klassenlaag():
+    """Geeft het beeldmodel zelf kansen per klasse (bijgetrainde beeldlaag), dan bepalen die de klasse."""
+    import numpy as np
+    from verkeerstelling import categories as cat
+    from verkeerstelling.classifier import Classifier, K
+    clf = Classifier.__new__(Classifier)
+    clf.examples, clf.example_cat = np.zeros((0, 512), np.float32), np.zeros(0, int)
+    W = np.zeros((512, K), np.float32)
+    b = np.zeros(K, np.float32)
+    b[cat.FINE.index(cat.PERSONENAUTO)] = 5.0          # de klassenlaag zegt altijd personenauto
+    clf.head = (W, b)
+    emb = np.zeros((2, 512), np.float32)
+    fine = np.full((2, K), 0.01, np.float32)
+    fine[0, cat.FINE.index(cat.BESTEL)] = 0.9
+    fine[1, cat.FINE.index(cat.VRACHT)] = 0.9
+    votes = [{str(cat.COCO_CAR): 1.0}, {str(cat.COCO_TRUCK): 1.0}]
+    assert clf.classify(emb, votes)[0] == [cat.PERSONENAUTO, cat.PERSONENAUTO]
+    names, p = clf.classify(emb, votes, fine=fine)
+    assert names == [cat.BESTEL, cat.VRACHT]
+    assert np.allclose(p.sum(1), 1.0, atol=1e-4)

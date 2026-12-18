@@ -1,0 +1,27 @@
+# Bijgetrainde beeldlaag (december 2026)
+
+De klassenlaag (`verkeerstelling/klassen_model.npz`) is een lineaire laag op de vaste CLIP-vector. De beeldlaag
+gaat een stap verder: het laatste blok van het beeldmodel is bijgetraind op nagelopen uitsnedes, met een eigen
+klassenlaag erachter. De eerste elf blokken blijven gedeeld, dus de CLIP-vector zelf (nodig voor de
+beschrijvingen en de eigen voorbeelden van de gebruiker) verandert niet en de rekentijd nauwelijks.
+
+- Gewichten: `tools/meten/klassen/beeldlaag.npz` (float16). `tools/export_clip.py` bouwt ze in
+  `clip_vision.onnx` in als tweede uitvoer `klassen` (kans per klasse). De tool gebruikt die uitvoer als hij
+  er is (`Classifier.embed(..., with_classes=True)`); een ouder model zonder die uitvoer blijft werken.
+- Data: 3.943 uitsnedes van eerder (`../data.npz`) plus 2.572 nieuwe uit 331 stukken van 10 minuten uit het
+  eigen projectarchief (snelweg, op- en afritten, kruispunten, rotondes, fietspad; kleur 1080p/4K en grijs
+  720p; dag, spits, schemer, donker). De uitsnedes en labels staan niet in deze repository.
+- Verdeling: de oude controlestukken en een kwart van de nieuwe camera's (hele camera's) doen niet mee met
+  trainen en dienen alleen voor de meting.
+
+Werkwijze (scripts in deze map, paden staan bovenin elk script en horen bij de werkmap van de trainsessie):
+
+1. `mine3.py` haalt per stuk uitsnedes uit de sleutelbeelden (1 beeld per 5 s, YOLOX-s).
+2. `embed3.py` filtert stilstaande detecties, rekent de CLIP-vector uit en sorteert voor met het huidige model.
+3. `sheet3.py` / `sheetmix.py` maken genummerde contactvellen; `setlab3.py` legt de labels per vel vast.
+   Alleen duidelijke gevallen krijgen een klasse, de rest telt niet mee.
+4. `train3.py` traint de lineaire laag (startpunt), `ft3.py cache` en `ft3.py train 6` trainen het laatste blok.
+5. `pt2npz.py` zet de uitkomst om naar `beeldlaag.npz`; `evalonnx.py` meet het geëxporteerde model met de
+   echte `Classifier`.
+
+Uitkomst: zie `docs/klassen.md`, "Bijgetrainde beeldlaag".
