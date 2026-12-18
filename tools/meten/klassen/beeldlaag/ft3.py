@@ -10,6 +10,8 @@ from verkeerstelling.classifier import prepare
 W = '/home/user/work'; C = W + '/ftcache'; NB = 11  # aantal bevroren blokken
 torch.set_num_threads(int(os.environ.get('THREADS', '4')))
 
+SPOOR = os.environ.get('SPOOR', '0') == '1'   # ook de uitsnedes uit het spoor van gelabelde voertuigen (vote1.py) als training
+
 def items():
     d = np.load('/home/user/beeldherkenning-verkeerstellingen/tools/meten/klassen/data.npz')
     out = []
@@ -25,7 +27,14 @@ def items():
         if clip in UIT: continue
         for r in json.load(open(f)):
             v = L.get(clip + '/' + r['f'])
-            if v: out.append(dict(path=f'{W}/mined/{clip}/crops/{r["f"]}', y=cat.FINE.index(v), src='nieuw', cam=R.camkey(clip), cls=r['cls']))
+            if v:
+                out.append(dict(path=f'{W}/mined/{clip}/crops/{r["f"]}', y=cat.FINE.index(v), src='nieuw', cam=R.camkey(clip), cls=r['cls']))
+                d = f'{W}/vote/{clip}/{r["f"][:-4]}'
+                if SPOOR and not R.blind(R.camkey(clip)) and os.path.exists(d + '/emb.npz') and len(np.load(d + '/emb.npz')['cos']) and np.load(d + '/emb.npz')['cos'].max() >= 0.92:
+                    for c in json.load(open(d + '/info.json'))['crops']:
+                        b = c['box']
+                        if (b[2] - b[0]) * (b[3] - b[1]) >= 3000:
+                            out.append(dict(path=f'{d}/{c["f"]}', y=cat.FINE.index(v), src='nieuw', cam=R.camkey(clip), cls=r['cls'], spoor=True))
     return out
 
 def model():

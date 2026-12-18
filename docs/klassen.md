@@ -229,4 +229,58 @@ blijft het zwakke punt en staat bij twijfel op "lage zekerheid". Te weinig voorb
 met aanhanger (4), Gelede bus (8), Bakfiets (3), Brommobiel/driewieler (2), LZV (0). In de beelden rijden ook
 trams (Den Haag); daar is geen klasse voor.
 
+## Tweede trainronde en stemmen over meerdere uitsnedes (18 december 2026, na 1.3.0)
+
+Na 1.3.0 zijn 124 extra stukken van 10 minuten uit het projectarchief gehaald (stedelijke kruispunten met
+fietsers, scooters en bussen, op- en afritten, N-wegen), en zijn in alle 455 stukken extra uitsnedes
+nagelopen: 9.400 bekeken, 4.279 met een klasse. De beeldlaag is opnieuw getraind op 6.095 uitsnedes.
+De blinde meetset is gegroeid van 326 naar 705 voertuigen (64 camera's die niet in de training zitten).
+
+| Meetset | Voertuigen | 1.3.0 | Nieuw model | Zelfde groep (was) |
+|---|---|---|---|---|
+| Oude controlestukken | 1.308 | 97,2% | 97,0% | 99,8% (99,7%) |
+| Blinde nieuwe camera's | 705 | 87,0% | 92,9% | 96,7% (94,6%) |
+
+Per klasse op de blinde camera's (herkend / zuiver, tussen haakjes het aantal):
+
+| Klasse | 1.3.0 | Nieuw model |
+|---|---|---|
+| Personenauto (97) | 96% / 100% | 98% / 99% |
+| Bestelauto (99) | 77% / 93% | 89% / 95% |
+| Vrachtwagen (131) | 86% / 82% | 95% / 89% |
+| Trekker met oplegger (131) | 93% / 80% | 95% / 95% |
+| Losse trekker (12) | 42% / 83% | 67% / 89% |
+| Vrachtwagen met aanhanger (8) | 12% / 100% | 75% / 86% |
+| Auto met aanhanger (4) | 75% / 50% | 75% / 60% |
+| Bus (40) | 95% / 88% | 98% / 93% |
+| Landbouw-/werkvoertuig (6) | 83% / 71% | 83% / 100% |
+| Voetganger (42) | 100% / 93% | 100% / 93% |
+| Fiets (74) | 92% / 99% | 92% / 99% |
+| Bakfiets (6) | 83% / 100% | 83% / 100% |
+| Brom-/snorfiets (28) | 82% / 74% | 93% / 79% |
+| Motor (21) | 90% / 76% | 95% / 91% |
+| Brommobiel/driewieler (5) | 0% | 20% / 100% |
+
+Bij 20% van de blinde voertuigen geeft het model twijfel aan (kans onder 0,7); zonder twijfel is 16 van de
+564 fout (2,8%). De lat van 98% per klasse is nog steeds alleen voor Personenauto (herkend)
+gehaald. Scootmobielen worden nog als scooter gezien (10 trainvoorbeelden). Gelede bus (9 voorbeelden in
+totaal), LZV (0) en Brommobiel blijven te zeldzaam. Trams worden vaak als Bus gezien; er is geen klasse voor.
+
+### Stemmen over meerdere uitsnedes
+
+De verwerking bewaart per voertuig naast de scherpste uitsnede nu tot vier extra uitsnedes (`EXTRA_CROPS`
+in `pipeline.py`) en middelt de kansen van de beeldlaag daarover. Gemeten op 305 blinde voertuigen waarvan
+het hele spoor is teruggezocht (`vote1.py`, `vemb.py`, `vote2.py`), met het model van de eerste extra ronde:
+
+| Werkwijze | Juiste klasse | Fout zonder twijfel |
+|---|---|---|
+| Alleen de scherpste uitsnede (zoals 1.3.0) | 86,6% | 12 |
+| Scherpste plus vier extra (ingebouwd) | 88,9% | 7 |
+| Alle uitsnedes van het spoor | 89,2% | |
+
+De winst zit vooral bij ongelede vrachtwagens: de scherpste (grootste) uitsnede is vaak recht van voren,
+terwijl een eerdere uitsnede de zijkant laat zien. Het kost ongeveer 0,09 s extra rekentijd per extra
+uitsnede zonder videokaart. Ook geprobeerd: de uitsnedes uit het spoor als extra trainvoorbeelden gebruiken
+(3.400 extra); dat gaf geen winst (blind 89,0% tegen 91,0%) en is niet overgenomen.
+
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.

@@ -456,3 +456,34 @@ def test_beeldlaag_gaat_voor_op_klassenlaag():
     names, p = clf.classify(emb, votes, fine=fine)
     assert names == [cat.BESTEL, cat.VRACHT]
     assert np.allclose(p.sum(1), 1.0, atol=1e-4)
+
+
+def test_stemmen_over_meerdere_uitsnedes(tmp_path):
+    """De klasse volgt uit het gemiddelde over de uitsnedes van één voertuig, niet alleen uit de scherpste."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.classifier import Classifier, K
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "v.mp4"))
+    (p.folder / "crops").mkdir(parents=True)
+    # De scherpste uitsnede (donker) lijkt een oplegger, de twee andere (licht) tonen een ongelede vrachtwagen.
+    for name, grey in (("a", 20), ("a_x1", 200), ("a_x2", 200), ("b", 20)):
+        cv2.imwrite(str(p.folder / "crops" / f"{name}.jpg"), np.full((40, 80, 3), grey, np.uint8))
+
+    def ev(i, crop, extra):
+        return Event(id=i, track_id=i, frame=1, time_s=0.0, stream="A", category_auto="", category="", confidence=0.0,
+                     doubt=False, crop=crop, crops_extra=extra, votes={str(cat.COCO_TRUCK): 1.0})
+    p.events = [ev(1, "crops/a.jpg", ["crops/a_x1.jpg", "crops/a_x2.jpg", "crops/weg.jpg"]), ev(2, "crops/b.jpg", [])]
+
+    clf = Classifier.__new__(Classifier)
+    clf.examples, clf.example_cat, clf.head = np.zeros((0, 512), np.float32), np.zeros(0, int), None
+
+    def embed(crops, with_classes=False):
+        fine = np.full((len(crops), K), 0.01, np.float32)
+        for i, c in enumerate(crops):
+            fine[i, cat.FINE.index(cat.OPLEGGER if c.mean() < 100 else cat.VRACHT)] = 0.8
+        return np.zeros((len(crops), 512), np.float32), fine
+    clf.embed = embed
+    pipeline.categorize(p, clf)
+    assert [e.category for e in p.events] == [cat.VRACHT, cat.OPLEGGER]
+    assert np.load(p.folder / "embeddings.npy").shape == (2, 512)      # één vector per telling, zoals voorheen

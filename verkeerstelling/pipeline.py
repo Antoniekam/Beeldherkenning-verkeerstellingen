@@ -68,6 +68,22 @@ def best_crop(frame, box, pad: float = 0.08):
     return frame[y1:y2, x1:x2].copy()
 
 
+EXTRA_CROPS = 4        # naast de scherpste uitsnede: zoveel uitsnedes van andere momenten stemmen mee over de klasse
+EXTRA_MIN_Q = 0.25     # een extra uitsnede telt alleen mee als hij minstens zo scherp is (deel van de scherpste)
+
+
+def save_extra(folder, main: str, own: list) -> list:
+    """Bewaart de uitsnedes van andere seconden van hetzelfde voertuig (own: scherpste eerst)."""
+    names = []
+    for k, (q, _, img) in enumerate(own[1:1 + EXTRA_CROPS], 1):
+        if q < EXTRA_MIN_Q * own[0][0]:
+            break
+        name = f"{main[:-4]}_x{k}.jpg"
+        cv2.imwrite(str(folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        names.append(name)
+    return names
+
+
 def categorize(project: Project, classifier, on_progress=None):
     """Bepaalt met het categoriemodel de categorie en de zekerheid van elke telling."""
     from . import training
@@ -87,6 +103,15 @@ def categorize(project: Project, classifier, on_progress=None):
     emb = np.concatenate(embs)
     exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
     fine = np.concatenate(fines) if all(f is not None for f in fines) else None
+    if fine is not None:
+        # Stemmen: de kansen van de beeldlaag middelen over de uitsnedes van hetzelfde voertuig. Eén onscherp of
+        # ongelukkig moment geeft dan niet de doorslag (gemeten, zie docs/klassen.md).
+        for i, e in enumerate(events):
+            extra = [cv2.imread(str(project.folder / x)) for x in e.crops_extra]
+            extra = [x for x in extra if x is not None]
+            if extra:
+                _, fx = classifier.embed(extra, with_classes=True)
+                fine[i] = (fine[i] + fx.sum(0)) / (1 + len(extra))
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude, fine=fine)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
@@ -249,11 +274,11 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
 
     def attach(ev, n, crops):
         # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
-        own = [c for c in crops if ev.frame_start <= c[1] <= ev.frame_end]
+        own = sorted((c for c in crops if ev.frame_start <= c[1] <= ev.frame_end), key=lambda c: -c[0])
         if own:
             ev.crop = f"crops/t{ev.track_id:06d}_{n}.jpg"
-            cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
-                        [cv2.IMWRITE_JPEG_QUALITY, 92])
+            cv2.imwrite(str(project.folder / ev.crop), own[0][2], [cv2.IMWRITE_JPEG_QUALITY, 92])
+            ev.crops_extra = save_extra(project.folder, ev.crop, own)
         project.events.append(ev)
 
     def close(track):
@@ -262,10 +287,11 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
             # Het spoor wacht bij de teller; bewaar alleen de scherpste uitsnede, op schijf.
             counter.finish(track, fps)
             if crops and track.hits >= 3:
-                q, f, img = max(crops.values(), key=lambda c: c[0])
+                own = sorted(crops.values(), key=lambda c: -c[0])
+                q, f, img = own[0]
                 name = f"crops/t{track.id:06d}_0.jpg"
                 cv2.imwrite(str(project.folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
-                kept[track.id] = (q, f, name)
+                kept[track.id] = (q, f, name, save_extra(project.folder, name, own))
             return
         for n, ev in enumerate(counter.finish(track, fps)):
             ev.snapshot = pending.pop((track.id, ev.frame), "")
@@ -285,10 +311,11 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
             ev.snapshot = min(snaps)[1] if snaps else ""
             own = [kept[i] for i in ids if i in kept]
             if own:
-                ev.crop = max(own, key=lambda c: c[0])[2]
+                _, _, ev.crop, ev.crops_extra = max(own, key=lambda c: c[0])
             project.events.append(ev)
         if final:
             used = {e.snapshot for e in project.events} | {e.crop for e in project.events}
+            used |= {x for e in project.events for x in e.crops_extra}
             for f in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
                 if f"{f.parent.name}/{f.name}" not in used:
                     f.unlink()
