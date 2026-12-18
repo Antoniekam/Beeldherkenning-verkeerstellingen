@@ -69,10 +69,114 @@ oplegger verdwijnt; de bestemming (W) is geschat en op beeld niet te controleren
   tegen een onafhankelijke handtelling gemeten (fragment s28).
 - Bijna al het verkeer rijdt ZO → NW. De andere bewegingen zijn 2 tot 12 voertuigen per fragment: daarmee is 98%
   per beweging niet statistisch aan te tonen. Daarvoor zijn langere of drukkere beelden nodig.
-- Rotondes zijn niet gemeten.
+- Rotondes: zie hieronder; daar is 98% nog niet gehaald.
 
 ## Voorwaarden voor de lijnen
 
 - Elke plek waar verkeer het kruispunt op of af rijdt heeft een armlijn nodig.
 - Lijnen van armen die naast elkaar liggen sluiten op elkaar aan; door een gat kan een voertuig ongezien afslaan.
 - Een weg die vlak langs een armlijn loopt maar niet bij het kruispunt hoort, kan valse tellingen geven.
+
+## Rotondes (18 december 2026)
+
+Beelden: rotonde Best (camera 120, 1080p kleur, lage bitrate, kijkt vanaf de zuidelijke toeloop; drie armen W, Z, O)
+en rotonde Heerlen D (camera 4, 720p zwart-wit). Lijnen staan in `kbasis.py`.
+
+| fragment | rol | geteld | per armlijn gelijk aan gewone telling | begin of eind geschat | oordeel |
+|---|---|---|---|---|---|
+| rbe (26 nov 15:00, 5 min) | ontwikkelen | 78 | W 65/67, Z 61/62, O 16/16 | 13 | n.v.t. |
+| rbd (26 nov 14:30, 5 min) | blind, daarna hersteld | 83 | W 68/69, Z 67/67, O 15/15 | 21 | ca. 76 echte bewegingen, dus ca. 7 te veel |
+| rbf (26 nov 14:00, 10 min) | blind | 155 | W 128/133, Z 122/122, O 25/25 | 37 | ca. 140 echte bewegingen, dus ca. 15 te veel |
+| rbg (28 nov 13:00, 10 min, zon) | blind | 174 | W 153/171, Z 132/135, O 34/34 | 34 | ca. 170 echte bewegingen, dus ca. 4 te veel |
+| hla (Heerlen, 5 min) | blind | 180 | n.v.t. | 94 | noordarm niet in beeld |
+
+Wat de nakijkbladen laten zien:
+
+- Bewegingen die van armlijn tot armlijn zijn gevolgd (ruim drie kwart op Best) hadden op de nagekeken bladen
+  steeds de juiste herkomst en bestemming.
+- De fouten zitten in de halve ritten. Een voertuig dat achter het middeneiland langs rijdt raakt zijn kader
+  kwijt; het vervolg krijgt een nieuw kader, soms pas vlak voor de armlijn, soms als tweede kader op hetzelfde
+  voertuig dat daarna op een geparkeerde auto in de zijstraat blijft hangen. Dat geeft dubbeltellingen met een
+  geschatte herkomst. Na de blinde meting op rbf is een deel hiervan hersteld (155 -> 151); niet opnieuw blind gemeten.
+- Fietsers op het fietspad langs de rotonde kruisen maar één armlijn en krijgen een geschatte bestemming.
+- Heerlen: ritten over de verre kant van de rotonde worden goed aaneengeknoopt, maar de noordarm ligt achter de
+  beplanting van het middeneiland. Verkeer van en naar die arm krijgt een geschat eind (W -> N wordt 'W -> O?').
+  Met één camera is die rotonde niet te meten.
+
+Na de blinde metingen hersteld (en dus niet meer blind): een tweede kader op een al gevolgd voertuig bij de armlijn
+vervalt, ook als het hoofdspoor pas later afloopt (een rit wacht op een lopend spoor dat op hetzelfde voertuig
+ligt). Daarmee: rbf 147 (was 155), rbg 170 (was 174), rbd 82, rbe 76. Van de overgebleven tellingen met een geschat
+begin of eind (rbf 29, rbg 30) is ruim een derde fietser of voetganger op het fietspad.
+
+Het aantal 'echte bewegingen' is afgeleid uit de lijnkruisingen van de gewone telling (elk voertuig kruist twee
+armlijnen); een onafhankelijke handtelling per beweging is voor de rotonde nog niet gemaakt.
+
+Conclusie: op de rotonde is 98% per beweging nog niet aangetoond. Nodig: een standpunt waarbij alle armen en de
+hele rijbaan rond het eiland in beeld zijn (hoger, of twee camera's), of het volgen achter het eiland verder
+verbeteren. Camera 28 (kruispunt) is na deze wijzigingen ongewijzigd: k28c 109, k28d 121 tellingen.
+
+### Blinde meting met nakijken per beweging: rbh (Best, 25 nov 12:00-12:05, bewolkt)
+
+Stuk niet gebruikt voor ontwikkelen. De tool telde 68 bewegingen; alle 68 zijn op de nakijkbladen bekeken.
+
+| | aantal |
+|---|---|
+| geteld door de tool | 68 |
+| van armlijn tot armlijn gevolgd (geen twijfelvlag) | 53, op beeld alle 53 juiste herkomst en bestemming |
+| begin of eind geschat (door de tool gemarkeerd) | 15 |
+| waarvan fietser/voetganger op het fietspad (kruist één lijn) | 4 |
+| waarvan echt voertuig, geschatte kant niet na te gaan (2 reden al bij het begin van het stuk) | 6 |
+| waarvan vals of dubbel | 5 |
+| gemist (lijnkruising zonder beweging) | 0 tot 2 (niet zeker vast te stellen) |
+
+De 5 valse of dubbele: 2 keer een kader dat na een paar beelden zonder waarneming naar een bord in de zijstraat
+versprong (de rechte lijn ertussen kruiste de W-lijn), 1 tweede kader op hetzelfde voertuig in de W-straat, 1
+waarschijnlijk tweede helft van een al getelde auto, en 1 bestelbus die de rotonde rond reed (W terug naar W) en
+als twee bewegingen is geteld.
+
+Echte bewegingen dus ongeveer 63 tot 65; de tool zat blind 5 te hoog (ca. 8%). Geen enkele fout zat in een
+beweging zonder twijfelvlag. Na de meting hersteld: een spoor wordt geknipt waar het kader na een gat op iets
+stilstaands terechtkomt (`_split`). Daarmee telt de tool op dit stuk 66 (de twee versprongen kaders zijn weg);
+niet opnieuw blind gemeten. Camera 28 ongewijzigd (108 en 121).
+
+Stand rotonde Best: van elke 100 getelde bewegingen zijn er ruim 80 volledig gevolgd en juist; de rest is
+gemarkeerd als geschat en bevat de fouten. 98% per beweging is hier dus nog niet gehaald.
+
+### Tweede blinde meting met nakijken: rbi (Best, 25 nov 12:05-12:10)
+
+Gemeten na het herstel uit rbh. De tool telde 89 bewegingen; de eerste 80 zijn op de nakijkbladen bekeken.
+
+| | aantal (van de 80 bekeken) |
+|---|---|
+| zonder geschat begin of eind | 67, op beeld alle juist |
+| fietser of scooter op het fietspad, geschat | 3 |
+| echt voertuig, geschatte kant niet na te gaan | 2 |
+| vals: kader op een geparkeerde auto bij de W-arm (of de O-arm) dat één lijn kruist | 8 |
+
+Blind dus ongeveer 10% te veel, weer uitsluitend in gemarkeerde bewegingen. Gemist: geen gevonden (lijnkruisingen
+Z 70/70, O 14/16 waarvan 1 vals, W niet bruikbaar door de geparkeerde auto's op de lijn).
+
+Na de meting hersteld: een halve rit die 6 s of langer duurde en voor 70% stilstond telt niet (`_mostly_parked`).
+Daarmee rbi 85 (5 van de valse weg, 3 à 4 over), rbh 65, rbf 146, rbg 169; camera 28 ongewijzigd. Niet opnieuw
+blind gemeten: daarvoor is een nieuw stuk nodig.
+
+Les voor het instellen: een armlijn in een straat met geparkeerde auto's vlak langs de rijbaan geeft valse halve
+tellingen. Leg de lijn waar geen geparkeerde auto's binnen een autolengte staan, of kies een standpunt dat de arm
+van dichterbij ziet.
+
+### Derde blinde meting: rbj (Best, 27 nov 11:00-11:05, zon)
+
+Gemeten na al het herstel hierboven. De tool telde 75 bewegingen (69 motorvoertuigen, 6 fietsers/voetgangers).
+
+| | aantal |
+|---|---|
+| zonder geschat begin of eind | 63; 20 op beeld bekeken, alle juist |
+| motorvoertuig met geschatte kant | 7: 2 reden al bij het begin van het stuk, 5 echte voertuigen waarvan één kant niet is gezien |
+| fietser/voetganger met geschatte kant | 5, waarvan 1 fietser dubbel |
+| vals of dubbel motorvoertuig | geen gevonden |
+| lijnkruising van de gewone telling zonder beweging | 3 (W, O en Z elk 1): mogelijk gemist, niet zeker vast te stellen |
+
+Per armlijn: W 63 van 67 gelijk aan de gewone telling, Z 59 van 60, O 18 van 20. Dit is de eerste blinde meting op de
+rotonde zonder aangetoonde valse of dubbele motorvoertuigen. Open blijft: de 3 mogelijke missers (hooguit 4%) en de 5
+voertuigen met een geschatte herkomst of bestemming (7%). Daarmee is 98% per beweging nog niet bewezen, maar de
+grote foutenbron (geparkeerde auto's bij de W-arm, kaders rond het middeneiland) is weg.

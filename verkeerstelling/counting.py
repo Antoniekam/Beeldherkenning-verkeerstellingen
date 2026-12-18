@@ -240,6 +240,8 @@ class Counter:
 
     SETTLE_S = 12.0       # kruispunt: zo lang na het eind van een rit wachten op een vervolgspoor
 
+    SHADOW_WAIT_S = 60.0   # langer wacht een rit niet op een lopend spoor dat op hetzelfde voertuig lag
+
     def settle(self, frame_idx: int, fps: float, active=(), final: bool = False) -> list[Event]:
         """Kruispunt: maakt de tellingen van ritten die af zijn. `active`: de sporen die nog lopen (een rit kan
         daar nog op aansluiten). Met final=True wordt alles afgerond (einde van de video)."""
@@ -250,6 +252,14 @@ class Counter:
         rides = self.turns.rides(self._waiting + live, fps)
         hold = frame_idx - self.SETTLE_S * fps
         ready = [r for r in rides if final or (r.end < hold and not live_ids.intersection(r.ids))]
+        if not final and ready:
+            # Een rit wacht nog even als een ander, nog lopend spoor op hetzelfde voertuig ligt (tweede kader): pas
+            # als dat spoor af is, is te zien dat de korte rit daar een schaduw van was.
+            ready_ids = {id(r) for r in ready}
+            busy = [r for r in rides if id(r) not in ready_ids]
+            limit = frame_idx - self.SHADOW_WAIT_S * fps
+            ready = [r for r in ready if r.end < limit
+                     or not any(kruispunt.same_vehicle(r.history, b.history) for b in busy if b.start <= r.end)]
         gone = {i for r in ready for i in r.ids}
         self._waiting = [t for t in self._waiting if t.id not in gone]
         events = []
