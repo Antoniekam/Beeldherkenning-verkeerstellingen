@@ -78,6 +78,7 @@ class Event:
     frame_start: int = 0
     frame_end: int = 0
     crop: str = ""                # scherpste uitsnede, invoer voor het categoriemodel
+    crops_extra: list = field(default_factory=list)   # uitsnedes van andere momenten; het categoriemodel stemt erover mee
     votes: dict = field(default_factory=dict)   # klasse van het detectiemodel -> gewicht
     speed: float | None = None    # snelheid in kaderhoogtes per seconde (onderscheidt voetganger/fiets/brommer)
     kmh: float | None = None      # gemeten snelheid in km/h (alleen met snelheidsijking, zie snelheid.py)
