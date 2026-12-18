@@ -505,6 +505,15 @@ class Junction:
                 n += 1
                 at_line = abs(o[0] - cross_frame) <= self.fps
                 near += at_line
+                if o[0] <= part[0][0] + 2 and cross_frame - part[0][0] <= 0.4 * self.fps:
+                    # Dit kader ontstond óp het gevolgde voertuig, vlak voor de armlijn: het oude kader liet het
+                    # voertuig daar los (schoof door naar een geparkeerde auto) en het model begon een nieuw.
+                    iw0 = min(o[1][2], b[2]) - max(o[1][0], b[0])
+                    ih0 = min(o[1][3], b[3]) - max(o[1][1], b[1])
+                    least = min((o[1][2] - o[1][0]) * (o[1][3] - o[1][1]), (b[2] - b[0]) * (b[3] - b[1]))
+                    if iw0 > 0 and ih0 > 0 and iw0 * ih0 >= 0.5 * least \
+                            and m.history[0][0] - self.fps <= cross_frame <= m.history[-1][0] + self.fps:
+                        return True
                 a = o[1]
                 iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
                 area_a, area_b = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
