@@ -25,3 +25,10 @@ Werkwijze (scripts in deze map, paden staan bovenin elk script en horen bij de w
    echte `Classifier`.
 
 Uitkomst: zie `docs/klassen.md`, "Bijgetrainde beeldlaag".
+
+Tweede ronde (na 1.3.0): `embed5.py` doet stap 2 in één keer met het nieuwe model (ook `sel4.json` voor
+`sheet4.py`), `pred4.py` sorteert bestaande stukken opnieuw voor, `sheet4.py` maakt vellen van nog niet
+beoordeelde uitsnedes per voorspelde klasse. `vote1.py` zoekt rond een gelabelde uitsnede het spoor van het
+voertuig terug, `vemb.py` controleert dat het spoor hetzelfde voertuig volgt, `vote2.py` vergelijkt één
+uitsnede met stemmen. De tussenuitkomsten van `ft3.py cache` nemen 0,6 MB per uitsnede in; reken op 2x de
+omvang aan vrije schijfruimte.

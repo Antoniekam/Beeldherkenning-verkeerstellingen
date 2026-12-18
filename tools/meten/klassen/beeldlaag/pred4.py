@@ -3,7 +3,7 @@ import sys, os, json, glob, numpy as np, cv2
 sys.path.insert(0, '/home/user/beeldherkenning-verkeerstellingen')
 from verkeerstelling.classifier import Classifier
 from verkeerstelling import categories as cat
-W = '/home/user/work'; clf = Classifier(W + '/onnx_ci/clip_vision.onnx'); L = json.load(open(W + '/labels3.json'))
+W = '/home/user/work'; clf = Classifier(W + '/onnx_v2/clip_vision.onnx'); L = json.load(open(W + '/labels3.json'))
 for f in sorted(glob.glob(W + '/mined/*/sel.json')):
     d = os.path.dirname(f); clip = os.path.basename(d)
     if os.path.exists(d + '/sel4.json'): continue
