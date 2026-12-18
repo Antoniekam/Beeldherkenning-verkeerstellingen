@@ -52,6 +52,9 @@ class Classifier:
     def __init__(self, model_path: str | None = None, progress=None):
         path = Path(model_path) if model_path else ensure_file("clip_vision.onnx", CLIP_URL, progress)
         self.session, self.provider = create_session(path)
+        # Nieuwere beeldmodellen geven naast de vector ook de kans per klasse (bijgetrainde beeldlaag).
+        outs = self.session.get_outputs()
+        self.has_fine = len(outs) > 1 and outs[1].name == "klassen" and outs[1].shape[-1] == K
         t = np.load(Path(__file__).with_name("clip_text.npz"), allow_pickle=False)
         self.text = t["emb"]                                  # (P, 512) per beschrijving
         self.scale = float(t["scale"])
@@ -67,12 +70,20 @@ class Classifier:
         self.examples = np.zeros((0, 512), np.float32)        # beoordeelde voorbeelden van de gebruiker
         self.example_cat = np.zeros(0, int)
 
-    def embed(self, crops: list[np.ndarray]) -> np.ndarray:
-        out = []
+    def embed(self, crops: list[np.ndarray], with_classes: bool = False):
+        """Vector per uitsnede. Met with_classes=True ook de kans per klasse volgens de bijgetrainde beeldlaag
+        (N, 17), of None als het beeldmodel die laag niet heeft (model van voor versie 1.3)."""
+        out, fine = [], []
         for i in range(0, len(crops), 16):
             batch = np.stack([prepare(c) for c in crops[i:i + 16]])
-            out.append(self.session.run(None, {"image": batch})[0])
-        return np.concatenate(out) if out else np.zeros((0, 512), np.float32)
+            res = self.session.run(None, {"image": batch})
+            out.append(res[0])
+            if self.has_fine:
+                fine.append(res[1])
+        emb = np.concatenate(out) if out else np.zeros((0, 512), np.float32)
+        if not with_classes:
+            return emb
+        return emb, (np.concatenate(fine).astype(np.float32) if fine else None)
 
     def set_examples(self, emb: np.ndarray, labels: list[str]):
         # Alleen voorbeelden met een fijne klasse tellen mee. Voorbeelden uit versie 1.x met een grove naam
@@ -131,9 +142,14 @@ class Classifier:
             return {cat.VOETGANGER: 0.1}
         return {}
 
-    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None, exclude=()):
-        """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel."""
-        p = self.trained(emb) if self.head is not None else self.zero_shot(emb)
+    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None, exclude=(),
+                 fine: np.ndarray | None = None):
+        """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel.
+        `fine` is de kans per klasse van de bijgetrainde beeldlaag (zie embed); die gaat voor op de klassenlaag."""
+        if fine is not None:
+            p = fine.astype(np.float32).copy()
+        else:
+            p = self.trained(emb) if self.head is not None else self.zero_shot(emb)
         pk, w = self.from_examples(emb)
         p = (1 - w[:, None]) * p + w[:, None] * pk
         for i, votes in enumerate(coco_votes):

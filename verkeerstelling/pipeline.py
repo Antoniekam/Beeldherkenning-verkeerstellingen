@@ -74,17 +74,20 @@ def categorize(project: Project, classifier, on_progress=None):
     emb_ex, labels = training.load_examples()
     classifier.set_examples(emb_ex, labels)
     events = [e for e in project.events if e.crop and (project.folder / e.crop).exists()]
-    embs = []
+    embs, fines = [], []
     for i in range(0, len(events), 16):
         crops = [cv2.imread(str(project.folder / e.crop)) for e in events[i:i + 16]]
-        embs.append(classifier.embed(crops))
+        e_, f_ = classifier.embed(crops, with_classes=True)
+        embs.append(e_)
+        fines.append(f_)
         if on_progress:
             on_progress(Progress(i, len(events), 0.0, len(project.events), phase="categorie"))
     if not events:
         return
     emb = np.concatenate(embs)
     exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
-    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
+    fine = np.concatenate(fines) if all(f is not None for f in fines) else None
+    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude, fine=fine)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
