@@ -443,6 +443,10 @@ class Junction:
                         break
                     if len(g) == 1 and not self.inward(b[1], b[2]):
                         continue        # bleef op de lijn hangen en kruiste hem nog eens naar buiten: zelfde vertrek
+                    if len(g) == 1 and self.inward(b[1], b[2]):
+                        # Na het vertrek bleef het kader in de straat hangen (geparkeerde auto) en schoof later
+                        # over dezelfde lijn terug, zonder daarna een andere arm te bereiken: geen nieuw voertuig.
+                        continue
                 kept.append(g)
             groups = kept
             for gi, g in enumerate(groups):
