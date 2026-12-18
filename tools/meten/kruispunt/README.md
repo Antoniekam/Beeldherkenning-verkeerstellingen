@@ -69,10 +69,39 @@ oplegger verdwijnt; de bestemming (W) is geschat en op beeld niet te controleren
   tegen een onafhankelijke handtelling gemeten (fragment s28).
 - Bijna al het verkeer rijdt ZO → NW. De andere bewegingen zijn 2 tot 12 voertuigen per fragment: daarmee is 98%
   per beweging niet statistisch aan te tonen. Daarvoor zijn langere of drukkere beelden nodig.
-- Rotondes zijn niet gemeten.
+- Rotondes: zie hieronder; daar is 98% nog niet gehaald.
 
 ## Voorwaarden voor de lijnen
 
 - Elke plek waar verkeer het kruispunt op of af rijdt heeft een armlijn nodig.
 - Lijnen van armen die naast elkaar liggen sluiten op elkaar aan; door een gat kan een voertuig ongezien afslaan.
 - Een weg die vlak langs een armlijn loopt maar niet bij het kruispunt hoort, kan valse tellingen geven.
+
+## Rotondes (18 december 2026)
+
+Beelden: rotonde Best (camera 120, 1080p kleur, lage bitrate, kijkt vanaf de zuidelijke toeloop; drie armen W, Z, O)
+en rotonde Heerlen D (camera 4, 720p zwart-wit). Lijnen staan in `kbasis.py`.
+
+| fragment | rol | geteld | per armlijn gelijk aan gewone telling | begin of eind geschat | oordeel |
+|---|---|---|---|---|---|
+| rbe (26 nov 15:00, 5 min) | ontwikkelen | 78 | W 65/67, Z 61/62, O 16/16 | 13 | n.v.t. |
+| rbd (26 nov 14:30, 5 min) | blind, daarna hersteld | 83 | W 68/69, Z 67/67, O 15/15 | 21 | ca. 76 echte bewegingen, dus ca. 7 te veel |
+| rbf (26 nov 14:00, 10 min) | blind | 155 | W 128/133, Z 122/122, O 25/25 | 37 | ca. 140 echte bewegingen, dus ca. 15 te veel |
+| hla (Heerlen, 5 min) | blind | 180 | n.v.t. | 94 | noordarm niet in beeld |
+
+Wat de nakijkbladen laten zien:
+
+- Bewegingen die van armlijn tot armlijn zijn gevolgd (ruim drie kwart op Best) hadden op de nagekeken bladen
+  steeds de juiste herkomst en bestemming.
+- De fouten zitten in de halve ritten. Een voertuig dat achter het middeneiland langs rijdt raakt zijn kader
+  kwijt; het vervolg krijgt een nieuw kader, soms pas vlak voor de armlijn, soms als tweede kader op hetzelfde
+  voertuig dat daarna op een geparkeerde auto in de zijstraat blijft hangen. Dat geeft dubbeltellingen met een
+  geschatte herkomst. Na de blinde meting op rbf is een deel hiervan hersteld (155 -> 151); niet opnieuw blind gemeten.
+- Fietsers op het fietspad langs de rotonde kruisen maar één armlijn en krijgen een geschatte bestemming.
+- Heerlen: ritten over de verre kant van de rotonde worden goed aaneengeknoopt, maar de noordarm ligt achter de
+  beplanting van het middeneiland. Verkeer van en naar die arm krijgt een geschat eind (W -> N wordt 'W -> O?').
+  Met één camera is die rotonde niet te meten.
+
+Conclusie: op de rotonde is 98% per beweging nog niet aangetoond. Nodig: een standpunt waarbij alle armen en de
+hele rijbaan rond het eiland in beeld zijn (hoger, of twee camera's), of het volgen achter het eiland verder
+verbeteren. Camera 28 (kruispunt) is na deze wijzigingen ongewijzigd: k28c 109, k28d 121 tellingen.
