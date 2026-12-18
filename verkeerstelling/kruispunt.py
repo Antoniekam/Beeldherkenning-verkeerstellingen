@@ -126,6 +126,22 @@ def _motion(history, fps: float, tail: bool):
     return at, v, float(np.median([_size(o[1]) for o in h]))
 
 
+def same_vehicle(a_hist, b_hist) -> bool:
+    """Lagen deze twee sporen, zolang ze samen liepen, op hetzelfde voertuig (het ene kader in het andere)?"""
+    boxes = {o[0]: o[1] for o in a_hist}
+    n = inside = 0
+    for o in b_hist:
+        a = boxes.get(o[0])
+        if a is None:
+            continue
+        b = o[1]
+        n += 1
+        iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+        small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+        inside += iw > 0 and ih > 0 and iw * ih >= 0.5 * small
+    return n >= 3 and inside >= 0.7 * n
+
+
 class Stitcher:
     """Knoopt sporen aan elkaar. `gap_s`: langste onderbreking die nog wordt overbrugd."""
 
@@ -497,7 +513,7 @@ class Junction:
             if (m.origin if entering else m.destination) != arm or m.last[0] < part[0][0] - 2 * self.fps \
                     or m.history[0][0] > part[-1][0]:
                 continue
-            inside = n = near = near_in = 0
+            inside = n = near = near_in = same = 0
             for o in m.history:
                 b = boxes.get(o[0])
                 if b is None:
@@ -518,12 +534,18 @@ class Junction:
                 iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
                 area_a, area_b = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
                 small, large = min(area_a, area_b), max(area_a, area_b)
-                if iw > 0 and ih > 0 and iw * ih >= 0.7 * small and small <= 0.7 * large:
+                if iw > 0 and ih > 0 and iw * ih >= 0.7 * small:
+                    same += 1
+                if iw > 0 and ih > 0 and iw * ih >= 0.5 * small and small <= 0.7 * large:
                     inside += 1
                     near_in += at_line
             # Zolang beide sporen liepen lag het ene kader in het andere, en ze kruisten de armlijn samen.
             together = m.history[0][0] - self.fps <= cross_frame <= m.history[-1][0] + self.fps
             if n >= 3 and inside >= 0.7 * n and together:
+                return True
+            # Of: twee kaders die de hele tijd op elkaar liggen (het model gaf één voertuig twee kaders, bijvoorbeeld
+            # één om het voertuig en één om voertuig plus middeneiland) en samen de lijn kruisen.
+            if n >= 5 and same >= 0.8 * n and together:
                 return True
             # Of: rond het kruisen van de lijn lag het in het grotere kader, en daarna sprong het weg naar iets
             # anders (een geparkeerde auto, een bord): dan was het bij de lijn een tweede kader op dat voertuig.

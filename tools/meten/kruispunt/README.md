@@ -87,6 +87,7 @@ en rotonde Heerlen D (camera 4, 720p zwart-wit). Lijnen staan in `kbasis.py`.
 | rbe (26 nov 15:00, 5 min) | ontwikkelen | 78 | W 65/67, Z 61/62, O 16/16 | 13 | n.v.t. |
 | rbd (26 nov 14:30, 5 min) | blind, daarna hersteld | 83 | W 68/69, Z 67/67, O 15/15 | 21 | ca. 76 echte bewegingen, dus ca. 7 te veel |
 | rbf (26 nov 14:00, 10 min) | blind | 155 | W 128/133, Z 122/122, O 25/25 | 37 | ca. 140 echte bewegingen, dus ca. 15 te veel |
+| rbg (28 nov 13:00, 10 min, zon) | blind | 174 | W 153/171, Z 132/135, O 34/34 | 34 | ca. 170 echte bewegingen, dus ca. 4 te veel |
 | hla (Heerlen, 5 min) | blind | 180 | n.v.t. | 94 | noordarm niet in beeld |
 
 Wat de nakijkbladen laten zien:
@@ -101,6 +102,14 @@ Wat de nakijkbladen laten zien:
 - Heerlen: ritten over de verre kant van de rotonde worden goed aaneengeknoopt, maar de noordarm ligt achter de
   beplanting van het middeneiland. Verkeer van en naar die arm krijgt een geschat eind (W -> N wordt 'W -> O?').
   Met één camera is die rotonde niet te meten.
+
+Na de blinde metingen hersteld (en dus niet meer blind): een tweede kader op een al gevolgd voertuig bij de armlijn
+vervalt, ook als het hoofdspoor pas later afloopt (een rit wacht op een lopend spoor dat op hetzelfde voertuig
+ligt). Daarmee: rbf 147 (was 155), rbg 170 (was 174), rbd 82, rbe 76. Van de overgebleven tellingen met een geschat
+begin of eind (rbf 29, rbg 30) is ruim een derde fietser of voetganger op het fietspad.
+
+Het aantal 'echte bewegingen' is afgeleid uit de lijnkruisingen van de gewone telling (elk voertuig kruist twee
+armlijnen); een onafhankelijke handtelling per beweging is voor de rotonde nog niet gemaakt.
 
 Conclusie: op de rotonde is 98% per beweging nog niet aangetoond. Nodig: een standpunt waarbij alle armen en de
 hele rijbaan rond het eiland in beeld zijn (hoger, of twee camera's), of het volgen achter het eiland verder
