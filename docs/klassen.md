@@ -283,4 +283,29 @@ terwijl een eerdere uitsnede de zijkant laat zien. Het kost ongeveer 0,09 s extr
 uitsnede zonder videokaart. Ook geprobeerd: de uitsnedes uit het spoor als extra trainvoorbeelden gebruiken
 (3.400 extra); dat gaf geen winst (blind 89,0% tegen 91,0%) en is niet overgenomen.
 
+### Wat na 1.4.0 is geprobeerd en niet is overgenomen (18-19 december 2026)
+
+Alle metingen op dezelfde 780 blinde voertuigen (camera's buiten de training); 1.4.0 haalt daar 93,3% en op
+de controlestukken 97,0%.
+
+| Poging | Controlestukken | Blind |
+|---|---|---|
+| 630 extra nagelopen uitsnedes (vooral bestelauto's) | 97,2% | 93,2% |
+| Ander beeldmodel (DINOv2 ViT-B/14) met lineaire laag (`dino1.py`, `dino2.py`) | 96,3% | 88,7% |
+| DINOv2 en de beeldlaag samen (`dino3.py`) | 97,6% | 93,3%, twijfel 13,6% in plaats van 19,5% |
+| Drie blokken van het beeldmodel bijtrainen in plaats van één (`NB=9` in `ft3.py`) | 97,8% | 92,6% |
+
+Kadergrootte ten opzichte van personenauto's op dezelfde plek in beeld (`len1.py`, `len3.py`, 249 blinde
+sporen): bestelauto's zijn gemiddeld 1,5 keer zo groot als een personenauto, vrachtwagens 2,6 keer,
+opleggers 3,5 keer, maar de spreiding overlapt. Als extra aanwijzing naast de beeldlaag gaf het geen winst
+(91,6% blijft 91,6%, bij zwaarder wegen 90,0%).
+
+Stemmen over de vijf scherpste uitsnedes (zoals ingebouwd) geeft op die sporen 91,6% tegen 88,0% met één
+uitsnede. Belangrijker: van de voertuigen zonder twijfel (twee derde) was er geen enkele fout (0 van 166).
+De fouten zitten dus vrijwel allemaal in het deel dat het programma zelf als twijfel aanmerkt.
+
+Van de 52 fouten van 1.4.0 op de blinde voertuigen zijn er ongeveer 10 twijfel in de labels zelf, 4
+scootmobielen (als scooter gezien), en de rest vooral oplegger tegenover vrachtwagen en bakwagen op
+bestelwagenchassis tegenover vrachtwagen.
+
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.
