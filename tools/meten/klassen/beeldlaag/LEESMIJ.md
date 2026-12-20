@@ -32,3 +32,8 @@ beoordeelde uitsnedes per voorspelde klasse. `vote1.py` zoekt rond een gelabelde
 voertuig terug, `vemb.py` controleert dat het spoor hetzelfde voertuig volgt, `vote2.py` vergelijkt één
 uitsnede met stemmen. De tussenuitkomsten van `ft3.py cache` nemen 0,6 MB per uitsnede in; reken op 2x de
 omvang aan vrije schijfruimte.
+
+Na 1.4.0 (zie docs/klassen.md): `ft4.py` (trainen met beeldvariatie, geen winst), `big1.py`/`big2.py` (vector en
+lineaire laag van het grote beeldmodel ViT-L/14), `ft5.py cache|train 6` (laatste blok van het grote model
+bijtrainen; `pt2npz.py ft5_L.pt ../beeldlaag_groot.npz`), `evalsave.py` en `ens.py` (twee modellen samen),
+`schoon.py` (uitkomst zonder de twijfelachtige labels uit de tweede ronde).

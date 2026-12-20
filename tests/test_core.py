@@ -478,7 +478,7 @@ def test_stemmen_over_meerdere_uitsnedes(tmp_path):
     clf = Classifier.__new__(Classifier)
     clf.examples, clf.example_cat, clf.head = np.zeros((0, 512), np.float32), np.zeros(0, int), None
 
-    def embed(crops, with_classes=False):
+    def embed(crops, with_classes=False, groot=True):
         fine = np.full((len(crops), K), 0.01, np.float32)
         for i, c in enumerate(crops):
             fine[i, cat.FINE.index(cat.OPLEGGER if c.mean() < 100 else cat.VRACHT)] = 0.8
@@ -487,3 +487,33 @@ def test_stemmen_over_meerdere_uitsnedes(tmp_path):
     pipeline.categorize(p, clf)
     assert [e.category for e in p.events] == [cat.VRACHT, cat.OPLEGGER]
     assert np.load(p.folder / "embeddings.npy").shape == (2, 512)      # één vector per telling, zoals voorheen
+
+
+def test_groot_beeldmodel_beslist_mee():
+    """Het grote beeldmodel en de beeldlaag beslissen samen; zonder het grote model blijft de beeldlaag gelden."""
+    from verkeerstelling.classifier import Classifier, K
+    v, o = cat.FINE.index(cat.VRACHT), cat.FINE.index(cat.OPLEGGER)
+
+    class Sessie:
+        def __init__(self, kansen, met_vector):
+            self.kansen, self.met_vector = kansen, met_vector
+
+        def run(self, _, feed):
+            n = len(feed["image"])
+            k = np.tile(np.asarray(self.kansen, np.float32), (n, 1))
+            return [np.zeros((n, 512), np.float32), k] if self.met_vector else [k]
+
+    klein = np.full(K, 0.01, np.float32); klein[v], klein[o] = 0.45, 0.40      # beeldlaag: net vrachtwagen
+    groot = np.full(K, 0.001, np.float32); groot[v], groot[o] = 0.10, 0.88     # groot model: duidelijk oplegger
+    clf = Classifier.__new__(Classifier)
+    clf.session, clf.has_fine = Sessie(klein, True), True
+    clf.groot, clf.groot_provider = Sessie(groot, False), "CPUExecutionProvider"
+    crops = [np.zeros((40, 80, 3), np.uint8)] * 6
+    emb, kansen = clf.embed(crops, with_classes=True)
+    assert emb.shape == (6, 512) and kansen.shape == (6, K)
+    assert np.allclose(kansen.sum(1), 1.0, atol=1e-5) and (kansen.argmax(1) == o).all()
+    _, zonder = clf.embed(crops, with_classes=True, groot=False)
+    assert (zonder.argmax(1) == v).all()
+    assert not clf.groot_snel                                   # op de processor: niet voor de extra uitsnedes
+    clf.groot = None
+    assert (clf.embed(crops, with_classes=True)[1].argmax(1) == v).all()

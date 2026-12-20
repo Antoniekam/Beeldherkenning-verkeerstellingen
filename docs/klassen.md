@@ -308,4 +308,38 @@ Van de 52 fouten van 1.4.0 op de blinde voertuigen zijn er ongeveer 10 twijfel i
 scootmobielen (als scooter gezien), en de rest vooral oplegger tegenover vrachtwagen en bakwagen op
 bestelwagenchassis tegenover vrachtwagen.
 
+### Tweede, groter beeldmodel dat meebeslist (20 december 2026)
+
+Na 1.4.0 bleef elke poging met hetzelfde beeldmodel rond 93% op de blinde camera's steken. Nog twee pogingen
+zonder winst: trainen met veel beeldvariatie (rand, spiegelen, verkleinen, onscherpte, grijs, JPEG; `ft4.py`)
+gaf blind 92,2 tot 92,4%, en een tweede ronde over alle 780 blinde labels, zonder te zien wat het model zei,
+wees 26 twijfelachtige labels aan; zonder die 26 haalt 1.4.0 93,8% in plaats van 93,3%. Het plafond komt dus
+niet door fouten in de labels.
+
+Wat wel hielp is een vier keer zo zwaar beeldmodel (open_clip ViT-L/14, DataComp-XL, MIT-licentie) naast het
+bestaande. Alleen is het niet beter (blind 91,3%, ook na bijtrainen van het laatste blok met `ft5.py`), maar
+het maakt andere fouten: het is sterker op bestelauto, bus en de lichte klassen en zwakker op het verschil
+tussen vrachtwagen en oplegger. Samen, door de kansen van beide te vermenigvuldigen (gewicht 0,4 voor het
+grote model, `GROOT_GEWICHT` in `classifier.py`), is de uitkomst beter dan elk apart.
+
+Gemeten met de echte classificatie (`evalonnx.py`, één uitsnede per voertuig, voertuigen buiten de training):
+
+| | 1.4.0 | Met het grote model erbij |
+|---|---|---|
+| Controlestukken (1.308) juiste klasse | 97,0% | 97,8% |
+| Blinde camera's (780, 64 camera's) juiste klasse | 93,3% | 94,9% (740) |
+| Blind: juiste groep | 96,9% | 99,4% |
+| Blind: twijfel | 19,5% | 15,4% |
+| Blind: fout zonder twijfel | 16 van 628 | 10 van 660 |
+
+Blind per klasse (herkend / zuiver): Personenauto 99 / 100, Bestelauto 98 / 98, Vrachtwagen 92 / 92, Trekker met oplegger 93 / 91, Bus 98 / 95, Motor 95 / 91, Brom-/snorfiets 90 / 93, Fiets 96 / 99.
+Het gewicht 0,4 is op dezelfde blinde voertuigen gekozen (0,3 tot 0,5 geven 94,5 tot 94,9%), dus reken op
+ongeveer 94,5%. De fouten die overblijven zijn vrijwel alleen vrachtwagen tegenover oplegger.
+
+Kosten: het bestand `clip_groot.onnx` is 1,2 GB en het model rekent zonder videokaart ongeveer 0,5 s per
+uitsnede (het gewone model 0,09 s). Daarom kijkt het grote model zonder videokaart alleen naar de scherpste
+uitsnede van elk voertuig en met videokaart ook naar de extra uitsnedes waarover gestemd wordt. Ontbreekt
+het bestand, dan werkt het programma zoals 1.4.0. Bouwen: `tools/export_groot.py` (gewichten van de
+bijgetrainde laag in `tools/meten/klassen/beeldlaag_groot.npz`).
+
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.
