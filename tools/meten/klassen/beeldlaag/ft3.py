@@ -7,7 +7,7 @@ sys.path.insert(0, '/home/user/work/t'); import train3 as R
 T, cat = R.T, R.cat
 sys.path.insert(0, '/home/user/beeldherkenning-verkeerstellingen')
 from verkeerstelling.classifier import prepare
-W = '/home/user/work'; C = W + '/ftcache'; NB = 11  # aantal bevroren blokken
+W = '/home/user/work'; NB = int(os.environ.get('NB', '11')); C = W + ('/ftcache' if NB == 11 else f'/ftcache{NB}')  # aantal bevroren blokken
 torch.set_num_threads(int(os.environ.get('THREADS', '4')))
 
 SPOOR = os.environ.get('SPOOR', '0') == '1'   # ook de uitsnedes uit het spoor van gelabelde voertuigen (vote1.py) als training
@@ -135,7 +135,7 @@ def train(epochs=6, seed=0):
             if st % 20 == 0: print('  stap', st, steps, round(time.time() - t0), 's', flush=True)
         print(f'ronde {ep + 1}: verlies {tot / len(perm):.3f} na {round(time.time() - t0)} s', flush=True)
         last = ep == epochs - 1; ev(f'ronde {ep + 1} controle', ctl, not last); ev(f'ronde {ep + 1} blind', bl, not last)
-        torch.save(net.state_dict(), W + '/ft3.pt')
+        torch.save(net.state_dict(), W + ('/ft3.pt' if NB == 11 else f'/ft3_nb{NB}.pt'))
 
 if __name__ == '__main__':
     if sys.argv[1] == 'cache': cache()

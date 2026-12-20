@@ -110,7 +110,9 @@ def categorize(project: Project, classifier, on_progress=None):
             extra = [cv2.imread(str(project.folder / x)) for x in e.crops_extra]
             extra = [x for x in extra if x is not None]
             if extra:
-                _, fx = classifier.embed(extra, with_classes=True)
+                # Het grote model kijkt alleen naar de extra uitsnedes als het op een videokaart draait; op de
+                # processor zou dat per voertuig seconden kosten. De scherpste uitsnede krijgt het altijd.
+                _, fx = classifier.embed(extra, with_classes=True, groot=getattr(classifier, "groot_snel", False))
                 fine[i] = (fine[i] + fx.sum(0)) / (1 + len(extra))
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude, fine=fine)
     thr = project.settings.doubt_threshold
