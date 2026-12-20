@@ -35,6 +35,15 @@ def items():
                         b = c['box']
                         if (b[2] - b[0]) * (b[3] - b[1]) >= 3000:
                             out.append(dict(path=f'{d}/{c["f"]}', y=cat.FINE.index(v), src='nieuw', cam=R.camkey(clip), cls=r['cls'], spoor=True))
+    if os.environ.get('FIX', '1') != '0' and os.path.exists(W + '/fix_labels.json'):
+        # labels die op groot formaat opnieuw zijn beoordeeld (20 dec): ander label, of None = uit één beeld niet te bepalen
+        fix = json.load(open(W + '/fix_labels.json')); res = []
+        for r in out:
+            if r['path'] in fix:
+                if fix[r['path']] is None: continue
+                r['y'] = cat.FINE.index(fix[r['path']])
+            res.append(r)
+        out = res
     return out
 
 def model():

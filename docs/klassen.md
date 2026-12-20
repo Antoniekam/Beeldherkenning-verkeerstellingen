@@ -342,4 +342,36 @@ uitsnede van elk voertuig en met videokaart ook naar de extra uitsnedes waarover
 het bestand, dan werkt het programma zoals 1.4.0. Bouwen: `tools/export_groot.py` (gewichten van de
 bijgetrainde laag in `tools/meten/klassen/beeldlaag_groot.npz`).
 
+### Zware voertuigen opnieuw beoordeeld op groot formaat (20 december 2026, na 1.5.0)
+
+Bij het nalopen van de resterende fouten tussen vrachtwagen en oplegger bleek ongeveer de helft geen fout van
+het programma maar van het label, of een beeld waarop het niet te zien is. De labels waren beoordeeld op
+contactvellen met 80 tot 100 kleine plaatjes; voor het verschil tussen een ongelede vrachtwagen, een trekker
+met oplegger en een vrachtwagen met aanhanger is dat te klein. Daarom zijn alle 282 blinde zware voertuigen
+opnieuw beoordeeld op groot formaat (30 per vel), in geschudde volgorde en zonder het oude label of de
+uitkomst van het programma te zien: 41 zijn uit één beeld niet te bepalen (recht van voren of achteren,
+onscherp) en 8 kregen een ander label.
+
+| Blinde camera's, één uitsnede per voertuig | 1.4.0 | 1.5.0 |
+|---|---|---|
+| Oude labels (780) | 93,3% | 94,9% |
+| Opnieuw beoordeeld, zonder de 41 onbepaalbare (739) | 93,0% | 96,3% |
+| Idem, alleen wat het programma zeker noemt | 97,8% (591 van 604) | 98,7% (631 van 639) |
+
+Per klasse op de opnieuw beoordeelde labels (1.5.0, herkend / zuiver): Bestelauto 98 / 98, Vrachtwagen
+97 / 97, Trekker met oplegger 97 / 94, Bus 98 / 95, Motor 95 / 91 (21 motoren, dus één fout is al 5 punten).
+De 41 weggelaten voertuigen zijn de moeilijkste; in het programma krijgen ze een klasse met de vlag twijfel.
+
+Op 289 blinde sporen met stemmen over vijf uitsnedes, zoals het programma werkt (`vote3.py`, `vote4.py`):
+1.4.0 92,4%, 1.5.0 95,2%, fout zonder twijfel 2 van 231. Wat overblijft is vooral de vrachtwagen met
+aanhanger die als oplegger wordt gezien (4 van 4).
+
+Ook de trainlabels van zware voertuigen zijn nagelopen: een kruiscontrole per cameragroep (lineaire laag op
+de vector van het grote model) wees 219 van de 1.693 aan; daarvan bleken er 95 niet te bepalen en ruim 30
+fout, vaak een vrachtwagen met aanhanger die als oplegger stond. Opnieuw trainen van beide modellen op de
+opgeschoonde labels gaf geen winst (samen 95,7% tegen 96,3%), dus de modellen van 1.5.0 blijven. In de nog
+niet beoordeelde uitsnedes (3.095 van trainingscamera's, door beide modellen beoordeeld met `hard1.py`)
+zitten geen motoren meer en de moeilijke zware voertuigen zijn vrijwel allemaal recht van voren of achteren.
+Verder komen vraagt dus nieuwe beelden: meer motoren, meer vrachtwagens met aanhanger, meer zijaanzichten.
+
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.
