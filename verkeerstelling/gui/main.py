@@ -1391,6 +1391,10 @@ def self_test() -> int:
 def main():
     if "--zelftest" in sys.argv:
         sys.exit(self_test())
+    if "--snelheidstest" in sys.argv:
+        from .. import snelheidstest
+        videos = [a for a in sys.argv[1:] if Path(a).is_file()]
+        sys.exit(snelheidstest.write(videos[0] if videos else None))
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()

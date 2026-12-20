@@ -176,8 +176,12 @@ class Detector:
             lab[:, :, 0] = self._clahe.apply(lab[:, :, 0])
             frame = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
         blob, r = self._preprocess(frame)
-        out = self.session.run(None, {self.input_name: blob})[0][0].astype(np.float32)
+        out = self.session.run(None, {self.input_name: blob})[0][0]
         grid, stride = self._grid
+        # Alleen de plekken uitrekenen waar het model iets ziet: de score is objectkans x klassekans en kan dus
+        # nooit boven de objectkans uitkomen. Scheelt per beeld het rekenwerk voor ruim 8.000 lege plekken.
+        cand = np.flatnonzero(out[:, 4] >= self.conf)
+        out, grid, stride = out[cand].astype(np.float32), grid[cand], stride[cand]
         xy = (out[:, :2] + grid) * stride
         wh = np.exp(out[:, 2:4]) * stride
         cls_scores = out[:, 5:] * out[:, 4:5]

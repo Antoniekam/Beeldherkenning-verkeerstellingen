@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import bisect
+import queue
+import threading
 import time
 from dataclasses import dataclass
 
@@ -33,6 +35,41 @@ LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 
 
 
 ZWAAR_SOORTEN = (VRACHT, TREKKER, OPLEGGER, VRACHT_AANHANGER, LZV)
+
+class FrameReader:
+    """Leest de video in een eigen draad vooruit, zodat het uitpakken van beelden en het rekenen van het model
+    tegelijk lopen. De beelden komen in dezelfde volgorde en ongewijzigd terug; de uitkomst blijft dus gelijk."""
+
+    def __init__(self, cap, ahead: int = 6):
+        self.cap = cap
+        self.frames: queue.Queue = queue.Queue(maxsize=ahead)
+        self.stop = False
+        self.thread = threading.Thread(target=self._work, daemon=True)
+        self.thread.start()
+
+    def _work(self):
+        while not self.stop:
+            item = self.cap.read()
+            while not self.stop:
+                try:
+                    self.frames.put(item, timeout=0.2)
+                    break
+                except queue.Full:
+                    pass
+            if not item[0]:
+                return
+
+    def read(self):
+        return self.frames.get()
+
+    def grab(self) -> bool:
+        return self.frames.get()[0]
+
+    def release(self):
+        self.stop = True
+        self.thread.join()
+        self.cap.release()
+
 
 def auto_stride(fps: float, night: bool = False) -> int:
     """Hoeveel beelden per analyse. Gemeten op handtellingen van acht camera's: bij elk derde beeld raakt de
@@ -231,6 +268,16 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     het detectiemodel (in het donker minstens YOLOX-M), het aantal analyses per seconde, de nachtregels van de
     teller en de lampenteller. `detectors` is een voorraad geladen modellen (naam -> Detector) die tussen
     video's gedeeld kan worden; met `detector` ligt het model vast en wordt er niet gewisseld."""
+    readers: list = []
+    try:
+        return _run(project, on_progress, should_stop, detector, max_frames, classifier, detectors, readers)
+    finally:
+        for r in readers:       # ook na een fout of afbreken: leesdraad stoppen en de video loslaten
+            r.release()
+
+
+def _run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
+        max_frames: int | None = None, classifier=None, detectors: dict | None = None, _readers: list | None = None):
     s = project.settings
     cap = cv2.VideoCapture(project.video)
     if not cap.isOpened():
@@ -323,6 +370,9 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
                     f.unlink()
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
+    cap = FrameReader(cap)
+    if _readers is not None:
+        _readers.append(cap)
     t0 = time.time()
     idx = 0
     while idx < total:
