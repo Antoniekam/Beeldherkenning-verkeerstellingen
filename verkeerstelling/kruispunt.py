@@ -273,6 +273,7 @@ class Junction:
     JUMP_SIZES = 2.0
     PARKED_HALF_S = 6.0   # een halve rit die zo lang duurde en vooral stilstond telt niet
     PARKED_HALF_SHARE = 0.7
+    HEADWAY_S = 0.4       # korter na elkaar op dezelfde plek over dezelfde lijn kan niet: zelfde voertuig
     PAIR_MOVING_S = 8.0   # voor een voertuig dat reed toen het uit beeld raakte
     LONG_GAP_S = 1.5      # een overbrugde onderbreking langer dan dit wordt ter controle aangeboden
     GUESS_MAX = 1.5       # grootste afstand (in kadergroottes) tot een bekende rijlijn waarbij nog geschat wordt
@@ -578,6 +579,16 @@ class Junction:
             if (m.origin if entering else m.destination) != arm or m.last[0] < part[0][0] - 2 * self.fps \
                     or m.history[0][0] > part[-1][0]:
                 continue
+            # Twee voertuigen kunnen niet binnen een halve tel op dezelfde plek over dezelfde lijn: dan zijn het twee
+            # kaders op één voertuig (het ene loopt een halve autolengte voor op het andere).
+            mc = m.first if entering else m.last
+            if abs(mc[0] - cross_frame) <= self.HEADWAY_S * self.fps:
+                pa = min(part, key=lambda o: abs(o[0] - cross_frame))
+                pb = min(m.history, key=lambda o: abs(o[0] - mc[0]))
+                if float(np.hypot(*(np.array(_anchor(pa[1])) - np.array(_anchor(pb[1]))))) \
+                        <= 0.5 * max(_size(pa[1]), _size(pb[1])):     # zelfde rijstrook, niet de strook ernaast
+                    return True
+            first = first_in = 0
             inside = n = near = near_in = same = 0
             for o in m.history:
                 b = boxes.get(o[0])
@@ -601,6 +612,9 @@ class Junction:
                 small, large = min(area_a, area_b), max(area_a, area_b)
                 if iw > 0 and ih > 0 and iw * ih >= 0.7 * small:
                     same += 1
+                if first < 5:
+                    first += 1
+                    first_in += iw > 0 and ih > 0 and iw * ih >= 0.5 * small and small <= 0.7 * large
                 if iw > 0 and ih > 0 and iw * ih >= 0.5 * small and small <= 0.7 * large:
                     inside += 1
                     near_in += at_line
@@ -611,6 +625,10 @@ class Junction:
             # Of: twee kaders die de hele tijd op elkaar liggen (het model gaf één voertuig twee kaders, bijvoorbeeld
             # één om het voertuig en één om voertuig plus middeneiland) en samen de lijn kruisen.
             if n >= 5 and same >= 0.8 * n and together:
+                return True
+            # Of: het kader ontstond ín het kader van het gevolgde voertuig en kruiste kort daarvoor of daarna
+            # dezelfde lijn (het grote kader liep achter, het kleine zat op het voertuig zelf).
+            if first >= 3 and first_in >= 0.6 * first and abs(mc[0] - cross_frame) <= 1.5 * self.fps:
                 return True
             # Of: rond het kruisen van de lijn lag het in het grotere kader, en daarna sprong het weg naar iets
             # anders (een geparkeerde auto, een bord): dan was het bij de lijn een tweede kader op dat voertuig.
