@@ -13,7 +13,7 @@ import numpy as np
 import onnxruntime as ort
 
 from . import categories as cat
-from .detector import create_session, ensure_file
+from .detector import bundled_models_dir, create_session, ensure_file, models_dir
 
 CLIP_URL = "https://github.com/Antoniekam/Beeldherkenning-verkeerstellingen/releases/download/modellen-v1/clip_vision.onnx"
 MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
@@ -34,6 +34,18 @@ PRIOR = {
                      cat.GELEDE_BUS: 0.3, cat.PERSONENAUTO: 0.15},
 }
 K = len(cat.FINE)
+# Het grote beeldmodel (clip_groot.onnx, tools/export_groot.py) beslist mee over de klasse als het aanwezig is.
+# De twee modellen maken andere fouten; samen (kansen vermenigvuldigd, met dit gewicht voor het grote model)
+# is de uitkomst beter dan elk apart. Gemeten op camera's buiten de training, zie docs/klassen.md.
+GROOT = "clip_groot.onnx"
+GROOT_GEWICHT = 0.4
+
+
+def groot_path() -> Path | None:
+    for base in (bundled_models_dir(), models_dir()):
+        if base and (base / GROOT).exists():
+            return base / GROOT
+    return None
 
 
 def prepare(crop: np.ndarray, size: int = 224) -> np.ndarray:
@@ -49,9 +61,22 @@ def prepare(crop: np.ndarray, size: int = 224) -> np.ndarray:
 
 
 class Classifier:
-    def __init__(self, model_path: str | None = None, progress=None):
+    def __init__(self, model_path: str | None = None, progress=None, groot: str | bool | None = None):
+        """groot: pad naar het grote beeldmodel, False om het niet te gebruiken; standaard het meegeleverde."""
         path = Path(model_path) if model_path else ensure_file("clip_vision.onnx", CLIP_URL, progress)
         self.session, self.provider = create_session(path)
+        # Nieuwere beeldmodellen geven naast de vector ook de kans per klasse (bijgetrainde beeldlaag).
+        outs = self.session.get_outputs()
+        self.has_fine = len(outs) > 1 and outs[1].name == "klassen" and outs[1].shape[-1] == K
+        self.groot, self.groot_provider = None, None
+        big = None if groot is False else (Path(groot) if groot else groot_path())
+        if big is not None and self.has_fine:
+            try:
+                session, provider = create_session(big)
+                if session.get_outputs()[0].shape[-1] == K:
+                    self.groot, self.groot_provider = session, provider
+            except Exception:
+                pass                                          # zonder het grote model werkt alles als voorheen
         t = np.load(Path(__file__).with_name("clip_text.npz"), allow_pickle=False)
         self.text = t["emb"]                                  # (P, 512) per beschrijving
         self.scale = float(t["scale"])
@@ -67,12 +92,32 @@ class Classifier:
         self.examples = np.zeros((0, 512), np.float32)        # beoordeelde voorbeelden van de gebruiker
         self.example_cat = np.zeros(0, int)
 
-    def embed(self, crops: list[np.ndarray]) -> np.ndarray:
-        out = []
+    @property
+    def groot_snel(self) -> bool:
+        """Draait het grote model op een videokaart? Op de processor kost het ca. 0,5 s per uitsnede."""
+        return self.groot is not None and self.groot_provider != "CPUExecutionProvider"
+
+    def embed(self, crops: list[np.ndarray], with_classes: bool = False, groot: bool = True):
+        """Vector per uitsnede. Met with_classes=True ook de kans per klasse volgens de bijgetrainde beeldlaag
+        (N, 17), of None als het beeldmodel die laag niet heeft (model van voor versie 1.3). Is het grote
+        beeldmodel er, dan beslist dat mee (groot=False slaat het over)."""
+        out, fine = [], []
         for i in range(0, len(crops), 16):
             batch = np.stack([prepare(c) for c in crops[i:i + 16]])
-            out.append(self.session.run(None, {"image": batch})[0])
-        return np.concatenate(out) if out else np.zeros((0, 512), np.float32)
+            res = self.session.run(None, {"image": batch})
+            out.append(res[0])
+            if self.has_fine and with_classes:
+                f = res[1].astype(np.float32)
+                if groot and self.groot is not None:
+                    g = np.concatenate([self.groot.run(None, {"image": batch[j:j + 4]})[0]
+                                        for j in range(0, len(batch), 4)]).astype(np.float32)
+                    f = (f + 1e-6) ** (1 - GROOT_GEWICHT) * (g + 1e-6) ** GROOT_GEWICHT
+                    f /= f.sum(1, keepdims=True)
+                fine.append(f)
+        emb = np.concatenate(out) if out else np.zeros((0, 512), np.float32)
+        if not with_classes:
+            return emb
+        return emb, (np.concatenate(fine).astype(np.float32) if fine else None)
 
     def set_examples(self, emb: np.ndarray, labels: list[str]):
         # Alleen voorbeelden met een fijne klasse tellen mee. Voorbeelden uit versie 1.x met een grove naam
@@ -131,9 +176,14 @@ class Classifier:
             return {cat.VOETGANGER: 0.1}
         return {}
 
-    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None, exclude=()):
-        """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel."""
-        p = self.trained(emb) if self.head is not None else self.zero_shot(emb)
+    def classify(self, emb: np.ndarray, coco_votes: list[dict], speeds: list | None = None, exclude=(),
+                 fine: np.ndarray | None = None):
+        """Geeft per voertuig de categorie en de kansverdeling, rekening houdend met het detectiemodel.
+        `fine` is de kans per klasse van de bijgetrainde beeldlaag (zie embed); die gaat voor op de klassenlaag."""
+        if fine is not None:
+            p = fine.astype(np.float32).copy()
+        else:
+            p = self.trained(emb) if self.head is not None else self.zero_shot(emb)
         pk, w = self.from_examples(emb)
         p = (1 - w[:, None]) * p + w[:, None] * pk
         for i, votes in enumerate(coco_votes):

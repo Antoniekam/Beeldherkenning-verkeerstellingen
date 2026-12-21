@@ -1372,6 +1372,13 @@ def self_test() -> int:
         if clf.head is None:
             raise RuntimeError("klassenlaag (klassen_model.npz) ontbreekt: alleen tekstbeschrijvingen beschikbaar")
         lines.append(f"klassenlaag: {clf.head[0].shape}, klok-tekens: {len(klok._CHARS)}")
+        if not clf.has_fine:
+            raise RuntimeError("bijgetrainde beeldlaag ontbreekt in clip_vision.onnx (tools/meten/klassen/beeldlaag.npz)")
+        lines.append("beeldlaag: aanwezig")
+        if clf.groot is None:
+            raise RuntimeError("groot beeldmodel (clip_groot.onnx) ontbreekt of laadt niet (tools/export_groot.py)")
+        _, kansen = clf.embed([frame[:200, :300]], with_classes=True)
+        lines.append(f"groot beeldmodel: {clf.groot_provider}, {kansen.shape}")
         code = 0
     except Exception as e:
         import traceback
@@ -1384,6 +1391,10 @@ def self_test() -> int:
 def main():
     if "--zelftest" in sys.argv:
         sys.exit(self_test())
+    if "--snelheidstest" in sys.argv:
+        from .. import snelheidstest
+        videos = [a for a in sys.argv[1:] if Path(a).is_file()]
+        sys.exit(snelheidstest.write(videos[0] if videos else None))
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()

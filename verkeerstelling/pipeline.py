@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import bisect
+import queue
+import threading
 import time
 from dataclasses import dataclass
 
@@ -33,6 +35,41 @@ LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 
 
 
 ZWAAR_SOORTEN = (VRACHT, TREKKER, OPLEGGER, VRACHT_AANHANGER, LZV)
+
+class FrameReader:
+    """Leest de video in een eigen draad vooruit, zodat het uitpakken van beelden en het rekenen van het model
+    tegelijk lopen. De beelden komen in dezelfde volgorde en ongewijzigd terug; de uitkomst blijft dus gelijk."""
+
+    def __init__(self, cap, ahead: int = 6):
+        self.cap = cap
+        self.frames: queue.Queue = queue.Queue(maxsize=ahead)
+        self.stop = False
+        self.thread = threading.Thread(target=self._work, daemon=True)
+        self.thread.start()
+
+    def _work(self):
+        while not self.stop:
+            item = self.cap.read()
+            while not self.stop:
+                try:
+                    self.frames.put(item, timeout=0.2)
+                    break
+                except queue.Full:
+                    pass
+            if not item[0]:
+                return
+
+    def read(self):
+        return self.frames.get()
+
+    def grab(self) -> bool:
+        return self.frames.get()[0]
+
+    def release(self):
+        self.stop = True
+        self.thread.join()
+        self.cap.release()
+
 
 def auto_stride(fps: float, night: bool = False) -> int:
     """Hoeveel beelden per analyse. Gemeten op handtellingen van acht camera's: bij elk derde beeld raakt de
@@ -68,23 +105,53 @@ def best_crop(frame, box, pad: float = 0.08):
     return frame[y1:y2, x1:x2].copy()
 
 
+EXTRA_CROPS = 4        # naast de scherpste uitsnede: zoveel uitsnedes van andere momenten stemmen mee over de klasse
+EXTRA_MIN_Q = 0.25     # een extra uitsnede telt alleen mee als hij minstens zo scherp is (deel van de scherpste)
+
+
+def save_extra(folder, main: str, own: list) -> list:
+    """Bewaart de uitsnedes van andere seconden van hetzelfde voertuig (own: scherpste eerst)."""
+    names = []
+    for k, (q, _, img) in enumerate(own[1:1 + EXTRA_CROPS], 1):
+        if q < EXTRA_MIN_Q * own[0][0]:
+            break
+        name = f"{main[:-4]}_x{k}.jpg"
+        cv2.imwrite(str(folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        names.append(name)
+    return names
+
+
 def categorize(project: Project, classifier, on_progress=None):
     """Bepaalt met het categoriemodel de categorie en de zekerheid van elke telling."""
     from . import training
     emb_ex, labels = training.load_examples()
     classifier.set_examples(emb_ex, labels)
     events = [e for e in project.events if e.crop and (project.folder / e.crop).exists()]
-    embs = []
+    embs, fines = [], []
     for i in range(0, len(events), 16):
         crops = [cv2.imread(str(project.folder / e.crop)) for e in events[i:i + 16]]
-        embs.append(classifier.embed(crops))
+        e_, f_ = classifier.embed(crops, with_classes=True)
+        embs.append(e_)
+        fines.append(f_)
         if on_progress:
             on_progress(Progress(i, len(events), 0.0, len(project.events), phase="categorie"))
     if not events:
         return
     emb = np.concatenate(embs)
     exclude = (FIETS, BAKFIETS, BROMFIETS, VOETGANGER) if project.settings.motorway else ()
-    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude)
+    fine = np.concatenate(fines) if all(f is not None for f in fines) else None
+    if fine is not None:
+        # Stemmen: de kansen van de beeldlaag middelen over de uitsnedes van hetzelfde voertuig. Eén onscherp of
+        # ongelukkig moment geeft dan niet de doorslag (gemeten, zie docs/klassen.md).
+        for i, e in enumerate(events):
+            extra = [cv2.imread(str(project.folder / x)) for x in e.crops_extra]
+            extra = [x for x in extra if x is not None]
+            if extra:
+                # Het grote model kijkt alleen naar de extra uitsnedes als het op een videokaart draait; op de
+                # processor zou dat per voertuig seconden kosten. De scherpste uitsnede krijgt het altijd.
+                _, fx = classifier.embed(extra, with_classes=True, groot=getattr(classifier, "groot_snel", False))
+                fine[i] = (fine[i] + fx.sum(0)) / (1 + len(extra))
+    names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude, fine=fine)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
@@ -201,6 +268,16 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     het detectiemodel (in het donker minstens YOLOX-M), het aantal analyses per seconde, de nachtregels van de
     teller en de lampenteller. `detectors` is een voorraad geladen modellen (naam -> Detector) die tussen
     video's gedeeld kan worden; met `detector` ligt het model vast en wordt er niet gewisseld."""
+    readers: list = []
+    try:
+        return _run(project, on_progress, should_stop, detector, max_frames, classifier, detectors, readers)
+    finally:
+        for r in readers:       # ook na een fout of afbreken: leesdraad stoppen en de video loslaten
+            r.release()
+
+
+def _run(project: Project, on_progress=None, should_stop=None, detector: Detector | None = None,
+        max_frames: int | None = None, classifier=None, detectors: dict | None = None, _readers: list | None = None):
     s = project.settings
     cap = cv2.VideoCapture(project.video)
     if not cap.isOpened():
@@ -246,11 +323,11 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
 
     def attach(ev, n, crops):
         # De scherpste uitsnede uit het deel van het spoor dat bij deze passage hoort.
-        own = [c for c in crops if ev.frame_start <= c[1] <= ev.frame_end]
+        own = sorted((c for c in crops if ev.frame_start <= c[1] <= ev.frame_end), key=lambda c: -c[0])
         if own:
             ev.crop = f"crops/t{ev.track_id:06d}_{n}.jpg"
-            cv2.imwrite(str(project.folder / ev.crop), max(own, key=lambda c: c[0])[2],
-                        [cv2.IMWRITE_JPEG_QUALITY, 92])
+            cv2.imwrite(str(project.folder / ev.crop), own[0][2], [cv2.IMWRITE_JPEG_QUALITY, 92])
+            ev.crops_extra = save_extra(project.folder, ev.crop, own)
         project.events.append(ev)
 
     def close(track):
@@ -259,10 +336,11 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
             # Het spoor wacht bij de teller; bewaar alleen de scherpste uitsnede, op schijf.
             counter.finish(track, fps)
             if crops and track.hits >= 3:
-                q, f, img = max(crops.values(), key=lambda c: c[0])
+                own = sorted(crops.values(), key=lambda c: -c[0])
+                q, f, img = own[0]
                 name = f"crops/t{track.id:06d}_0.jpg"
                 cv2.imwrite(str(project.folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
-                kept[track.id] = (q, f, name)
+                kept[track.id] = (q, f, name, save_extra(project.folder, name, own))
             return
         for n, ev in enumerate(counter.finish(track, fps)):
             ev.snapshot = pending.pop((track.id, ev.frame), "")
@@ -282,15 +360,19 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
             ev.snapshot = min(snaps)[1] if snaps else ""
             own = [kept[i] for i in ids if i in kept]
             if own:
-                ev.crop = max(own, key=lambda c: c[0])[2]
+                _, _, ev.crop, ev.crops_extra = max(own, key=lambda c: c[0])
             project.events.append(ev)
         if final:
             used = {e.snapshot for e in project.events} | {e.crop for e in project.events}
+            used |= {x for e in project.events for x in e.crops_extra}
             for f in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
                 if f"{f.parent.name}/{f.name}" not in used:
                     f.unlink()
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
+    cap = FrameReader(cap)
+    if _readers is not None:
+        _readers.append(cap)
     t0 = time.time()
     idx = 0
     while idx < total:

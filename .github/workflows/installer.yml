@@ -37,6 +37,7 @@ jobs:
           python -m venv exportenv
           exportenv\Scripts\pip install torch open_clip_torch onnx --extra-index-url https://download.pytorch.org/whl/cpu
           exportenv\Scripts\python tools/export_clip.py build_models
+          exportenv\Scripts\python tools/export_groot.py build_models
       - name: Programma bouwen
         run: pyinstaller installer/verkeerstelling.spec --noconfirm
       - name: Rooktest (start het programma zonder scherm)

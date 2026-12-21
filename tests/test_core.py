@@ -434,3 +434,125 @@ def test_ruwe_data_alle_videos_in_een_bestand(tmp_path):
     assert video == ["cam1.mp4"] * 3 + ["cam2.mp4"] * 3
     text = export.export_raw_all([a, b], tmp_path / "alles.csv").read_text(encoding="utf-8-sig")
     assert text.count("\n") == 7
+
+
+def test_beeldlaag_gaat_voor_op_klassenlaag():
+    """Geeft het beeldmodel zelf kansen per klasse (bijgetrainde beeldlaag), dan bepalen die de klasse."""
+    import numpy as np
+    from verkeerstelling import categories as cat
+    from verkeerstelling.classifier import Classifier, K
+    clf = Classifier.__new__(Classifier)
+    clf.examples, clf.example_cat = np.zeros((0, 512), np.float32), np.zeros(0, int)
+    W = np.zeros((512, K), np.float32)
+    b = np.zeros(K, np.float32)
+    b[cat.FINE.index(cat.PERSONENAUTO)] = 5.0          # de klassenlaag zegt altijd personenauto
+    clf.head = (W, b)
+    emb = np.zeros((2, 512), np.float32)
+    fine = np.full((2, K), 0.01, np.float32)
+    fine[0, cat.FINE.index(cat.BESTEL)] = 0.9
+    fine[1, cat.FINE.index(cat.VRACHT)] = 0.9
+    votes = [{str(cat.COCO_CAR): 1.0}, {str(cat.COCO_TRUCK): 1.0}]
+    assert clf.classify(emb, votes)[0] == [cat.PERSONENAUTO, cat.PERSONENAUTO]
+    names, p = clf.classify(emb, votes, fine=fine)
+    assert names == [cat.BESTEL, cat.VRACHT]
+    assert np.allclose(p.sum(1), 1.0, atol=1e-4)
+
+
+def test_stemmen_over_meerdere_uitsnedes(tmp_path):
+    """De klasse volgt uit het gemiddelde over de uitsnedes van één voertuig, niet alleen uit de scherpste."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.classifier import Classifier, K
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "v.mp4"))
+    (p.folder / "crops").mkdir(parents=True)
+    # De scherpste uitsnede (donker) lijkt een oplegger, de twee andere (licht) tonen een ongelede vrachtwagen.
+    for name, grey in (("a", 20), ("a_x1", 200), ("a_x2", 200), ("b", 20)):
+        cv2.imwrite(str(p.folder / "crops" / f"{name}.jpg"), np.full((40, 80, 3), grey, np.uint8))
+
+    def ev(i, crop, extra):
+        return Event(id=i, track_id=i, frame=1, time_s=0.0, stream="A", category_auto="", category="", confidence=0.0,
+                     doubt=False, crop=crop, crops_extra=extra, votes={str(cat.COCO_TRUCK): 1.0})
+    p.events = [ev(1, "crops/a.jpg", ["crops/a_x1.jpg", "crops/a_x2.jpg", "crops/weg.jpg"]), ev(2, "crops/b.jpg", [])]
+
+    clf = Classifier.__new__(Classifier)
+    clf.examples, clf.example_cat, clf.head = np.zeros((0, 512), np.float32), np.zeros(0, int), None
+
+    def embed(crops, with_classes=False, groot=True):
+        fine = np.full((len(crops), K), 0.01, np.float32)
+        for i, c in enumerate(crops):
+            fine[i, cat.FINE.index(cat.OPLEGGER if c.mean() < 100 else cat.VRACHT)] = 0.8
+        return np.zeros((len(crops), 512), np.float32), fine
+    clf.embed = embed
+    pipeline.categorize(p, clf)
+    assert [e.category for e in p.events] == [cat.VRACHT, cat.OPLEGGER]
+    assert np.load(p.folder / "embeddings.npy").shape == (2, 512)      # één vector per telling, zoals voorheen
+
+
+def test_groot_beeldmodel_beslist_mee():
+    """Het grote beeldmodel en de beeldlaag beslissen samen; zonder het grote model blijft de beeldlaag gelden."""
+    from verkeerstelling.classifier import Classifier, K
+    v, o = cat.FINE.index(cat.VRACHT), cat.FINE.index(cat.OPLEGGER)
+
+    class Sessie:
+        def __init__(self, kansen, met_vector):
+            self.kansen, self.met_vector = kansen, met_vector
+
+        def run(self, _, feed):
+            n = len(feed["image"])
+            k = np.tile(np.asarray(self.kansen, np.float32), (n, 1))
+            return [np.zeros((n, 512), np.float32), k] if self.met_vector else [k]
+
+    klein = np.full(K, 0.01, np.float32); klein[v], klein[o] = 0.45, 0.40      # beeldlaag: net vrachtwagen
+    groot = np.full(K, 0.001, np.float32); groot[v], groot[o] = 0.10, 0.88     # groot model: duidelijk oplegger
+    clf = Classifier.__new__(Classifier)
+    clf.session, clf.has_fine = Sessie(klein, True), True
+    clf.groot, clf.groot_provider = Sessie(groot, False), "CPUExecutionProvider"
+    crops = [np.zeros((40, 80, 3), np.uint8)] * 6
+    emb, kansen = clf.embed(crops, with_classes=True)
+    assert emb.shape == (6, 512) and kansen.shape == (6, K)
+    assert np.allclose(kansen.sum(1), 1.0, atol=1e-5) and (kansen.argmax(1) == o).all()
+    _, zonder = clf.embed(crops, with_classes=True, groot=False)
+    assert (zonder.argmax(1) == v).all()
+    assert not clf.groot_snel                                   # op de processor: niet voor de extra uitsnedes
+    clf.groot = None
+    assert (clf.embed(crops, with_classes=True)[1].argmax(1) == v).all()
+
+
+def test_framereader_geeft_dezelfde_beelden_in_volgorde():
+    """Vooruit lezen in een eigen draad mag niets veranderen aan welke beelden de verwerking krijgt."""
+    from verkeerstelling.pipeline import FrameReader
+
+    class Cap:
+        def __init__(self):
+            self.i, self.released = 0, False
+
+        def read(self):
+            self.i += 1
+            return (True, self.i) if self.i <= 40 else (False, None)
+
+        def release(self):
+            self.released = True
+
+    cap = Cap()
+    reader = FrameReader(cap, ahead=3)
+    got = []
+    for k in range(40):
+        if k % 3 == 1:
+            assert reader.grab()
+        else:
+            ok, frame = reader.read()
+            assert ok
+            got.append(frame)
+    assert got == [k + 1 for k in range(40) if k % 3 != 1]
+    assert reader.read()[0] is False
+    reader.release()
+    reader.release()        # twee keer loslaten mag
+    assert cap.released
+
+    # Halverwege stoppen: de leesdraad mag niet blijven hangen op een volle wachtrij.
+    cap = Cap()
+    reader = FrameReader(cap, ahead=2)
+    reader.read()
+    reader.release()
+    assert not reader.thread.is_alive() and cap.released
