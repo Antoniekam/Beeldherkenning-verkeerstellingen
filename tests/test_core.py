@@ -517,3 +517,42 @@ def test_groot_beeldmodel_beslist_mee():
     assert not clf.groot_snel                                   # op de processor: niet voor de extra uitsnedes
     clf.groot = None
     assert (clf.embed(crops, with_classes=True)[1].argmax(1) == v).all()
+
+
+def test_framereader_geeft_dezelfde_beelden_in_volgorde():
+    """Vooruit lezen in een eigen draad mag niets veranderen aan welke beelden de verwerking krijgt."""
+    from verkeerstelling.pipeline import FrameReader
+
+    class Cap:
+        def __init__(self):
+            self.i, self.released = 0, False
+
+        def read(self):
+            self.i += 1
+            return (True, self.i) if self.i <= 40 else (False, None)
+
+        def release(self):
+            self.released = True
+
+    cap = Cap()
+    reader = FrameReader(cap, ahead=3)
+    got = []
+    for k in range(40):
+        if k % 3 == 1:
+            assert reader.grab()
+        else:
+            ok, frame = reader.read()
+            assert ok
+            got.append(frame)
+    assert got == [k + 1 for k in range(40) if k % 3 != 1]
+    assert reader.read()[0] is False
+    reader.release()
+    reader.release()        # twee keer loslaten mag
+    assert cap.released
+
+    # Halverwege stoppen: de leesdraad mag niet blijven hangen op een volle wachtrij.
+    cap = Cap()
+    reader = FrameReader(cap, ahead=2)
+    reader.read()
+    reader.release()
+    assert not reader.thread.is_alive() and cap.released
