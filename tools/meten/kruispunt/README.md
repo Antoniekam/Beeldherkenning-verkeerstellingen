@@ -199,16 +199,15 @@ Motorvoertuigen, echt aantal 38:
 
 | beweging | echt | juist geteld | gemist | verkeerde beweging | te veel |
 |---|---|---|---|---|---|
-| W → Z | 19 | 19 | 0 | 0 | 2 (tweede kader op een pick-up; tweede helft van een auto) |
-| Z → W | 13 | 13 | 0 | 0 | 2 (tweede kader op een auto; samengevoegd kader van bestelbus en auto) |
+| W → Z | 18 | 18 | 0 | 0 | 2 (tweede kader op een pick-up; tweede helft van een auto) |
+| Z → W | 15 | 15 | 0 | 0 | 2 (tweede kader op een auto; samengevoegd kader van bestelbus en auto) |
 | O → W | 2 | 2 | 0 | 0 | 0 |
-| W → O | 1 | 1 | 0 | 0 | 0 |
 | W → W (rondje) | 2 | 0 | 0 | 2 | 2 |
 | O → Z | 1 | 0 | 0 | 1 | 0 |
 | totaal | 38 | 35 (92,1%) | 0 | 3 | 6 |
 
 Alle 9 fouten zitten in bewegingen die de tool zelf markeert (geschat begin of eind, of twee stukken gekoppeld); de
-33 ongemarkeerde motorvoertuigen zijn alle juist. De twee bestelbussen die een heel rondje reden (W op, rond het
+31 ongemarkeerde motorvoertuigen zijn alle juist. De twee bestelbussen die een heel rondje reden (W op, rond het
 eiland, W af) telden elk als twee halve ritten. De auto O → Z raakte halverwege zijn kader kwijt aan de auto voor hem;
 de tool schatte W als bestemming en telde het vertrek over Z nog eens los.
 
