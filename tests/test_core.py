@@ -244,6 +244,15 @@ def test_direction_decides_origin_and_destination():
     assert [e.stream for e in ev] == ["West → Oost"]
 
 
+def test_round_trip_over_the_same_arm_counts_once():
+    """Een voertuig dat rond het eiland rijdt en over dezelfde arm vertrekt, is één beweging West → West."""
+    path = [(f, 10 + 6 * f, 340) for f in range(50)] + [(50 + f, 304, 340 - 6 * f) for f in range(1, 14)]
+    path += [(63 + f, 304 - 6 * f, 262) for f in range(1, 50)]
+    ev = _junction_run([path], CROSS)
+    assert [e.stream for e in ev] == ["West → West"]
+    assert any("gekeerd" in r for r in ev[0].reasons)
+
+
 def test_export_has_turning_sheets(tmp_path):
     from openpyxl import load_workbook
     from verkeerstelling.counting import Event

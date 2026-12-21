@@ -180,3 +180,44 @@ Per armlijn: W 63 van 67 gelijk aan de gewone telling, Z 59 van 60, O 18 van 20.
 rotonde zonder aangetoonde valse of dubbele motorvoertuigen. Open blijft: de 3 mogelijke missers (hooguit 4%) en de 5
 voertuigen met een geschatte herkomst of bestemming (7%). Daarmee is 98% per beweging nog niet bewezen, maar de
 grote foutenbron (geparkeerde auto's bij de W-arm, kaders rond het middeneiland) is weg.
+
+Nagekeken op 21 december: de 3 lijnkruisingen zonder beweging zijn geen gemiste voertuigen (een voetganger bij O, een
+vrachtwagen die al als W → Z was geteld, en een tweede kader op een auto die al als Z → W was geteld). Van de
+geschatte bewegingen bleken er 2 een dubbeltelling (twee verschoven kaders op één auto bij de O-arm) en had er 1 de
+verkeerde herkomst (O in plaats van W: de auto kwam achter het eiland vandaan). De eerdere regel "geen vals of dubbel
+motorvoertuig" klopte dus niet. Hersteld: twee kaders op hetzelfde voertuig die vlak na elkaar dezelfde lijn kruisen
+tellen één keer; een kader dat op een gevolgd voertuig ontstaat en meteen de lijn kruist vervalt. Het stuk telt nu 73.
+
+### Vierde blinde meting, elke beweging nagekeken: rbm (Best, 27 nov 11:05-11:10, zon)
+
+Vers stuk (de tweede helft van dezelfde opname als rbj, niet eerder bekeken). De tool telde 57 bewegingen: 44
+motorvoertuigen, 11 fietsers/bromfietsers en 2 voetgangers. Alle 57 zijn op beeld nagekeken; de 4 lijnkruisingen die
+alleen de gewone telling zag, zijn geen gemiste voertuigen (samengevoegd kader, voetganger, een auto die langs de
+W-lijn schampte en een auto die wel is geteld).
+
+Motorvoertuigen, echt aantal 38:
+
+| beweging | echt | juist geteld | gemist | verkeerde beweging | te veel |
+|---|---|---|---|---|---|
+| W → Z | 19 | 19 | 0 | 0 | 2 (tweede kader op een pick-up; tweede helft van een auto) |
+| Z → W | 13 | 13 | 0 | 0 | 2 (tweede kader op een auto; samengevoegd kader van bestelbus en auto) |
+| O → W | 2 | 2 | 0 | 0 | 0 |
+| W → O | 1 | 1 | 0 | 0 | 0 |
+| W → W (rondje) | 2 | 0 | 0 | 2 | 2 |
+| O → Z | 1 | 0 | 0 | 1 | 0 |
+| totaal | 38 | 35 (92,1%) | 0 | 3 | 6 |
+
+Alle 9 fouten zitten in bewegingen die de tool zelf markeert (geschat begin of eind, of twee stukken gekoppeld); de
+33 ongemarkeerde motorvoertuigen zijn alle juist. De twee bestelbussen die een heel rondje reden (W op, rond het
+eiland, W af) telden elk als twee halve ritten. De auto O → Z raakte halverwege zijn kader kwijt aan de auto voor hem;
+de tool schatte W als bestemming en telde het vertrek over Z nog eens los.
+
+Hersteld na deze meting: wie over een arm het kruispunt op rijdt, tot voorbij het midden komt en na minstens 3 s over
+dezelfde arm vertrekt, is één beweging met dezelfde herkomst en bestemming (reden "gekeerd op het kruispunt"). Op dit
+stuk daarna 42 motorvoertuigen geteld, 37 van 38 juist (97,4%), 4 te veel. Eerdere stukken: rbh 64 en rbg 162 (elk één
+rondje minder dubbel), rbj 73, rbi 84, rbe 74, rbd 81, rbf 145; camera 28 ongewijzigd (107 en 121).
+
+Stand: gemist is op de rotonde in geen van de vier blinde metingen aangetoond. De eis van 98% juiste beweging en
+hooguit 2% te veel is blind nog niet gehaald (92% juist, 16% te veel op dit stuk). Wat overblijft is steeds hetzelfde:
+een tweede kader op een voertuig dat achter het eiland langs rijdt, en twee auto's vlak achter elkaar waarvan de
+kaders wisselen. De ongemarkeerde bewegingen zijn in alle vier de metingen juist.

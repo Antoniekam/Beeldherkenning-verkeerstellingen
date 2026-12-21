@@ -395,6 +395,16 @@ class Junction:
         # stilstaande punt er niet bij: de lijn ertussen zou anders een armlijn kunnen kruisen.
         return history[k:] if history[k][0] - history[k - 1][0] >= self.JUMP_S * self.fps else history[k - 1:]
 
+    def _round_trip(self, part) -> bool:
+        """Kwam het spoor tussen binnenkomst en vertrek over dezelfde arm tot voorbij het midden van het kruispunt?
+        Een kader dat vlak achter de lijn op een vertrekkend voertuig overspringt, komt daar niet."""
+        if len(part) < 3:
+            return False
+        pts = np.array([_anchor(o[1]) for o in part])
+        start = pts[0]
+        far = float(np.max(np.hypot(*(pts - start).T)))
+        return far >= float(np.hypot(*(self.centre - start)))
+
     # --- van rit naar beweging(en) ---
     def _groups(self, crossings):
         """Verdeelt de kruisingen in passages: een lijn die opnieuw wordt gekruist begint een nieuwe passage
@@ -412,6 +422,7 @@ class Junction:
         onvolledige: aan elkaar koppelen of schatten."""
         done: list[Movement] = []
         halves: list[tuple] = []          # (rit, kruising, deel van de rit, komt binnen?)
+        uturn: set = set()
         for ride in sorted(rides, key=lambda r: r.start):
             pts = np.array([_anchor(o[1]) for o in ride.history])
             if self._moved(pts) < self.MIN_MOVE * float(
@@ -449,7 +460,18 @@ class Junction:
                         # over dezelfde lijn terug, zonder daarna een andere arm te bereiken: geen nieuw voertuig.
                         continue
                 kept.append(g)
-            groups = kept
+            # Keren: over een arm het kruispunt op en seconden later over dezelfde arm er weer af, nadat het spoor
+            # tot voorbij het midden is gekomen (op een rotonde: rond het eiland). Dat is één voertuig met herkomst
+            # en bestemming op dezelfde arm, niet twee halve ritten.
+            groups = kept[:1]
+            for g in kept[1:]:
+                a, b = groups[-1][-1], g[0]
+                if a[1] == b[1] and self.inward(a[1], a[2]) and not self.inward(b[1], b[2]) \
+                        and b[0] - a[0] >= self.HOP_S * self.fps and self._round_trip(ride.history[a[4]:b[4] + 1]):
+                    groups[-1] = groups[-1] + g
+                    uturn.add((id(ride), a[0]))
+                    continue
+                groups.append(g)
             for gi, g in enumerate(groups):
                 lo = 0 if gi == 0 else (groups[gi - 1][-1][4] + g[0][4]) // 2
                 hi = len(ride.history) if gi == len(groups) - 1 else (g[-1][4] + groups[gi + 1][0][4]) // 2
@@ -464,6 +486,8 @@ class Junction:
                     m = Movement(ride, entry[1], leave[1], entry, leave, history=part)
                     if ride.longest_gap > self.LONG_GAP_S * self.fps:
                         m.reasons.append(PAIRED)
+                    if (id(ride), entry[0]) in uturn:
+                        m.reasons.append(UTURN)
                     done.append(m)
                 else:
                     halves.append((ride, entry or leave, part))
