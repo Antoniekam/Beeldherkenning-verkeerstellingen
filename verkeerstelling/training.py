@@ -74,3 +74,9 @@ def record(project: Project, ev) -> None:
         if new:
             w.writerow(["video", "frame", "x1", "y1", "x2", "y2", "categorie_automatisch", "categorie_gebruiker"])
         w.writerow([project.video, ev.frame, *ev.box, ev.category_auto, label])
+    try:
+        # Dezelfde beoordeling ook als label in de trainingsbibliotheek (met wie en wanneer), voor het bijtrainen.
+        from . import bibliotheek
+        bibliotheek.beoordeeld(project, ev)
+    except Exception:
+        pass                                   # een probleem met de bibliotheek mag het controleren niet ophouden

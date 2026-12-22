@@ -17,12 +17,13 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import export, instelcheck, klok, pipeline, snelheid, training
+from .. import bibliotheek, export, instelcheck, klok, pipeline, snelheid, training
 from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
 from ..project import Project
+from .leren import LerenTab
 
 
 def nl(x: float, d: int = 1) -> str:
@@ -220,6 +221,12 @@ class Worker(QThread):
                 self.device = detectors[s.model].device_label
                 self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
                 pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors)
+                if classifier is not None and not self.stop:
+                    try:
+                        # Twijfelgevallen en een kleine steekproef klaarzetten om na te kijken (tabblad 4. Leren).
+                        bibliotheek.oogst(p)
+                    except Exception:
+                        pass               # een probleem met de bibliotheek mag de telling niet ophouden
                 self.videoDone.emit(p.video)
             self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
@@ -296,6 +303,7 @@ class MainWindow(QMainWindow):
         self.project: Project | None = None
         self.worker: Worker | None = None
         self.visible_events: list = []
+        self.review_shortcuts: list = []
 
         self.projects: dict[str, Project] = {}
         self.proef: dict[str, instelcheck.Proef] = {}   # video -> uitkomst van de controle met proefbeelden
@@ -311,10 +319,23 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self._build_setup(), "1. Instellen")
         self.tabs.addTab(self._build_run(), "2. Verwerken")
         self.tabs.addTab(self._build_review(), "3. Controleren en exporteren")
+        self.leren = LerenTab()
+        self.tabs.addTab(self.leren, "4. Leren")
         self.tabs.setTabEnabled(1, False)
         self.tabs.setTabEnabled(2, False)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        self._tab_changed(0)
         self.setStyleSheet(STYLE)
         self.load_list()
+
+    def _tab_changed(self, i):
+        # Controleren en Leren gebruiken dezelfde sneltoetsen; alleen die van het zichtbare tabblad staan aan.
+        for sc in self.review_shortcuts:
+            sc.setEnabled(i == 2)
+        for sc in self.leren.sneltoetsen:
+            sc.setEnabled(i == 3)
+        if i == 3:
+            self.leren.laad()
 
     # ---------------------------------------------------------------- Lijst met video's
     def _build_list(self):
@@ -1166,7 +1187,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _, c=c: self.set_category(c))
             grid.addWidget(b, i // 3, i % 3)
             self.cat_buttons.append(b)
-            QShortcut(QKeySequence(SHORTCUTS[i]), w, activated=lambda c=c: self.set_category(c))
+            self.review_shortcuts.append(QShortcut(QKeySequence(SHORTCUTS[i]), w, activated=lambda c=c: self.set_category(c)))
         rl.addLayout(grid)
         row = QHBoxLayout()
         ok = QPushButton("Klopt  (Enter)")
@@ -1179,7 +1200,7 @@ class MainWindow(QMainWindow):
         rl.addLayout(row)
         for key, fn in ((Qt.Key_Return, self.confirm), (Qt.Key_Enter, self.confirm), (Qt.Key_Space, self.confirm),
                         (Qt.Key_Delete, self.remove)):
-            QShortcut(QKeySequence(key), w, activated=fn)
+            self.review_shortcuts.append(QShortcut(QKeySequence(key), w, activated=fn))
         hint = QLabel("Sneltoetsen: de letter of het cijfer op de knop kiest de categorie, Enter of spatie bevestigt, Delete verwijdert de telling. "
                       "Daarna springt de lijst vanzelf naar de volgende. Met de pijltjes blader je zelf.")
         hint.setObjectName("hint")

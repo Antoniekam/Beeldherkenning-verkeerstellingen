@@ -8,7 +8,16 @@ a = Analysis(
     # Alle databestanden van het pakket (categoriemodel, klassenlaag, samenvoegmodel, klok-tekens). Met een
     # patroon, zodat een nieuw bestand niet vergeten kan worden (v1.2.0 miste klassen_model.npz).
     datas=[("../verkeerstelling/*.npz", "verkeerstelling"), ("../verkeerstelling/*.json", "verkeerstelling"),
-           ("../build_models/*.onnx", "models")],
+           ("../build_models/*.onnx", "models"),
+           # Bijtrainen (tabblad 4. Leren): het startbestand en de broncode die de trainingsomgeving nodig heeft.
+           ("../tools/leerkring/Bijtrainen.bat", "leerkring"),
+           ("../tools/leerkring/*.py", "leerkring/bron/tools/leerkring"),
+           ("../tools/export_*.py", "leerkring/bron/tools"),
+           ("../tools/meten/klassen/train.py", "leerkring/bron/tools/meten/klassen"),
+           ("../tools/meten/klassen/beeldlaag*.npz", "leerkring/bron/tools/meten/klassen"),
+           ("../verkeerstelling/*.py", "leerkring/bron/verkeerstelling"),
+           ("../verkeerstelling/*.npz", "leerkring/bron/verkeerstelling"),
+           ("../verkeerstelling/*.json", "leerkring/bron/verkeerstelling")],
     hiddenimports=[],
     excludes=["torch", "matplotlib", "tkinter", "PySide6.QtWebEngineCore", "PySide6.QtQml", "PySide6.QtQuick",
               "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf", "PySide6.QtCharts"],
