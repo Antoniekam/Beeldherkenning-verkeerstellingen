@@ -37,3 +37,7 @@ Na 1.4.0 (zie docs/klassen.md): `ft4.py` (trainen met beeldvariatie, geen winst)
 lineaire laag van het grote beeldmodel ViT-L/14), `ft5.py cache|train 6` (laatste blok van het grote model
 bijtrainen; `pt2npz.py ft5_L.pt ../beeldlaag_groot.npz`), `evalsave.py` en `ens.py` (twee modellen samen),
 `schoon.py` (uitkomst zonder de twijfelachtige labels uit de tweede ronde).
+
+Bij een volgende trainronde met extra uitsnedes: `cacheadd.py B|L` vult de tussenuitkomsten van beide modellen
+aan zonder de hele cache te kopiëren, en `predpt.py B|L MODEL.pt UIT` rekent de uitkomst van een bewaard
+model op controlestukken en blinde camera's opnieuw uit.

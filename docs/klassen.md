@@ -374,4 +374,45 @@ niet beoordeelde uitsnedes (3.095 van trainingscamera's, door beide modellen beo
 zitten geen motoren meer en de moeilijke zware voertuigen zijn vrijwel allemaal recht van voren of achteren.
 Verder komen vraagt dus nieuwe beelden: meer motoren, meer vrachtwagens met aanhanger, meer zijaanzichten.
 
+### Nieuwe camera's erbij en beide modellen opnieuw getraind (22 december 2026, 1.5.2)
+
+Voor meer motoren, vrachtwagens met aanhanger en zijaanzichten zijn 153 nieuwe stukken van tien minuten
+opgehaald (126 camera's, waarvan 90 nieuw), gekozen op zijaanzicht. Daaruit zijn 1.514 uitsnedes op groot
+formaat beoordeeld (30 tot 36 per vel), steeds zonder de uitkomst van het programma te zien: 96 motoren,
+555 zware voertuigen van blinde camera's, 755 van trainingscamera's en 108 gericht gezochte vrachtwagens
+met aanhanger. Ruim een derde van de zware voertuigen is uit één beeld niet te bepalen en telt niet mee.
+De blinde meting groeit daarmee van 739 naar 1.146 voertuigen van 101 camera's die nooit in de training
+zaten. Het aantal trainvoorbeelden van de vrachtwagen met aanhanger gaat van 34 naar 77.
+
+| Eén uitsnede per voertuig, beide modellen samen | 1.5.1 | 1.5.2 |
+|---|---|---|
+| Controlestukken (1.308) | 97,8% | 98,1% |
+| Blinde camera's (1.146) | 96,0% | 96,0% |
+| waarvan de 739 van de vorige meting | 96,6% | 95,9% |
+| waarvan de 407 nieuwe | 94,8% | 96,1% |
+| Blind, alleen wat het programma zeker noemt | 98,2% (988 van 1.006) | 98,9% (995 van 1.006) |
+| Blind, deel met de vlag twijfel | 12,2% | 12,2% |
+
+Het totaal op de blinde camera's verandert dus niet. Wat wel verandert: de fouten die het programma maakt
+zonder de vlag twijfel dalen van 18 naar 11, en de vrachtwagen met aanhanger wordt vaker herkend (10 van 18,
+was 6 van 18). Per klasse blind (1.5.2, herkend / zuiver): Bestelauto 98 / 99 (300), Trekker met oplegger
+98 / 95 (292), Vrachtwagen 95 / 95 (150), Bus 98 / 94 (46), Motor 98 / 96 (51), Personenauto 98 / 99 (102),
+Vrachtwagen met aanhanger 56 / 83 (18). De meting met de classificatie van het programma zelf
+(`evalonnx.py` met beide geëxporteerde modellen) geeft dezelfde uitkomst: controlestukken 1.283 van 1.308,
+blinde camera's 1.100 van 1.146, fout zonder twijfel 11 van 1.006.
+
+Een eerste trainronde met alleen de nieuwe voorbeelden gaf geen winst (samen 95,9%). Het plafond voor één
+uitsnede ligt op deze beelden rond 96%: bijna de helft van de overgebleven fouten is een verwisseling tussen
+vrachtwagen, trekker met oplegger en vrachtwagen met aanhanger. Meer voorbeelden van dezelfde soort lossen
+dat niet op. De volgende stap is daarom de beslissing voor zware voertuigen over het hele spoor te nemen,
+met het zwaarste gewicht voor het beeld van opzij, waar de koppeling en de assen te zien zijn.
+
+Op sporen, zoals het programma werkt (stemmen over de vijf scherpste uitsnedes; `vote5.py`, `vote6.py`), is
+1.5.2 gemeten op de 289 blinde sporen van de vorige meting: 278 goed (96,2%, 1.5.1 had 95,2%), fout zonder
+twijfel 2 van 237, zware voertuigen 101 van 104. Per klasse (herkend / zuiver): Personenauto 98 / 100,
+Bestelauto 98 / 98, Vrachtwagen 97 / 97, Trekker met oplegger 98 / 95, Bus 100 / 93. Het idee om bij zware
+voertuigen het beeld van opzij (het breedste kader) zwaarder te laten wegen is ook gemeten en geeft geen
+winst: 274 tot 276 goed, tegen 278 met gewoon stemmen. Stemmen over alle beelden van het spoor (276) is
+ook niet beter dan over de vijf scherpste. Van de 407 nieuwe blinde voertuigen zijn nog geen sporen gemaakt.
+
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.
