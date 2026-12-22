@@ -407,4 +407,12 @@ vrachtwagen, trekker met oplegger en vrachtwagen met aanhanger. Meer voorbeelden
 dat niet op. De volgende stap is daarom de beslissing voor zware voertuigen over het hele spoor te nemen,
 met het zwaarste gewicht voor het beeld van opzij, waar de koppeling en de assen te zien zijn.
 
+Op sporen, zoals het programma werkt (stemmen over de vijf scherpste uitsnedes; `vote5.py`, `vote6.py`), is
+1.5.2 gemeten op de 289 blinde sporen van de vorige meting: 278 goed (96,2%, 1.5.1 had 95,2%), fout zonder
+twijfel 2 van 237, zware voertuigen 101 van 104. Per klasse (herkend / zuiver): Personenauto 98 / 100,
+Bestelauto 98 / 98, Vrachtwagen 97 / 97, Trekker met oplegger 98 / 95, Bus 100 / 93. Het idee om bij zware
+voertuigen het beeld van opzij (het breedste kader) zwaarder te laten wegen is ook gemeten en geeft geen
+winst: 274 tot 276 goed, tegen 278 met gewoon stemmen. Stemmen over alle beelden van het spoor (276) is
+ook niet beter dan over de vijf scherpste. Van de 407 nieuwe blinde voertuigen zijn nog geen sporen gemaakt.
+
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.
