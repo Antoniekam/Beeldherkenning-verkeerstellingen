@@ -32,10 +32,17 @@ if not exist "%WERK%\env\Scripts\python.exe" (
   "%UV%" pip install --python "%WERK%\env\Scripts\python.exe" open_clip_torch onnx scikit-learn opencv-python-headless onnxruntime-directml numpy || goto :mislukt
 )
 set "BIB=%~1"
+set "REST="
+:opties
+shift
+if "%~1"=="" goto :start
+set "REST=%REST% %1"
+goto :opties
+:start
 if "%BIB%"=="" (
   "%WERK%\env\Scripts\python.exe" -u "%BRON%\tools\leerkring\bijtrainen.py"
 ) else (
-  "%WERK%\env\Scripts\python.exe" -u "%BRON%\tools\leerkring\bijtrainen.py" --bibliotheek "%BIB%" %2 %3 %4 %5 %6
+  "%WERK%\env\Scripts\python.exe" -u "%BRON%\tools\leerkring\bijtrainen.py" --bibliotheek "%BIB%" %REST%
 )
 exit /b %ERRORLEVEL%
 
