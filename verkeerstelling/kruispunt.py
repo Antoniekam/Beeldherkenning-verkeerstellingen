@@ -244,6 +244,100 @@ class Stitcher:
         return rides
 
 
+class Clutter:
+    """Leert vaste kaders: plekken waar het model steeds hetzelfde kader geeft zonder dat er iets rijdt. Dat is een
+    geparkeerde auto (bijna elk beeld, hoge score) of iets dat op een voertuig lijkt (een middeneiland met
+    beplanting, een bord: zwakke score, maar seconden achter elkaar op precies dezelfde plek). Een spoor dat op
+    zo'n kader ligt, zegt niets over waar het voertuig is."""
+
+    SPAN_S = 45.0         # pas na zo lang telt een plek als vast: een wachtend voertuig staat er korter
+    RUN_S = 1.0           # zo lang aaneen gezien telt als 'staat stil' (een passerend voertuig is eerder weg)
+    STILL_S = 5.0         # zoveel stilstaande tijd in totaal
+    BUCKET_S = 5.0        # of: in zoveel losse tijdvakken van deze lengte teruggekomen (een zwak kader flikkert)
+    BUCKETS = 8
+    WEAK = 0.25           # gemiddelde score daaronder: geen echt voertuig
+    PRESENT = 0.5         # of: in minstens dit deel van de beelden gezien (geparkeerd)
+    IOU = 0.7
+
+    def __init__(self):
+        self.box = np.zeros((0, 4))
+        self.first = np.zeros(0)        # beeld waarin de plek het eerst is gezien
+        self.last = np.zeros(0)
+        self.first_call = np.zeros(0)
+        self.last_call = np.zeros(0)
+        self.count = np.zeros(0)
+        self.run = np.zeros(0)
+        self.still = np.zeros(0)
+        self.score = np.zeros(0)
+        self.buckets = np.zeros(0)
+        self.calls = 0
+        self.version = 0
+        self._static = np.zeros((0, 4))
+
+    @staticmethod
+    def iou(box, boxes):
+        iw = np.minimum(box[2], boxes[:, 2]) - np.maximum(box[0], boxes[:, 0])
+        ih = np.minimum(box[3], boxes[:, 3]) - np.maximum(box[1], boxes[:, 1])
+        inter = np.clip(iw, 0, None) * np.clip(ih, 0, None)
+        return inter / ((box[2] - box[0]) * (box[3] - box[1]) + (boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1])
+                        - inter + 1e-9)
+
+    def update(self, frame_idx: int, fps: float, boxes, scores) -> None:
+        self.calls += 1
+        per_s = max(1.0, fps)           # beelden per seconde
+        for b, sc in zip(np.asarray(boxes, float).reshape(-1, 4), np.asarray(scores, float).reshape(-1)):
+            k = -1
+            if len(self.box):
+                io = self.iou(b, self.box)
+                k = int(np.argmax(io))
+                if io[k] < self.IOU:
+                    k = -1
+            if k < 0:
+                self.box = np.vstack([self.box, b])
+                for name, v in (("first", frame_idx), ("last", frame_idx), ("first_call", self.calls),
+                                ("last_call", self.calls), ("count", 1), ("run", 1), ("still", 0), ("score", sc),
+                                ("buckets", 1)):
+                    setattr(self, name, np.append(getattr(self, name), v))
+                continue
+            if self.last_call[k] == self.calls:
+                continue                # al een kader op deze plek in dit beeld
+            self.run[k] = self.run[k] + 1 if self.calls - self.last_call[k] <= 3 else 1
+            step = (frame_idx - self.first[k]) / max(1.0, self.calls - self.first_call[k])     # beelden per aanroep
+            if self.run[k] * step >= self.RUN_S * per_s:
+                self.still[k] += step
+            if frame_idx // (self.BUCKET_S * per_s) != self.last[k] // (self.BUCKET_S * per_s):
+                self.buckets[k] += 1
+            self.box[k] = 0.9 * self.box[k] + 0.1 * b
+            self.score[k] = (self.score[k] * self.count[k] + sc) / (self.count[k] + 1)
+            self.count[k] += 1
+            self.last[k], self.last_call[k] = frame_idx, self.calls
+        if self.calls % 50 == 0:
+            self._refresh(frame_idx, per_s)
+
+    def _refresh(self, frame_idx: int, per_s: float) -> None:
+        span = self.last - self.first
+        present = self.count / np.maximum(1.0, self.last_call - self.first_call + 1)
+        weak = (self.score < self.WEAK) & ((self.still >= self.STILL_S * per_s) | (self.buckets >= self.BUCKETS))
+        static = (span >= self.SPAN_S * per_s) & (weak | (present >= self.PRESENT))
+        new = self.box[static]
+        if len(new) != len(self._static) or (len(new) and not np.allclose(new, self._static, atol=8)):
+            self._static, self.version = new.copy(), self.version + 1
+        # Opruimen: plekken die lang niet meer zijn gezien en nooit vast werden.
+        keep = static | (self.last >= frame_idx - 30 * per_s)
+        if not keep.all():
+            for name in ("first", "last", "first_call", "last_call", "count", "run", "still", "score", "buckets"):
+                setattr(self, name, getattr(self, name)[keep])
+            self.box = self.box[keep]
+
+    def on(self, boxes) -> np.ndarray:
+        """Per kader: ligt het op een vaste plek?"""
+        boxes = np.asarray(boxes, float).reshape(-1, 4)
+        hit = np.zeros(len(boxes), bool)
+        for s in self._static:
+            hit |= self.iou(s, boxes) >= 0.6
+        return hit
+
+
 @dataclass
 class Movement:
     ride: Ride
@@ -282,6 +376,8 @@ class Junction:
         self.lines = list(lines)
         self.end_tolerance = end_tolerance
         self.stitcher = stitcher or Stitcher()
+        self.clutter = Clutter()
+        self._clean: dict[int, tuple] = {}
         mids = np.array([[(l.p1[0] + l.p2[0]) / 2, (l.p1[1] + l.p2[1]) / 2] for l in self.lines]) if self.lines else np.zeros((1, 2))
         self.centre = mids.mean(axis=0)
         self._by_name = {l.name: l for l in self.lines}
@@ -313,7 +409,7 @@ class Junction:
 
     def has_left(self, track) -> bool:
         """Was de laatste kruising van dit spoor een vertrek van het kruispunt?"""
-        n = len(track.history)
+        n = (track.history[0][0], len(track.history))      # een geknipt spoor heeft meer stukken met hetzelfde nummer
         hit = self._left.get(track.id)
         if hit is None or hit[0] != n:
             cr = crossings_of(track.history, self.lines, 0.0)
@@ -327,7 +423,7 @@ class Junction:
         self.fps = fps
         moving = []
         for t in tracks:
-            pieces = self._split(t.history)
+            pieces = [piece for part in self._off_clutter(t) for piece in self._split(part)]
             whole = len(pieces) == 1
             for piece in pieces:
                 clean = self._despike(piece)
@@ -365,6 +461,52 @@ class Junction:
             return history
         keep = [o for o, bad in zip(history, spike) if not bad]
         return keep if len(keep) < n else history
+
+    def _off_clutter(self, track):
+        """Het spoor zonder de waarnemingen op een vast kader (middeneiland, geparkeerde auto). Lag het er langer
+        dan JUMP_S op, dan is niet meer zeker dat het daarna nog hetzelfde voertuig volgt: het spoor wordt daar
+        geknipt en het aaneenknopen beslist of de stukken bij elkaar horen."""
+        h = track.history
+        if not len(self.clutter._static) or len(h) < 2:
+            return [h]
+        key = (len(h), self.clutter.version)
+        hit = self._clean.get(track.id)
+        if hit is not None and hit[0] == key:
+            return hit[1]
+        on = self.clutter.on([o[1] for o in h])
+        # Alleen een kader dat op de vaste plek blijft liggen telt: een voertuig dat vóór een geparkeerde auto langs
+        # rijdt, ligt er ook even op, maar rijdt door.
+        i = 0
+        while i < len(h):
+            if not on[i]:
+                i += 1
+                continue
+            k = i
+            while k + 1 < len(h) and on[k + 1]:
+                k += 1
+            ca, cb = _centre(h[i][1]), _centre(h[k][1])
+            stays = h[k][0] - h[i][0] >= self.JUMP_S * self.fps \
+                and float(np.hypot(*(cb - ca))) < 0.3 * _size(h[i][1])
+            if not stays:
+                on[i:k + 1] = False
+            i = k + 1
+        parts, cur, since = [], [], None
+        for o, bad in zip(h, on):
+            if bad:
+                since = o[0] if since is None else since
+                continue
+            if since is not None and cur:
+                parts.append(cur)
+                cur = []
+            since = None
+            cur.append(o)
+        if cur:
+            parts.append(cur)
+        parts = parts if on.any() else [h]
+        if len(self._clean) > 20000:
+            self._clean.clear()
+        self._clean[track.id] = (key, parts)
+        return parts
 
     def _split(self, history):
         """Knipt een spoor waar het kader na een tijd zonder waarneming ver weg weer opduikt. De volger heeft het

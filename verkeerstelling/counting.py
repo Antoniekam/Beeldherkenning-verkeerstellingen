@@ -159,6 +159,11 @@ class Counter:
         self._waiting: list = []
         self.event_tracks: dict[int, list] = {}    # telling -> sporen waaruit de rit bestaat (kruispunt)
 
+    def see(self, frame_idx: int, fps: float, boxes, scores) -> None:
+        """Kruispunt: alle kaders van dit beeld (ook zwakke), om vaste kaders te leren (eiland, geparkeerde auto)."""
+        if self.turns is not None:
+            self.turns.clutter.update(frame_idx, fps, boxes, scores)
+
     def observe(self, track, frame_idx: int):
         """Kijkt of de laatste beweging van een track een tellijn kruist. Geeft nieuwe kruisingen terug.
 
