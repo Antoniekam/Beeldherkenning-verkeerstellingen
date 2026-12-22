@@ -239,8 +239,8 @@ fietsers/voetgangers. Alle 39 zijn nagekeken, de zes drukke momenten beeld voor 
 | verkeerde beweging | 0 |
 | te veel | 6 |
 
-Per beweging: Z → W 17 van 17, W → Z 8 van 8, O → W 3 van 3. De 6 te veel: een aanhanger achter een bestelbus die
-apart telde (niet gemarkeerd), een tweede kader op een auto die de W-straat in reed, en vier keer een auto waarvan
+Per beweging: Z → W 16 van 16, W → Z 9 van 9, O → W 3 van 3. De 6 te veel: een aanhanger achter een bestelbus die
+apart telde (niet gemarkeerd), twee keer een tweede kader op een auto bij de W-arm, en drie keer een auto waarvan
 de binnenkomst en het vertrek als twee losse halve ritten telden omdat het spoor rond het eiland brak en de helften
 niet aan elkaar werden gekoppeld (alle vijf gemarkeerd als geschat).
 
