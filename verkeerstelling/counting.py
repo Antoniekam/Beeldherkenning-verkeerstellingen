@@ -85,6 +85,7 @@ class Event:
     kmh_marge: float | None = None  # 95%-foutmarge van die meting in km/h
     dark: bool = False            # was het beeld donker (nacht) toen het voertuig de lijn kruiste?
     model: str = ""               # detectiemodel van dat tijdsblok (wisselt mee met dag en nacht)
+    oneens: bool = False          # de twee beeldmodellen kozen een andere klasse (voor de leerwachtrij, geen twijfelvlag)
 
     def to_dict(self):
         return asdict(self)

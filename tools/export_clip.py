@@ -1,6 +1,6 @@
 """Zet het CLIP-beeldmodel (open_clip ViT-B/16, LAION-400M, MIT-licentie) om naar ONNX.
 
-Gebruik: python tools/export_clip.py <uitvoermap>
+Gebruik: python tools/export_clip.py <uitvoermap> [beeldlaag.npz]
 Vereist: pip install torch open_clip_torch onnx
 """
 import copy
@@ -29,7 +29,8 @@ model.load_state_dict(state)
 model = model.float().eval()
 
 
-FINE = Path(__file__).parent / "meten" / "klassen" / "beeldlaag.npz"
+# Tweede argument: een ander gewichtenbestand (tools/leerkring/bijtrainen.py); standaard dat van de repository.
+FINE = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).parent / "meten" / "klassen" / "beeldlaag.npz"
 
 
 class Vision(torch.nn.Module):

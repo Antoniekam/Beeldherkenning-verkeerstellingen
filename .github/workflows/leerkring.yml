@@ -1,0 +1,33 @@
+name: Bijtrainen proefdraaien
+
+# Draait Bijtrainen.bat van begin tot eind op Windows met een kleine verzonnen bibliotheek: omgeving opzetten,
+# trainen, omzetten naar ONNX, meten met de echte Classifier en de modelkaart schrijven. Zonder videokaart en
+# zonder het grote beeldmodel, dus alleen een controle dat de keten werkt.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["tools/leerkring/**", "tools/export_clip.py", "verkeerstelling/bibliotheek.py", ".github/workflows/leerkring.yml"]
+
+jobs:
+  proef:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Proefbibliotheek maken
+        run: |
+          pip install numpy opencv-python-headless onnxruntime
+          python tools/leerkring/proefbibliotheek.py proefbib
+      - name: Bijtrainen.bat
+        shell: cmd
+        env:
+          LEERKRING_TORCH: https://download.pytorch.org/whl/cpu
+        run: tools\leerkring\Bijtrainen.bat proefbib --zonder-groot --rondes 1 --minimaal 20 --versie proef
+      - name: Modelkaart tonen
+        shell: cmd
+        run: |
+          type proefbib\modellen\proef\kaart.txt
+          if not exist proefbib\modellen\proef\clip_vision.onnx exit /b 1

@@ -41,7 +41,16 @@ GROOT = "clip_groot.onnx"
 GROOT_GEWICHT = 0.4
 
 
+def eigen_model(naam: str = "clip_vision.onnx") -> Path | None:
+    """Een zelf bijgetrainde modelversie die in gebruik is genomen (bibliotheek.neem_over) gaat voor op het
+    meegeleverde model. Terugzetten = de map 'eigen' weghalen; dat doet het programma zelf."""
+    f = models_dir() / "eigen" / naam
+    return f if f.exists() and (models_dir() / "eigen" / "clip_vision.onnx").exists() else None
+
+
 def groot_path() -> Path | None:
+    if eigen_model() is not None:
+        return eigen_model(GROOT)              # een eigen versie hoort bij zijn eigen grote model (of geen)
     for base in (bundled_models_dir(), models_dir()):
         if base and (base / GROOT).exists():
             return base / GROOT
@@ -63,7 +72,7 @@ def prepare(crop: np.ndarray, size: int = 224) -> np.ndarray:
 class Classifier:
     def __init__(self, model_path: str | None = None, progress=None, groot: str | bool | None = None):
         """groot: pad naar het grote beeldmodel, False om het niet te gebruiken; standaard het meegeleverde."""
-        path = Path(model_path) if model_path else ensure_file("clip_vision.onnx", CLIP_URL, progress)
+        path = Path(model_path) if model_path else (eigen_model() or ensure_file("clip_vision.onnx", CLIP_URL, progress))
         self.session, self.provider = create_session(path)
         # Nieuwere beeldmodellen geven naast de vector ook de kans per klasse (bijgetrainde beeldlaag).
         outs = self.session.get_outputs()
@@ -89,6 +98,7 @@ class Classifier:
             h = np.load(head, allow_pickle=False)
             if [str(c) for c in h["classes"]] == cat.FINE:
                 self.head = (h["W"].astype(np.float32), h["b"].astype(np.float32))
+        self.oneens = np.zeros(0, bool)
         self.examples = np.zeros((0, 512), np.float32)        # beoordeelde voorbeelden van de gebruiker
         self.example_cat = np.zeros(0, int)
 
@@ -101,7 +111,7 @@ class Classifier:
         """Vector per uitsnede. Met with_classes=True ook de kans per klasse volgens de bijgetrainde beeldlaag
         (N, 17), of None als het beeldmodel die laag niet heeft (model van voor versie 1.3). Is het grote
         beeldmodel er, dan beslist dat mee (groot=False slaat het over)."""
-        out, fine = [], []
+        out, fine, oneens = [], [], []
         for i in range(0, len(crops), 16):
             batch = np.stack([prepare(c) for c in crops[i:i + 16]])
             res = self.session.run(None, {"image": batch})
@@ -111,10 +121,14 @@ class Classifier:
                 if groot and self.groot is not None:
                     g = np.concatenate([self.groot.run(None, {"image": batch[j:j + 4]})[0]
                                         for j in range(0, len(batch), 4)]).astype(np.float32)
+                    oneens.append(f.argmax(1) != g.argmax(1))
                     f = (f + 1e-6) ** (1 - GROOT_GEWICHT) * (g + 1e-6) ** GROOT_GEWICHT
                     f /= f.sum(1, keepdims=True)
                 fine.append(f)
         emb = np.concatenate(out) if out else np.zeros((0, 512), np.float32)
+        # Per uitsnede van de laatste aanroep: kozen de twee beeldmodellen een andere klasse? Zulke voertuigen zijn
+        # de leerzaamste om na te kijken (bibliotheek.oogst). Leeg als het grote model niet meedeed.
+        self.oneens = np.concatenate(oneens) if oneens else np.zeros(0, bool)
         if not with_classes:
             return emb
         return emb, (np.concatenate(fine).astype(np.float32) if fine else None)

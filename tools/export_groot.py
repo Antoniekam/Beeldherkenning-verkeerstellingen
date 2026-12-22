@@ -2,7 +2,7 @@
 naar ONNX. Dit tweede model beslist samen met de beeldlaag van het gewone model over de voertuigklasse
 (gemeten winst en kosten: docs/klassen.md).
 
-Gebruik: python tools/export_groot.py <uitvoermap>
+Gebruik: python tools/export_groot.py <uitvoermap> [beeldlaag_groot.npz]
 Vereist: pip install torch open_clip_torch onnx
 """
 import sys
@@ -12,7 +12,7 @@ import numpy as np
 import open_clip
 import torch
 
-FINE = Path(__file__).parent / "meten" / "klassen" / "beeldlaag_groot.npz"
+FINE = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(__file__).parent / "meten" / "klassen" / "beeldlaag_groot.npz"
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 out.mkdir(parents=True, exist_ok=True)
