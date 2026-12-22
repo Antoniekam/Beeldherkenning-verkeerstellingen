@@ -304,7 +304,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
 
     def detector_for(name: str) -> Detector:
         if name not in detectors:
-            detectors[name] = Detector(name, conf=min(s.confidence, 0.1))
+            # Kruispunt: ook heel zwakke kaders, om vaste kaders (middeneiland) te leren; het volgen gebruikt ze niet.
+            detectors[name] = Detector(name, conf=min(s.confidence, 0.05 if s.junction else 0.1))
         return detectors[name]
 
     blocks: list[tuple[int, bool, str]] = []     # (eerste beeld, donker?, model) van elk tijdsblok
@@ -412,6 +413,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                 light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
             light.observe(idx, frame)
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
+        counter.see(idx, fps, det.boxes, det.scores)
         fh, fw = frame.shape[:2]
         for t in tracks:
             if t.missed == 0 and t.history[-1][0] == idx:
