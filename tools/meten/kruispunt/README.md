@@ -211,12 +211,44 @@ Alle 9 fouten zitten in bewegingen die de tool zelf markeert (geschat begin of e
 eiland, W af) telden elk als twee halve ritten. De auto O → Z raakte halverwege zijn kader kwijt aan de auto voor hem;
 de tool schatte W als bestemming en telde het vertrek over Z nog eens los.
 
-Hersteld na deze meting: wie over een arm het kruispunt op rijdt, tot voorbij het midden komt en na minstens 3 s over
-dezelfde arm vertrekt, is één beweging met dezelfde herkomst en bestemming (reden "gekeerd op het kruispunt"). Op dit
-stuk daarna 42 motorvoertuigen geteld, 37 van 38 juist (97,4%), 4 te veel. Eerdere stukken: rbh 64 en rbg 162 (elk één
-rondje minder dubbel), rbj 73, rbi 84, rbe 74, rbd 81, rbf 145; camera 28 ongewijzigd (107 en 121).
+Hersteld na deze meting:
 
-Stand: gemist is op de rotonde in geen van de vier blinde metingen aangetoond. De eis van 98% juiste beweging en
-hooguit 2% te veel is blind nog niet gehaald (92% juist, 16% te veel op dit stuk). Wat overblijft is steeds hetzelfde:
-een tweede kader op een voertuig dat achter het eiland langs rijdt, en twee auto's vlak achter elkaar waarvan de
-kaders wisselen. De ongemarkeerde bewegingen zijn in alle vier de metingen juist.
+- Wie over een arm het kruispunt op rijdt, tot voorbij het midden komt en na minstens 3 s over dezelfde arm vertrekt,
+  is één beweging met dezelfde herkomst en bestemming (reden "gekeerd op het kruispunt").
+- Een kader dat ineens anderhalf keer zo breed of hoog is als in de beelden eromheen (het model trok één kader om
+  twee voertuigen) telt niet mee voor de rijlijn; het midden van zo'n kader verspringt en kruiste hier twee keer
+  ten onrechte de W-lijn.
+
+Op dit stuk daarna 40 motorvoertuigen geteld, 37 van 38 juist (97,4%), 2 te veel. Eerdere stukken: rbh 63, rbg 162,
+rbj 74, rbi 84, rbe 74, rbd 81, rbf 145; camera 28 ongewijzigd (107 en 121).
+
+Geprobeerd en weer verwijderd: een regel die een spoor knipt als het blijft hangen terwijl een nieuw spoor met het
+voertuig verder rijdt (de kaderwissel bij de auto O → Z). Die loste dit voorbeeld op (38 van 38), maar sloeg ook aan
+op auto's die voorrang verlenen en liet op rbe een juist getelde auto vallen. Niets missen gaat voor.
+
+### Vijfde blinde meting, elke beweging nagekeken: rbk (Best, 28 nov 08:30-08:35, lage zon)
+
+Ongebruikt stuk, gemeten na het herstel hierboven. De tool telde 39 bewegingen: 35 motorvoertuigen en 4
+fietsers/voetgangers. Alle 39 zijn nagekeken, de zes drukke momenten beeld voor beeld.
+
+| | aantal |
+|---|---|
+| echte motorvoertuigen (na te gaan) | 28, plus 1 dat bij het eind van het stuk nog op de rotonde reed |
+| juiste beweging | 28 van 28 |
+| gemist | 0 |
+| verkeerde beweging | 0 |
+| te veel | 6 |
+
+Per beweging: Z → W 17 van 17, W → Z 8 van 8, O → W 3 van 3. De 6 te veel: een aanhanger achter een bestelbus die
+apart telde (niet gemarkeerd), een tweede kader op een auto die de W-straat in reed, en vier keer een auto waarvan
+de binnenkomst en het vertrek als twee losse halve ritten telden omdat het spoor rond het eiland brak en de helften
+niet aan elkaar werden gekoppeld (alle vijf gemarkeerd als geschat).
+
+### Stand na vijf blinde metingen op Best
+
+Gemist: in geen enkele meting aangetoond. Verkeerde beweging: 0 tot 3 per stuk, alleen bij gemarkeerde bewegingen.
+Te veel: 5 tot 20% per stuk, bijna altijd gemarkeerd. De eis (98% juist en hooguit 2% te veel) is voor "niets missen"
+en "juiste beweging van ongemarkeerde voertuigen" gehaald, voor "te veel" niet. De resterende fout heeft één oorzaak:
+het volgen breekt als een voertuig achter het middeneiland langs rijdt, en de helften worden daarna niet altijd goed
+aan elkaar gekoppeld. Losse regels verschuiven die fout alleen (zie de verwijderde regel hierboven); de koppeling
+van sporen rond het eiland moet anders, bijvoorbeeld op uiterlijk van het voertuig in plaats van alleen op plaats.
