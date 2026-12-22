@@ -327,19 +327,44 @@ class Junction:
         self.fps = fps
         moving = []
         for t in tracks:
-            for piece in self._split(t.history):
-                if len(piece) < 2:
+            pieces = self._split(t.history)
+            whole = len(pieces) == 1
+            for piece in pieces:
+                clean = self._despike(piece)
+                whole = whole and len(clean) == len(piece)
+                if len(clean) < 2:
                     continue
-                h = self._drop_parked(piece)
+                h = self._drop_parked(clean)
                 pts = np.array([_anchor(o[1]) for o in h])
                 size = float(np.median([_size(o[1]) for o in h]))
                 if len(h) >= 2 and self._moved(pts) >= self.MIN_MOVE * size:
-                    moving.append(t if len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
+                    moving.append(t if whole and len(h) == len(t.history) else SimpleNamespace(id=t.id, history=h))
         rides = self.stitcher.join(moving, fps, self.has_left)
         for r in rides:
             if r.joins:                 # een geparkeerd kader kan ook vooraan een aaneengeknoopte rit hangen
                 r.history = self._drop_parked(r.history)
         return rides
+
+    SPIKE = 1.5           # zoveel breder of hoger dan de beelden eromheen: kader over twee voertuigen heen
+    SPIKE_WINDOW = 10
+
+    def _despike(self, history):
+        """Laat waarnemingen weg waarin het kader ineens veel breder of hoger is dan in de beelden eromheen: het
+        model trok dan één kader om twee voertuigen. Het midden van zo'n kader verspringt en kan een armlijn
+        kruisen die het voertuig niet kruiste."""
+        n = len(history)
+        if n < 5:
+            return history
+        box = np.array([o[1] for o in history], float)
+        k = self.SPIKE_WINDOW
+        spike = np.zeros(n, bool)
+        for side in (box[:, 2] - box[:, 0], box[:, 3] - box[:, 1]):
+            around = np.lib.stride_tricks.sliding_window_view(np.pad(side, k, constant_values=np.nan), 2 * k + 1)
+            spike |= side > self.SPIKE * np.nanmedian(around, axis=1)
+        if not spike.any():
+            return history
+        keep = [o for o, bad in zip(history, spike) if not bad]
+        return keep if len(keep) < n else history
 
     def _split(self, history):
         """Knipt een spoor waar het kader na een tijd zonder waarneming ver weg weer opduikt. De volger heeft het

@@ -239,6 +239,7 @@ class Counter:
                 events.append(ev)
         return events
 
+    HOLD_SPLIT = True     # ritten die een geknipt spoor delen samen afhandelen
     SETTLE_S = 12.0       # kruispunt: zo lang na het eind van een rit wachten op een vervolgspoor
 
     SHADOW_WAIT_S = 60.0   # langer wacht een rit niet op een lopend spoor dat op hetzelfde voertuig lag
@@ -253,6 +254,15 @@ class Counter:
         rides = self.turns.rides(self._waiting + live, fps)
         hold = frame_idx - self.SETTLE_S * fps
         ready = [r for r in rides if final or (r.end < hold and not live_ids.intersection(r.ids))]
+        if not final and self.HOLD_SPLIT:
+            # Een geknipt spoor zit in twee ritten: die gaan samen, anders verdwijnt het andere stuk uit de wachtrij.
+            while True:
+                ready_ids = {id(r) for r in ready}
+                later = {i for r in rides if id(r) not in ready_ids for i in r.ids}
+                keep = [r for r in ready if not later.intersection(r.ids)]
+                if len(keep) == len(ready):
+                    break
+                ready = keep
         if not final and ready:
             # Een rit wacht nog even als een ander, nog lopend spoor op hetzelfde voertuig ligt (tweede kader): pas
             # als dat spoor af is, is te zien dat de korte rit daar een schaduw van was.
