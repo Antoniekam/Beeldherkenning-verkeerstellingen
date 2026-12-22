@@ -252,3 +252,49 @@ en "juiste beweging van ongemarkeerde voertuigen" gehaald, voor "te veel" niet. 
 het volgen breekt als een voertuig achter het middeneiland langs rijdt, en de helften worden daarna niet altijd goed
 aan elkaar gekoppeld. Losse regels verschuiven die fout alleen (zie de verwijderde regel hierboven); de koppeling
 van sporen rond het eiland moet anders, bijvoorbeeld op uiterlijk van het voertuig in plaats van alleen op plaats.
+
+### Vaste kaders: het middeneiland als "voertuig" (22 december)
+
+Koppelen op uiterlijk is geprobeerd en werkt op deze beelden niet. Proef met 222 volledig gevolgde voertuigen
+(uitsnede vóór het eiland tegen uitsnede erna, kandidaten binnen 20 s): een kleurhistogram vindt het juiste voertuig
+in 31% van de gevallen, het beeldmodel van de tool (CLIP ViT-B/16) in 16%; toeval is ongeveer 14%. Het aanzicht
+draait van voor naar achter en het beeld is overbelicht. Ook koppelen langs geleerde rijlijnen is geprobeerd en
+verwijderd: het knoopte auto's die vlak achter elkaar rijden aan elkaar, waardoor een echte auto wegviel.
+
+De echte oorzaak bleek iets anders: het detectiemodel ziet het middeneiland zelf als zwak voertuig (score rond
+0,08, in 8 tot 68% van de beelden, steeds op precies dezelfde plek). Een spoor van een auto die erachter langs
+rijdt blijft aan dat kader hangen en springt daarna op de volgende auto. Herstel: `kruispunt.Clutter` leert uit
+alle ruwe detecties welke kaders vast zijn (minstens 45 s op dezelfde plek, en zwak maar steeds terug, of in meer
+dan de helft van de beelden zoals een geparkeerde auto). Een spoor dat minstens 0,6 s stil op zo'n kader ligt,
+wordt daar geknipt; een voertuig dat er alleen voorlangs rijdt niet. De detector levert in kruispuntstand kaders
+vanaf score 0,05 (het volgen gebruikt ze pas vanaf 0,1).
+
+Effect op de eerder volledig nagekeken stukken: rbm 53 naar 51 (de auto O → Z met de kaderwissel krijgt nu de
+juiste beweging en telt niet meer dubbel), rbk 39 naar 36 (de aanhanger telt niet meer apart). Camera 28 blijft
+107 en 121. Controle met `vergelijk.py` vóór en na op negen stukken: 11 passages van de gewone tellijn krijgen nu
+wel een afslagtelling, 9 andere niet meer; de twee die op rbk zijn nagekeken waren een dubbele passage van de
+gewone tellijn en een rit waarvan het vertrek nu met geschatte herkomst telt, geen gemist voertuig.
+
+### Zesde blinde meting: rbn (28 november 08:35 tot 08:40)
+
+Ongebruikt stuk (tweede helft van rb_k), gemeten na het herstel. Halverwege staat een file rond de rotonde achter
+een lijnbus. De tool telde 38 bewegingen: 36 motorvoertuigen en 2 tweewielers. Alle 38 zijn nagekeken, de file
+beeld voor beeld. Alle 71 passages van de gewone tellijn (W 34, Z 29, O 8) hebben een afslagtelling.
+
+| | aantal |
+|---|---|
+| echte motorvoertuigen (na te gaan) | 33, plus 1 dat bij het begin van het stuk al op de rotonde reed |
+| juiste beweging | 32 van 33 (97,0%) |
+| gemist | 0 |
+| verkeerde beweging | 1 |
+| te veel | 2 |
+
+De drie fouten zitten in de file en zijn alle gemarkeerd als geschat: een witte auto die 16 s op de O-arm wacht en
+dan naar Z rijdt, telt als O → W (bestemming geschat) en zijn vertrek nog eens als W → Z; een donkere auto achter
+de bus telt als twee halve ritten. De 30 ongemarkeerde motorvoertuigen zijn alle juist.
+
+### Stand na zes blinde metingen op Best
+
+Gemist: nooit aangetoond. Ongemarkeerd is juist. Te veel: was 5 tot 20% per stuk, in de zesde meting 6% (2 op 33).
+De eis van 98% juiste beweging en hooguit 2% te veel is dus nog niet gehaald; wat rest zijn voertuigen die lang
+stilstaan in een file op de rotonde en waarvan het spoor in stukken breekt.
