@@ -133,6 +133,9 @@ def categorize(project: Project, classifier, on_progress=None):
         e_, f_ = classifier.embed(crops, with_classes=True)
         embs.append(e_)
         fines.append(f_)
+        on = getattr(classifier, "oneens", ())
+        for j, e in enumerate(events[i:i + 16]):
+            e.oneens = bool(on[j]) if j < len(on) else False
         if on_progress:
             on_progress(Progress(i, len(events), 0.0, len(project.events), phase="categorie"))
     if not events:

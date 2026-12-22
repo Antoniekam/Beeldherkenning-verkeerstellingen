@@ -57,6 +57,13 @@ Elke beoordeling in het controlescherm wordt bewaard als voorbeeld. Bij de volge
 elk voertuig ook met die voorbeelden. Hoe meer je controleert, hoe minder twijfelgevallen. De voorbeelden staan
 in `%LOCALAPPDATA%\Verkeerstelling\trainingsdata`; kopieer die map naar een andere pc om de kennis mee te nemen.
 
+## Trainingsbibliotheek en bijtrainen
+
+Na elke video zet het programma de twijfelgevallen over de klasse en een kleine steekproef klaar in het tabblad
+**4. Leren**. Daar label je per vel van dertig uitsnedes, start je het bijtrainen en zie je per modelversie de
+blinde meting en het advies. Alle uitsnedes, labels (met wie en wanneer), de vaste blinde camera's en de
+modelversies staan in één map, de trainingsbibliotheek. Uitleg: [docs/leerkringloop.md](docs/leerkringloop.md).
+
 ## Wat er wordt opgeslagen
 
 Naast elke video komt een map `<videonaam>_telling` met `telling.json` (instellingen, tellijnen en alle
