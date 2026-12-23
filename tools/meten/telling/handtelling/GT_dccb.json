@@ -1,6 +1,6 @@
 {
 "frag": "dccb",
-"note": "Controlestuk A15 (250-420 s), niet in training. Basis = telling elk beeld; alle samenvoegingen, twijfelparen en dichte paren nagekeken. Eruit: achterkant vrachtwagen, 2e spoor op SUV, 2e spoor op witte auto. Erbij: bestelbus die ten onrechte was samengevoegd.",
+"note": "Controlestuk A15 (250-420 s), niet in training. Basis = telling elk beeld; alle samenvoegingen, twijfelparen en dichte paren nagekeken. Eruit: achterkant vrachtwagen, 2e spoor op SUV, 2e spoor op witte auto. Erbij: bestelbus die ten onrechte was samengevoegd. 23 dec 2026: A beeld 922 geschrapt. Dat was geen voertuig maar de schildering op de zijkant van een oplegger (model zag er een persoon in; op losse beelden nagekeken: bestelbus 918, vrachtwagen 930, auto 958).",
 "vehicles": [
 {
 "line": "A",
@@ -268,15 +268,6 @@
 "frame": 918,
 "xy": [
 844.2,
-650.0
-],
-"dir": "terug"
-},
-{
-"line": "A",
-"frame": 922,
-"xy": [
-669.2,
 650.0
 ],
 "dir": "terug"
