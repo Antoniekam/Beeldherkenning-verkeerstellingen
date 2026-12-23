@@ -8,7 +8,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 import cv2  # noqa: E402
 import numpy as np  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from verkeerstelling.categories import CATEGORIES  # noqa: E402
 from verkeerstelling.counting import CountLine, Event  # noqa: E402
@@ -18,9 +18,11 @@ from verkeerstelling.gui import stijl  # noqa: E402
 @pytest.fixture
 def venster(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "app"))
-    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
     app = QApplication.instance() or QApplication([])
+    from verkeerstelling.gui import main
     from verkeerstelling.gui.main import MainWindow
+    monkeypatch.setattr(main, "vraag", lambda *a, **k: True)
+    monkeypatch.setattr(main, "melding", lambda *a, **k: None)
     w = MainWindow()
     w.resize(1360, 820)
     w.show()
@@ -57,9 +59,13 @@ def test_lijn_tekenen_en_controleren(venster, video):
     w.add_video(video)
     w.add_line((300, 50), (300, 340))
     assert w.start_btn.isEnabled() and w.line_list.count() == 1
-    assert not any(b.isEnabled() for b in w.line_btns)        # pas na het kiezen van een lijn
-    w.line_list.setCurrentRow(0)
-    assert all(b.isEnabled() for b in w.line_btns)
+    assert w.line_row.isVisible()                             # de nieuwe lijn is meteen gekozen
+    w.kies_lijn(-1)
+    assert not w.line_row.isVisible()
+    w.kies_lijn(0)
+    w.line_list.item(0).setText("Dorpsstraat")                # naam wijzigen in de lijst zelf
+    QApplication.processEvents()
+    assert w.project.lines[0].name == "Dorpsstraat"
     w.junction.setChecked(True)
     assert w.project.settings.junction and not w.grab().isNull()
 

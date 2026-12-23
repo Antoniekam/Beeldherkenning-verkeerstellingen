@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import csv
+import os
 from collections import Counter as Tally
 import numpy as np
 from datetime import date, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from urllib.parse import quote
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
@@ -16,6 +19,7 @@ from .categories import CATEGORIES
 from .kruispunt import split_stream
 from .project import Project
 
+_letter = partial(Font, name="Calibri", size=11)      # zelfde letter als de gewone cellen
 HEAD = PatternFill("solid", fgColor="1F3864")
 DOUBT = PatternFill("solid", fgColor="FFF2CC")
 GONE = PatternFill("solid", fgColor="E7E6E6")
@@ -24,7 +28,7 @@ GONE = PatternFill("solid", fgColor="E7E6E6")
 def _header(ws, row, values):
     for c, v in enumerate(values, 1):
         cell = ws.cell(row=row, column=c, value=v)
-        cell.font = Font(bold=True, color="FFFFFF")
+        cell.font = _letter(bold=True, color="FFFFFF")
         cell.fill = HEAD
         cell.alignment = Alignment(horizontal="center", wrap_text=True)
 
@@ -32,6 +36,23 @@ def _header(ws, row, values):
 def _widths(ws, widths):
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
+
+
+def _verberg_lege(ws, eerste: int, geteld: set) -> int:
+    """Verbergt de kolommen van voertuigsoorten die niet voorkwamen. De kolommen blijven bestaan, zodat elke telling
+    dezelfde indeling houdt. Geeft het aantal verborgen kolommen."""
+    leeg = [i for i, k in enumerate(CATEGORIES, eerste) if k not in geteld]
+    for i in leeg:
+        ws.column_dimensions[get_column_letter(i)].hidden = True
+    return len(leeg)
+
+
+def _koppeling(bestand: Path, excel: Path) -> str:
+    """Verwijzing vanuit het Excel-bestand, zodat de foto's ook openen als het niet in de map van de telling staat."""
+    try:
+        return quote(Path(os.path.relpath(bestand, excel.parent)).as_posix())
+    except ValueError:                      # andere schijf (Windows)
+        return bestand.resolve().as_uri()
 
 
 def _interval_label(project: Project, time_s: float) -> str:
@@ -53,36 +74,45 @@ def export_excel(project: Project, path: str | Path) -> Path:
     ws = wb.active
     ws.title = "Samenvatting"
     ws["A1"] = "Verkeerstelling"
-    ws["A1"].font = Font(bold=True, size=14)
+    ws["A1"].font = _letter(bold=True, size=14)
     ws["A2"], ws["B2"] = "Video", Path(project.video).name
     ws["A3"], ws["B3"] = "Start opname", project.start_dt().strftime("%d-%m-%Y %H:%M:%S") if project.start else "onbekend"
     todo = sum(1 for e in valid if e.doubt and e.status == "auto")
     ws["A4"], ws["B4"] = "Twijfelgevallen nog te controleren", todo
+    for rij in range(2, 6):
+        ws.cell(row=rij, column=2).alignment = Alignment(horizontal="left")
     ws["A5"], ws["B5"] = "Handmatig gecorrigeerd", sum(1 for e in events if e.status in ("gecorrigeerd", "verwijderd"))
-    ws["D2"], ws["E2"] = "Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"
     c = project.ijking
-    ws["D3"], ws["E3"] = "Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
-                                             f"±{c.rel_fout * 196:.1f}% (95%)".replace(".", ",")) if c else "geen (snelheid niet gemeten)"
-    _header(ws, 7, ["Stroom"] + CATEGORIES + ["Totaal"])
+    herkomst = [("Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"),
+                ("Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
+                                     f"±{c.rel_fout * 196:.1f}% (95%)".replace(".", ",")) if c else "geen (snelheid niet gemeten)")]
+    n = len(CATEGORIES)
+    _header(ws, 7, ["Stroom", "Totaal"] + CATEGORIES)
     tally = Tally((e.stream, e.category) for e in valid)
     streams = sorted({e.stream for e in valid})
     r = 8
     for st in streams:
         ws.cell(row=r, column=1, value=st)
-        for c, k in enumerate(CATEGORIES, 2):
+        ws.cell(row=r, column=2, value=f"=SUM(C{r}:{get_column_letter(n + 2)}{r})").font = _letter(bold=True)
+        for c, k in enumerate(CATEGORIES, 3):
             ws.cell(row=r, column=c, value=tally[(st, k)])
-        ws.cell(row=r, column=len(CATEGORIES) + 2, value=f"=SUM(B{r}:{get_column_letter(len(CATEGORIES) + 1)}{r})")
         r += 1
-    ws.cell(row=r, column=1, value="Totaal").font = Font(bold=True)
+    ws.cell(row=r, column=1, value="Totaal").font = _letter(bold=True)
     if streams:
         for c in range(2, len(CATEGORIES) + 3):
             L = get_column_letter(c)
-            ws.cell(row=r, column=c, value=f"=SUM({L}8:{L}{r - 1})").font = Font(bold=True)
+            ws.cell(row=r, column=c, value=f"=SUM({L}8:{L}{r - 1})").font = _letter(bold=True)
     _widths(ws, [34] + [14] * (len(CATEGORIES) + 1))
     ws.row_dimensions[7].height = 48
+    geteld = {e.category for e in valid}
+    if geteld and _verberg_lege(ws, 3, geteld):
+        herkomst.append(("Voertuigsoorten", "soorten die niet voorkwamen zijn verborgen; maak de kolommen zichtbaar om ze te zien"))
+    for i, (naam, uitleg) in enumerate(herkomst, r + 2):
+        ws.cell(row=i, column=1, value=naam).font = _letter(color="6E6E73")
+        ws.cell(row=i, column=2, value=uitleg).font = _letter(color="6E6E73")
 
     wi = wb.create_sheet("Per interval")
-    _header(wi, 1, ["Interval", "Stroom"] + CATEGORIES + ["Totaal"])
+    _header(wi, 1, ["Interval", "Stroom", "Totaal"] + CATEGORIES)
     per = Tally((_interval_label(project, e.time_s), e.stream, e.category) for e in valid)
     order: dict[str, int] = {}
     for e in sorted(valid, key=lambda e: e.time_s):
@@ -91,12 +121,14 @@ def export_excel(project: Project, path: str | Path) -> Path:
     for r, (iv, st) in enumerate(keys, 2):
         wi.cell(row=r, column=1, value=iv)
         wi.cell(row=r, column=2, value=st)
-        for c, k in enumerate(CATEGORIES, 3):
+        wi.cell(row=r, column=3, value=f"=SUM(D{r}:{get_column_letter(n + 3)}{r})").font = _letter(bold=True)
+        for c, k in enumerate(CATEGORIES, 4):
             wi.cell(row=r, column=c, value=per[(iv, st, k)])
-        wi.cell(row=r, column=len(CATEGORIES) + 3, value=f"=SUM(C{r}:{get_column_letter(len(CATEGORIES) + 2)}{r})")
     _widths(wi, [18, 34] + [14] * (len(CATEGORIES) + 1))
     wi.row_dimensions[1].height = 48
-    wi.freeze_panes = "C2"
+    wi.freeze_panes = "D2"
+    if geteld:
+        _verberg_lege(wi, 4, geteld)
 
     _turn_sheets(wb, project, valid)
     if any(e.kmh is not None for e in valid):
@@ -112,8 +144,8 @@ def export_excel(project: Project, path: str | Path) -> Path:
             wt.cell(row=r, column=c, value=v)
         if e.snapshot:
             cell = wt.cell(row=r, column=11)
-            cell.hyperlink = e.snapshot.replace("\\", "/")
-            cell.font = Font(color="0563C1", underline="single")
+            cell.hyperlink = _koppeling(project.folder / e.snapshot, path)
+            cell.font = _letter(color="0563C1", underline="single")
         fill = GONE if not e.counted else DOUBT if (e.doubt and e.status == "auto") else None
         if fill:
             for c in range(1, 14):
@@ -138,7 +170,7 @@ def _bundles(wb, valid) -> None:
               ("Driedeling", cat.THREE_NAMES, lambda c: cat.THREE_NAMES[cat.THREE[c]]),
               ("Categorieën van versie 1", cat.OLD_NAMES, lambda c: cat.OLD[c]))
     for title, names, key in blocks:
-        ws.cell(row=r, column=1, value=title).font = Font(bold=True, size=12)
+        ws.cell(row=r, column=1, value=title).font = _letter(bold=True, size=12)
         _header(ws, r + 1, ["Stroom"] + names + ["Totaal"])
         ws.row_dimensions[r + 1].height = 48
         tally = Tally((e.stream, key(e.category)) for e in valid if e.category in cat.NDW)
@@ -150,11 +182,11 @@ def _bundles(wb, valid) -> None:
                 ws.cell(row=r, column=c, value=tally[(st, k)])
             ws.cell(row=r, column=len(names) + 2, value=f"=SUM(B{r}:{get_column_letter(len(names) + 1)}{r})")
             r += 1
-        ws.cell(row=r, column=1, value="Totaal").font = Font(bold=True)
+        ws.cell(row=r, column=1, value="Totaal").font = _letter(bold=True)
         if streams:
             for c in range(2, len(names) + 3):
                 L = get_column_letter(c)
-                ws.cell(row=r, column=c, value=f"=SUM({L}{first}:{L}{r - 1})").font = Font(bold=True)
+                ws.cell(row=r, column=c, value=f"=SUM({L}{first}:{L}{r - 1})").font = _letter(bold=True)
         r += 3
     _widths(ws, [34] + [18] * 10)
 
@@ -174,20 +206,20 @@ def _classes(wb) -> None:
 
 def _matrix(ws, row: int, title: str, arms: list[str], tally) -> int:
     """Schrijft één herkomst-bestemmingstabel (rijen = herkomst, kolommen = bestemming). Geeft de volgende vrije rij."""
-    ws.cell(row=row, column=1, value=title).font = Font(bold=True, size=12)
+    ws.cell(row=row, column=1, value=title).font = _letter(bold=True, size=12)
     _header(ws, row + 1, ["Van \\ naar"] + arms + ["Totaal"])
     r = row + 2
     last = get_column_letter(len(arms) + 1)
     for a in arms:
-        ws.cell(row=r, column=1, value=a).font = Font(bold=True)
+        ws.cell(row=r, column=1, value=a).font = _letter(bold=True)
         for c, b in enumerate(arms, 2):
             ws.cell(row=r, column=c, value=tally[(a, b)])
         ws.cell(row=r, column=len(arms) + 2, value=f"=SUM(B{r}:{last}{r})")
         r += 1
-    ws.cell(row=r, column=1, value="Totaal").font = Font(bold=True)
+    ws.cell(row=r, column=1, value="Totaal").font = _letter(bold=True)
     for c in range(2, len(arms) + 3):
         L = get_column_letter(c)
-        ws.cell(row=r, column=c, value=f"=SUM({L}{row + 2}:{L}{r - 1})").font = Font(bold=True)
+        ws.cell(row=r, column=c, value=f"=SUM({L}{row + 2}:{L}{r - 1})").font = _letter(bold=True)
     return r + 2
 
 
@@ -234,7 +266,7 @@ def _speed_sheet(wb, project: Project, valid):
     """Per stroom en categorie: aantal gemeten, gemiddelde, V50, V85 en de verdeling per 10 km/h."""
     ws = wb.create_sheet("Snelheid", 1)
     ws["A1"] = "Snelheid per stroom"
-    ws["A1"].font = Font(bold=True, size=14)
+    ws["A1"].font = _letter(bold=True, size=14)
     ws["A2"] = ("V85 = de snelheid die 85% van de voertuigen niet overschrijdt. Alleen voertuigen die binnen het "
                 "geijkte stuk weg zijn gevolgd hebben een snelheid. Marge per voertuig staat in het blad Tellingen.")
     head = ["Stroom", "Categorie", "Geteld", "Met snelheid", "Gemiddeld", "V50", "V85", "Max", "Gem. marge ±"]
@@ -256,7 +288,7 @@ def _speed_sheet(wb, project: Project, valid):
         for c, val in enumerate(row, 1):
             cell = ws.cell(row=r, column=c, value=val)
             if klasse == "Alle":
-                cell.font = Font(bold=True)
+                cell.font = _letter(bold=True)
         r += 1
     _widths(ws, [30, 18, 9, 12, 11, 8, 8, 8, 12] + [8] * len(bins))
     ws.row_dimensions[4].height = 32

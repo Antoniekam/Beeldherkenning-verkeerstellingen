@@ -24,6 +24,7 @@ class Punt:
     """Eén aandachtspunt. `ernst` 2 = waarschijnlijk tellingen gemist, 1 = advies."""
     ernst: int
     tekst: str
+    kort: str = ""        # wat er in één oogopslag te zien moet zijn; `tekst` is de volledige uitleg
 
 
 @dataclass
@@ -45,28 +46,33 @@ def geometrie(lines: list[CountLine], w: int, h: int, junction: bool = False, ij
     """Aandachtspunten die zonder beeldherkenning te zien zijn."""
     out: list[Punt] = []
     if not lines:
-        return [Punt(2, "Teken eerst een tellijn: sleep met de muis dwars over de weg.")]
+        return [Punt(2, "Teken eerst een tellijn: sleep met de muis dwars over de weg.", "Teken eerst een tellijn")]
     for l in lines:
         ends = [p for p in (l.p1, l.p2) if _at_edge(p, w, h)]
         if ends and not junction:
             out.append(Punt(1, f"{l.name} eindigt aan de beeldrand. Daar is een voertuig maar half te zien. "
-                               "Laat de lijn liever net naast de weg eindigen, iets van de rand af."))
+                               "Laat de lijn liever net naast de weg eindigen, iets van de rand af.",
+                            f"{l.name} loopt tot aan de beeldrand"))
         if not junction:
             ym = (l.p1[1] + l.p2[1]) / 2
             if ym > (1 - NEAR_EDGE) * h or ym < NEAR_EDGE * h:
                 out.append(Punt(1, f"{l.name} ligt vlak bij de rand van het beeld. Voertuigen rijden daar snel uit "
-                                   "beeld, waardoor de rijrichting vaker onzeker is. Leg de lijn meer naar het midden."))
+                                   "beeld, waardoor de rijrichting vaker onzeker is. Leg de lijn meer naar het midden.",
+                                f"{l.name} ligt te dicht bij de rand"))
     if junction:
         if len(lines) < 3:
             out.append(Punt(2, "Kruispunt of rotonde: teken op élke arm een lijn (meestal 3 of 4). Elke plek waar "
-                               "verkeer het beeld in of uit rijdt heeft een armlijn nodig."))
+                               "verkeer het beeld in of uit rijdt heeft een armlijn nodig.",
+                            "Teken op elke arm een lijn"))
         names = [l.name for l in lines if DEFAULT_NAME.match(l.name)]
         if names:
             out.append(Punt(1, "Geef de armen een herkenbare naam (straatnaam of Noord/Oost/…): "
-                               + ", ".join(names) + ". Die namen komen in de herkomst-bestemmingstabel."))
+                               + ", ".join(names) + ". Die namen komen in de herkomst-bestemmingstabel.",
+                            "Geef de armen een naam"))
     if ijklijnen == 1 and not geijkt:
         out.append(Punt(1, "Snelheid: er is één ijklijn getekend. Teken er nog één langs een tweede onderbroken "
-                           "streep, anders wordt er geen snelheid gemeten."))
+                           "streep, anders wordt er geen snelheid gemeten.",
+                        "Teken nog één ijklijn voor de snelheid"))
     return out
 
 
@@ -121,8 +127,9 @@ def proef_punten(proef: Proef) -> list[Punt]:
     out = []
     for name, pts in proef.langs.items():
         n = len(pts)
-        out.append(Punt(2, f"Bij {name} reed {n}× verkeer langs het lijneinde (oranje stippen); dat wordt niet "
-                           "geteld. Trek de lijn daar verder door, of laat hem zo als dat verkeer er niet bij hoort."))
+        out.append(Punt(2, f"Bij de oranje {'stip' if n == 1 else 'stippen'} rijdt verkeer net naast {name}. Dat wordt niet "
+                           "geteld. Trek de lijn daar verder door. Hoort dat verkeer er niet bij, laat hem dan zo.",
+                        f"Er rijdt verkeer langs {name}"))
     return out
 
 

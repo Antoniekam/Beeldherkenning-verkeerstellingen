@@ -51,6 +51,8 @@ QLabel#titel {{ font-family: "Inter Display", "Inter"; font-size: 22px; font-wei
 QLabel#kop {{ font-size: 15px; font-weight: 600; }}
 QLabel#hint {{ color: {TEKST_2}; font-size: 12px; }}
 QLabel#uitleg {{ color: {TEKST_2}; }}
+QLabel#kaarttekst {{ color: #3a3a3e; }}
+QLabel#vaknaam {{ font-weight: 600; }}
 
 QWidget#zijbalk {{ background: {ZIJBALK}; border-right: 1px solid {RAND}; }}
 QFrame#kaart {{ background: {KAART}; border: 1px solid {RAND}; border-radius: 12px; }}
@@ -85,6 +87,10 @@ QWidget#zijbalk QPushButton#primary {{ background: {ACCENT}; }}
 QWidget#zijbalk QPushButton#primary:hover {{ background: {ACCENT_OVER}; }}
 QWidget#zijbalk QPushButton#primary:pressed {{ background: {ACCENT_IN}; }}
 QMessageBox QPushButton, QDialog QPushButton {{ min-width: 72px; }}
+QMessageBox QLabel#qt_msgbox_label {{ font-size: 15px; min-width: 300px; }}
+QMessageBox QLabel#qt_msgbox_informativelabel {{ color: {TEKST_2}; min-width: 300px; }}
+QPushButton::menu-indicator {{ image: none; width: 0; }}
+QListWidget QLineEdit {{ padding: 2px 6px; min-height: 20px; border-radius: 6px; }}
 
 QComboBox, QDateTimeEdit, QLineEdit, QDoubleSpinBox, QSpinBox {{
     background: {KAART}; border: 1px solid #d4d4da; border-radius: 8px; padding: 5px 10px; min-height: 18px;
@@ -99,7 +105,7 @@ QComboBox QAbstractItemView {{ background: {KAART}; border: 1px solid #d4d4da; p
 QComboBox QAbstractItemView::item {{ min-height: 26px; padding: 0 8px; border-radius: 6px; }}
 QComboBox QAbstractItemView::item:selected {{ background: {ACCENT}; color: white; }}
 QMenu {{ background: {KAART}; border: 1px solid #d4d4da; padding: 5px; }}
-QMenu::item {{ padding: 6px 18px 6px 12px; border-radius: 6px; }}
+QMenu::item {{ min-width: 90px; padding: 7px 18px 7px 12px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {ACCENT}; color: white; }}
 QMenu::item:disabled {{ color: {TEKST_UIT}; }}
 

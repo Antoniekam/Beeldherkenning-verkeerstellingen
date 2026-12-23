@@ -1,10 +1,13 @@
 """Eigen bedieningselementen in de stijl van het programma (zie stijl.py). Hier zit alleen uiterlijk, geen logica."""
 from __future__ import annotations
 
-from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt
+import html
+
+from PySide6.QtCore import Property, QEasingCurve, QPoint, QPointF, QPropertyAnimation, QRectF, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QLabel, QListView, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QTabBar,
+    QAbstractButton, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QListView, QMessageBox, QPushButton, QSizePolicy, QStyle,
+    QStyledItemDelegate, QTabBar, QVBoxLayout, QWidget,
 )
 
 from . import stijl
@@ -289,6 +292,190 @@ class VideoRegel(QStyledItemDelegate):
         p.drawText(QRectF(r.x() + 25, r.y() + 27, breed - 13, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    QFontMetrics(f).elidedText(status, Qt.ElideRight, breed - 13))
         p.restore()
+
+
+class Kaartje(QFrame):
+    """Zwevend kaartje met uitleg. Sluit zodra je ernaast klikt of op Escape drukt."""
+
+    def __init__(self, ouder, titel: str, tekst: str):
+        super().__init__(ouder, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(26, 22, 26, 26)
+        lay.setSpacing(6)
+        if titel:
+            lay.addWidget(tekstlabel(titel, "kop"))
+        t = tekstlabel(tekst, "kaarttekst")
+        t.setTextFormat(Qt.RichText)
+        t.setWordWrap(True)
+        t.setFixedWidth(300)
+        lay.addWidget(t)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect()).adjusted(10, 8, -10, -12)
+        p.setPen(Qt.NoPen)
+        for i in range(8):                 # zachte schaduw
+            p.setBrush(QColor(0, 0, 0, 5))
+            p.drawRoundedRect(r.adjusted(-i, -i + 3, i, i + 3), 12 + i, 12 + i)
+        p.setPen(QPen(QColor("#d9d9de"), 1))
+        p.setBrush(QColor(stijl.KAART))
+        p.drawRoundedRect(r, 12, 12)
+
+    def toon_bij(self, knop):
+        """Onder de knop, of erboven als daar geen ruimte is; altijd binnen het scherm."""
+        self.adjustSize()
+        scherm = knop.screen().availableGeometry()
+        onder = knop.mapToGlobal(QPoint(knop.width() // 2, knop.height()))
+        x = max(scherm.left(), min(onder.x() - self.width() // 2, scherm.right() - self.width()))
+        y = onder.y() - 4
+        if y + self.height() > scherm.bottom():
+            y = knop.mapToGlobal(QPoint(0, 0)).y() - self.height() + 6
+        self.move(x, max(scherm.top(), y))
+        self.show()
+
+
+class InfoKnop(QAbstractButton):
+    """Kleine i: de uitleg staat erachter en is er alleen voor wie hem opzoekt."""
+
+    def __init__(self, titel: str = "", tekst: str = ""):
+        super().__init__()
+        self.titel, self.tekst = titel, tekst
+        self.setFixedSize(22, 22)
+        self.setFocusPolicy(Qt.TabFocus)       # na een klik niet blauw blijven
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Meer uitleg")
+        self.setAccessibleName(f"Uitleg: {titel}")
+        self.clicked.connect(self._open)
+
+    def zet(self, titel: str, tekst: str):
+        self.titel, self.tekst = titel, tekst
+        self.setAccessibleName(f"Uitleg: {titel}")
+
+    def _open(self):
+        Kaartje(self, self.titel, self.tekst).toon_bij(self)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        kleur = QColor(stijl.ACCENT if self.underMouse() or self.hasFocus() else "#8e8e95")
+        p.setPen(QPen(kleur, 1.3))
+        p.drawEllipse(QRectF(4, 4, 14, 14))
+        p.setPen(QPen(kleur, 1.6, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(11, 10.4), QPointF(11, 14))
+        p.setBrush(kleur)
+        p.setPen(Qt.NoPen)
+        p.drawEllipse(QPointF(11, 7.9), 1, 1)
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        self.update()
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self.update()
+
+
+def met_info(widget: QWidget, titel: str, tekst: str) -> QHBoxLayout:
+    """Zet een info-knop achter een onderdeel."""
+    rij = QHBoxLayout()
+    rij.setContentsMargins(0, 0, 0, 0)
+    rij.setSpacing(6)
+    rij.addWidget(widget, 1)
+    rij.addWidget(InfoKnop(titel, tekst), 0, Qt.AlignVCenter)
+    return rij
+
+
+def rij_met_info(widget: QWidget, titel: str, tekst: str) -> QWidget:
+    """Hetzelfde voor in een formulier: als onderdeel, zodat het label netjes in het midden ervoor staat."""
+    w = QWidget()
+    w.setLayout(met_info(widget, titel, tekst))
+    return w
+
+
+class UitklapKop(QAbstractButton):
+    """Regel met een pijltje die het onderdeel eronder open- en dichtklapt."""
+
+    def __init__(self, tekst: str, inhoud: QWidget):
+        super().__init__()
+        self.setText(tekst)
+        self.setCheckable(True)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.inhoud = inhoud
+        inhoud.hide()
+        self.toggled.connect(self._klap)
+
+    def _klap(self, open_):
+        self.inhoud.setVisible(open_)
+        self.update()
+
+    def sizeHint(self):
+        return QSize(QFontMetrics(_letter(self.font(), 13, QFont.DemiBold)).horizontalAdvance(self.text()) + 30, 32)
+
+    minimumSizeHint = sizeHint
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        kleur = QColor(stijl.ACCENT if self.underMouse() or self.hasFocus() else stijl.TEKST)
+        p.setPen(QPen(kleur, 1.6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        y = self.height() / 2
+        p.drawPolyline([QPointF(5, y - 2), QPointF(9, y + 2), QPointF(13, y - 2)] if self.isChecked()
+                       else [QPointF(7, y - 4), QPointF(11, y), QPointF(7, y + 4)])
+        p.setFont(_letter(self.font(), 13, QFont.DemiBold))
+        p.drawText(QRectF(22, 0, self.width() - 22, self.height()), Qt.AlignLeft | Qt.AlignVCenter, self.text())
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        self.update()
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self.update()
+
+
+def _dialoog(ouder, kop: str, tekst: str) -> QMessageBox:
+    d = QMessageBox(ouder)
+    d.setWindowTitle("Verkeerstelling")
+    d.setText(f"<b>{html.escape(kop)}</b>")
+    d.setInformativeText(tekst)
+    return d
+
+
+def _naam(knop, naam: str):
+    """Opmaaknaam zetten en meteen toepassen; de knop heeft zijn opmaak op dat moment al gekregen."""
+    knop.setObjectName(naam)
+    knop.style().unpolish(knop)
+    knop.style().polish(knop)
+
+
+def vraag(ouder, kop: str, tekst: str, ja: str, nee: str = "Annuleren", gevaar: bool = False) -> bool:
+    """Korte vraag met knoppen die zeggen wat er gebeurt, in plaats van Ja en Nee. Escape is altijd `nee`. Met
+    `gevaar` is `nee` de aangeraden knop: `ja` gooit iets weg of slaat een waarschuwing over."""
+    d = _dialoog(ouder, kop, tekst)
+    k = d.addButton(ja, QMessageBox.AcceptRole)
+    n = d.addButton(nee, QMessageBox.RejectRole)
+    _naam(n if gevaar else k, "primary")
+    d.setDefaultButton(n if gevaar else k)
+    d.setEscapeButton(n)
+    d.exec()
+    return d.clickedButton() is k
+
+
+def melding(ouder, kop: str, tekst: str = "", knop: str = "", actie=None):
+    """Korte melding, met eventueel één knop om er meteen iets mee te doen."""
+    d = _dialoog(ouder, kop, tekst)
+    k = d.addButton(knop, QMessageBox.ActionRole) if knop else None
+    ok = d.addButton("Gereed" if knop else "OK", QMessageBox.AcceptRole)
+    _naam(ok, "primary")
+    d.setDefaultButton(ok)
+    d.setEscapeButton(ok)
+    d.exec()
+    if k is not None and d.clickedButton() is k:
+        actie()
 
 
 def keuzelijst() -> QComboBox:
