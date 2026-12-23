@@ -475,11 +475,29 @@ class Counter:
             hits += iw > 0 and ih > 0 and iw * ih >= self.OCC_INSIDE * area_a and area_a <= self.OCC_SMALL * area_b
         return hits >= self.OCC_SHARE * len(common)
 
+    RIDER_INSIDE = 0.9    # berijder: zijn kader ligt voor minstens dit deel in dat van de fiets of motor ...
+    RIDER_SHARE = 0.9     # ... op minstens dit deel van al zijn beelden
+    RIDER_FRAMES = 10     # ... en van minstens zoveel beelden
+
+    def _rider(self, person: dict, bike: dict) -> bool:
+        """Is deze 'persoon' de berijder van de fiets of motor (los gezien van het hele voertuig)? Streng: het
+        kader ligt vrijwel zijn hele leven vrijwel helemaal in dat van de tweewieler. Een voetganger of een andere
+        fietser die ernaast of erachter langs gaat, haalt dat niet."""
+        if len(person) < self.RIDER_FRAMES:
+            return False
+        hits = 0
+        for f, a in person.items():
+            b = bike.get(f)
+            if b is not None:
+                iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+                hits += iw > 0 and ih > 0 and iw * ih >= self.RIDER_INSIDE * (a[2] - a[0]) * (a[3] - a[1])
+        return hits >= self.RIDER_SHARE * len(person)
+
     def _occupant(self, ev: Event, boxes: dict, cls: int, fps: float) -> bool:
         """Een 'persoon' die de hele tijd binnen het kader van een auto, bus of vrachtwagen meerijdt, is de
         bestuurder achter de voorruit of een stuk van het voertuig tussen de spijlen van een reling. Gezien op
         een weg achter een reling: het model zag daar personen van 50 bij 150 beeldpunten in de auto's en telde
-        ze als voetganger. Die telling vervalt. Geeft True als de nieuwe telling zelf de inzittende is; is de
+        ze als voetganger. Hetzelfde geldt voor de berijder van een fiets of motor. Die telling vervalt. Geeft True als de nieuwe telling zelf de inzittende is; is de
         nieuwe telling het voertuig, dan vervallen de eerdere tellingen van zijn inzittenden."""
         line = ev.stream.rsplit(" (", 1)[0]
         gone = False
@@ -488,11 +506,13 @@ class Counter:
             ocls = self._cls.get(other.id)
             if other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > self.OCC_WINDOW * fps:
                 continue
-            if cls == cat.COCO_PERSON and ocls in cat.COCO_VEHICLES and self._inside(boxes, ob):
+            if cls == cat.COCO_PERSON and (ocls in cat.COCO_VEHICLES and self._inside(boxes, ob)
+                                           or ocls in cat.COCO_TWO_WHEELERS and self._rider(boxes, ob)):
                 self.occupants.append((other, ev))
                 gone = True
                 break
-            if ocls == cat.COCO_PERSON and cls in cat.COCO_VEHICLES and self._inside(ob, boxes):
+            if ocls == cat.COCO_PERSON and (cls in cat.COCO_VEHICLES and self._inside(ob, boxes)
+                                            or cls in cat.COCO_TWO_WHEELERS and self._rider(ob, boxes)):
                 self.dropped.add(other.id)
                 self.occupants.append((ev, other))
                 self._recent = [r for r in self._recent if r[0] is not other]

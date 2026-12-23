@@ -38,4 +38,6 @@ het [verslag telmethoden](https://claude.ai/artifact/1Bp8VwyBUVrAa7yEwZRc1W).
 
 De grenzen uit **Zelf zoeken** zijn op vier opnames naast de strepen op de weg gelegd (A1, aquaduct, camera 54 en camera
 28). Op de snelwegen lagen ze tussen de rijstroken. Op een kruispunt, waar voertuigen schuin over de lijn rijden, is het
-een beginvoorstel dat je zelf goed sleept. Hoe vaak de strook per voertuig klopt is nog niet met de hand geteld.
+een beginvoorstel dat je zelf goed sleept. Daarna zijn 120 willekeurige voertuigen op
+twee snelwegen (60 op de A1, 60 op het aquaduct) op het oog nagekeken: er was geen duidelijk verkeerde strook bij. De
+voertuigen dicht bij een grens waren gemarkeerd als onzeker. Dat is een steekproef, geen volledige handtelling.
