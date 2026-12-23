@@ -69,6 +69,7 @@ Gemeten uit opgeslagen detecties met dezelfde tracker en teller als de tool (`la
 | h28 (camera 28) | 82 | 82 | 82 | 3 | 3 |
 | s27d (camera 27) | 44 | 44 | 44 | 0 | 0 |
 | h27 (camera 27) | 40 | 40 | 40 | 1 | 1 |
+| s76 (camera 76) | 23 | 23 | 23 | 0 | 0 |
 
 De rijen f01_b en c54o zijn ook met de echte verwerking van begin tot eind gemeten (`echt2.py`): f01_b 51 van 51 met
 4 dubbel en 1 vals, c54o 109 van 111 met 3 dubbel. Op s6mm telt het vangnet de witte oplegger van een langzaam
