@@ -452,7 +452,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             # Het model ziet het hele beeld verkleind; een voertuig achter een reling of ver weg blijft dan te
             # klein. Overdag kijkt het daarom ook op volle scherpte naar een venster rond elke tellijn.
             windows = line_windows(project.lines, frame.shape) if s.line_zoom and not s.junction else []
-        det = detector.detect(frame, () if counter.dark else windows)
+        det = detector.detect(frame, windows) if windows and not counter.dark else detector.detect(frame)
         if counter.dark and not s.junction:
             if light is None:
                 light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
