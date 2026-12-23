@@ -55,9 +55,26 @@ Gemeten uit opgeslagen detecties met dezelfde tracker en teller als de tool (`la
 | f01_b (reling, regen) | 51 | 41 | 51 | 6 | 5 |
 | c54o verre rijbaan (vangrail) | 111 | 92 | 109 | 2 | 3 |
 | f01_a (zelfde camera als f01_b, droog) | 66 | 64 | 66 | 3 | 3 |
+| c10a (A1) | 300 | 300 | 300 | 2 | 2 |
 | c10b (A1) | 270 | 269 | 269 | 2 | 1 |
+| dcca (A15) | 484 | 483 | 483 | 6 | 6 |
+| dccb (A15) | 391 | 390 | 390 | 2 | 1 |
+| d26a (camera 26) | 153 | 152 | 152 | 5 | 4 |
+| d26b (camera 26) | 116 | 116 | 116 | 2 | 2 |
+| s6mm (aquaduct) | 328 | 328 | 328 | 6 | 7 |
 | h6mm (aquaduct) | 159 | 157 | 157 | 3 | 3 |
+| s61 (camera 61) | 448 | 447 | 447 | 10 | 10 |
+| h61 (camera 61) | 264 | 264 | 264 | 2 | 2 |
+| s28 (camera 28) | 117 | 116 | 116 | 1 | 1 |
 | h28 (camera 28) | 82 | 82 | 82 | 3 | 3 |
+| s27d (camera 27) | 44 | 44 | 44 | 0 | 0 |
+| h27 (camera 27) | 40 | 40 | 40 | 1 | 1 |
+
+De rijen f01_b en c54o zijn ook met de echte verwerking van begin tot eind gemeten (`echt2.py`): f01_b 51 van 51 met
+4 dubbel en 1 vals, c54o 109 van 111 met 3 dubbel. Op s6mm telt het vangnet de witte oplegger van een langzaam
+rijdende vrachtwagen een keer extra (met twijfelvlag). In de oude handtellingen stonden drie regels die geen voertuig
+waren en die de inzittendenregel aan het licht bracht (c10b lading, dccb schildering op een oplegger, d26a de
+bestuurder van een lijnbus); die zijn geschrapt.
 
 De proef vooraf koos het zwaardere model op f01_b (het snelle model mist 47%) en c54o (22%). Op de andere stukken
 bleef het snelle model staan (2% tot 11%).

@@ -275,3 +275,9 @@ basis en kijk met het oog na (a) alle samenvoegingen, (b) paren waar het model t
 vlak na elkaar op bijna dezelfde plek kruisen en (d) tellingen die alleen een andere instelling ziet. `frv.py` en
 `evview.py` maken de plaatjes. Let op: dubbelen met een lage modelkans (een tweede kadertje op dezelfde auto) vind je
 alleen via (c).
+
+## Lastig beeld (reling, vangrail, overbelicht)
+
+De gewone handtellingen zijn gemaakt uit wat de modellen telden en missen dus wat elk model mist. Voor lastig beeld
+staan er handtellingen in tijdvakken (`handtelling/GTV_*.json`), gemaakt uit het tijd-plak-beeld zonder model.
+`lastig.py`, `net.py`, `regressie.py` en `echt2.py` meten daartegen; uitleg en uitkomsten in `docs/lastig-beeld.md`.
