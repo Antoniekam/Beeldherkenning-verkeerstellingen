@@ -25,7 +25,7 @@ MODEL_URLS = {
     "yolox_x": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_x.onnx",
 }
 MODEL_LABELS = {
-    "yolox_s": "Snel (YOLOX-S)",
+    "yolox_s": "Snel (YOLOX-S), schakelt zelf over bij nacht of lastig beeld",
     "yolox_m": "Gebalanceerd, ook voor nachtbeelden (YOLOX-M)",
     "yolox_l": "Nauwkeurig (YOLOX-L)",
     "yolox_x": "Zwaarst (YOLOX-X, videokaart aanbevolen)",

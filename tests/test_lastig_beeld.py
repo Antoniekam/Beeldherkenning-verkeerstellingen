@@ -156,3 +156,55 @@ def test_vangnet_vervangt_persoon_in_vlek_van_voertuigformaat():
     persoon = _ev(212, [-10, 50, 10, 90], cat.COCO_PERSON)          # stuk voertuig tussen de spijlen van een reling
     found, replaced = vangnet.unmatched([vlek], [persoon], [line], 25.0, voertuig)
     assert len(found) == 1 and replaced == [persoon]
+
+
+def _video(tmp_path, n=300):
+    import cv2
+    path = str(tmp_path / "dag.avi")
+    w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    for _ in range(n):
+        w.write(np.full((48, 64, 3), 120, np.uint8))
+    w.release()
+    return path
+
+
+class _Vast:
+    """Nepmodel dat op elk beeld dezelfde kaders ziet."""
+
+    def __init__(self, boxes, score=0.8):
+        self.boxes, self.score, self.calls = np.array(boxes, np.float32).reshape(-1, 4), score, 0
+
+    def detect(self, frame):
+        from verkeerstelling.detector import Detections
+        self.calls += 1
+        return Detections(self.boxes.copy(), np.full(len(self.boxes), self.score, np.float32),
+                          np.full(len(self.boxes), cat.COCO_CAR))
+
+
+def test_lastig_beeld_schakelt_overdag_naar_het_zwaardere_model(tmp_path):
+    from verkeerstelling import pipeline
+    from verkeerstelling.project import Project
+    p = Project(video=_video(tmp_path), lines=[CountLine("A", (0, 24), (64, 24))])
+    # Het zware model ziet op elk beeld een auto op de tellijn, het snelle ziet niets: lastig beeld.
+    det = {"yolox_s": _Vast([]), "yolox_m": _Vast([[20, 10, 40, 26]])}
+    seen = []
+    pipeline.run(p, on_progress=lambda pr: seen.append(pr.model), detectors=det)
+    assert p.lastig == (pipeline.HARD_SAMPLES, pipeline.HARD_SAMPLES) and pipeline.is_hard(*p.lastig)
+    assert set(seen) - {""} == {"yolox_m"} and det["yolox_s"].calls == pipeline.HARD_SAMPLES
+
+
+def test_gewoon_beeld_blijft_op_het_snelle_model(tmp_path):
+    from verkeerstelling import pipeline
+    from verkeerstelling.project import Project
+    p = Project(video=_video(tmp_path), lines=[CountLine("A", (0, 24), (64, 24))])
+    # Beide modellen zien dezelfde auto; een auto ver van de tellijn die alleen het zware ziet telt niet mee.
+    det = {"yolox_s": _Vast([[20, 10, 40, 26]]), "yolox_m": _Vast([[21, 10, 41, 26]])}
+    seen = []
+    pipeline.run(p, on_progress=lambda pr: seen.append(pr.model), detectors=det)
+    assert p.lastig == (0, pipeline.HARD_SAMPLES) and set(seen) - {""} == {"yolox_s"}
+    assert det["yolox_m"].calls == pipeline.HARD_SAMPLES
+
+
+def test_te_weinig_voertuigen_zegt_niets():
+    from verkeerstelling import pipeline
+    assert not pipeline.is_hard(5, 5) and pipeline.is_hard(4, 20) and not pipeline.is_hard(2, 20)

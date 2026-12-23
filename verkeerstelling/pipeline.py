@@ -207,6 +207,71 @@ def dark_share(video: str, samples: int = 12) -> float:
     return dark / seen if seen else 0.0
 
 
+HARD_MODEL = "yolox_m"   # lastig beeld overdag: dit model in plaats van het snelle
+HARD_SAMPLES = 60        # zoveel beelden, verspreid over de opname, bekijken beide modellen vooraf
+HARD_SEEN = 0.5          # een voertuig dat het zwaardere model minstens zo zeker ziet ...
+HARD_FAST = 0.3          # ... en het snelle model niet eens zo zeker, mist het snelle model
+HARD_MIN = 20            # pas vanaf zoveel voertuigen bij de tellijnen zegt de vergelijking iets
+HARD_SHARE = 0.15        # mist het snelle model minstens dit deel, dan is het beeld lastig
+HARD_REACH = 0.5         # 'bij de tellijn': het voetpunt ligt hooguit dit deel van de lijnlengte van de lijn af
+
+
+def _near_line(box, lines) -> bool:
+    cx, cy = (box[0] + box[2]) / 2, box[3]
+    for l in lines:
+        (x1, y1), (x2, y2) = l.p1, l.p2
+        dx, dy = x2 - x1, y2 - y1
+        length = float(np.hypot(dx, dy)) + 1e-9
+        t = min(1.0, max(0.0, ((cx - x1) * dx + (cy - y1) * dy) / length ** 2))
+        if np.hypot(cx - x1 - t * dx, cy - y1 - t * dy) <= HARD_REACH * max(length, 200.0):
+            return True
+    return False
+
+
+def missed_by_fast(fast, heavy, lines) -> tuple[int, int]:
+    """Twee detecties van hetzelfde beeld: (voertuigen bij de tellijnen die alleen het zware model ziet, alle
+    voertuigen die het zware model daar ziet)."""
+    keep = fast.scores >= HARD_FAST
+    fb = fast.boxes[keep]
+    miss = tot = 0
+    for b, sc, c in zip(heavy.boxes, heavy.scores, heavy.classes):
+        if sc < HARD_SEEN or int(c) not in COCO_VEHICLES or not _near_line(b, lines):
+            continue
+        tot += 1
+        if len(fb):
+            ix = np.clip(np.minimum(b[2], fb[:, 2]) - np.maximum(b[0], fb[:, 0]), 0, None)
+            iy = np.clip(np.minimum(b[3], fb[:, 3]) - np.maximum(b[1], fb[:, 1]), 0, None)
+            union = (b[2] - b[0]) * (b[3] - b[1]) + (fb[:, 2] - fb[:, 0]) * (fb[:, 3] - fb[:, 1]) - ix * iy
+            if float((ix * iy / (union + 1e-9)).max()) >= 0.3:
+                continue
+        miss += 1
+    return miss, tot
+
+
+def hard_share(video: str, lines, fast: Detector, heavy: Detector, samples: int = HARD_SAMPLES) -> tuple[int, int]:
+    """Is dit lastig beeld voor het snelle model? Het model krijgt het hele beeld verkleind te zien; een voertuig
+    achter een reling of vangrail, in overbelicht beeld of ver weg blijft dan te vaag (gemeten: 80% en 83% geteld
+    waar het zwaardere model 98% haalt). Op gewoon beeld telt het snelle model juist beter (minder dubbel). Daarom
+    kijken beide modellen vooraf naar een aantal beelden uit de opname: (gemist door het snelle model, gezien door
+    het zware) bij de tellijnen, overdag."""
+    cap = cv2.VideoCapture(video)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    miss = tot = 0
+    for k in range(samples if total > samples else 0):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int((k + 0.5) * total / samples))
+        ok, frame = cap.read()
+        if not ok or is_dark(frame):
+            continue
+        m, t = missed_by_fast(fast.detect(frame), heavy.detect(frame), lines)
+        miss, tot = miss + m, tot + t
+    cap.release()
+    return miss, tot
+
+
+def is_hard(miss: int, tot: int) -> bool:
+    return tot >= HARD_MIN and miss >= HARD_SHARE * tot
+
+
 def _moved(track) -> bool:
     """Heeft dit spoor zich verplaatst? Stilstaande dingen (borden, geparkeerde auto's) krijgen in het
     voorbeeldbeeld geen kader; ze worden ook niet geteld, omdat ze geen tellijn kruisen."""
@@ -347,6 +412,12 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             detectors[name] = Detector(name, conf=min(s.confidence, 0.1))
         return detectors[name]
 
+    day_model = s.model
+    if fixed is None and s.model in TOO_LIGHT_FOR_NIGHT and s.model != HARD_MODEL and project.lines:
+        # Het snelle model mist in lastig beeld te veel; of dit zulk beeld is, meten beide modellen vooraf.
+        project.lastig = hard_share(project.video, project.lines, detector_for(s.model), detector_for(HARD_MODEL))
+        if is_hard(*project.lastig):
+            day_model = HARD_MODEL
     blocks: list[tuple[int, bool, str]] = []     # (eerste beeld, donker?, model) van elk tijdsblok
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
     counter = Counter(project.lines, s.doubt_threshold, s.junction)
@@ -440,7 +511,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         if (idx // stride) % 50 == 0 or detector is None:
             # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen, en het model wisselt mee.
             counter.dark = is_dark(frame, counter.dark)
-            model = night_model(s.model) if counter.dark else s.model
+            model = night_model(s.model) if counter.dark else day_model
             detector = fixed or detector_for(model)
             if not blocks or blocks[-1][1:] != (counter.dark, model):
                 blocks.append((idx, counter.dark, model))

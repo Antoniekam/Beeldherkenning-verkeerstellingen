@@ -339,7 +339,7 @@ def test_nachtlicht_zwakke_lamp_telt_als_hij_meebeweegt():
     assert [p.weak for p in P] == [False] * 8 + [True] and abs(P[-1].frame - 600) <= 2
 
 
-def test_model_wisselt_mee_met_dag_en_nacht_binnen_een_video(tmp_path):
+def test_model_wisselt_mee_met_dag_en_nacht_binnen_een_video(tmp_path, monkeypatch):
     """Een opname die licht begint en donker eindigt: het donkere deel draait op het nachtmodel, ook als dat
     deel te kort is om de hele opname als nachtopname te zien."""
     import cv2
@@ -365,6 +365,8 @@ def test_model_wisselt_mee_met_dag_en_nacht_binnen_een_video(tmp_path):
     assert pipeline.model_for(p) == "yolox_s"                    # minder dan 20% donker
     seen = []
     det = {"yolox_s": Fake(), "yolox_m": Fake()}
+    # De proef vooraf op lastig beeld (beide modellen op een aantal beelden) staat hier los van: zie test_lastig_beeld.
+    monkeypatch.setattr(pipeline, "hard_share", lambda *a, **k: (0, 0))
     pipeline.run(p, on_progress=lambda pr: seen.append((pr.dark, pr.model)), detectors=det)
     assert det["yolox_s"].frames and max(det["yolox_m"].frames) < 45 < min(det["yolox_s"].frames)
     assert len(det["yolox_m"].frames) >= 15                      # het nachtdeel is echt met het nachtmodel bekeken
