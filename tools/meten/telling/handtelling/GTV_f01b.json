@@ -1,6 +1,6 @@
 {
 "frag": "f01b",
-"note": "Fietspad (F) en de weg achter de reling (W), overbelicht regenbeeld, 200 s, 25 beelden/s. Gemaakt uit het tijd-plak-beeld: elke vlek op de tellijn is een voertuig, met begin en eind in beeldnummers. Twijfel en de file (3140-3900) beeld voor beeld nagekeken. Onafhankelijk van welk model wat telde.",
+"note": "Fietspad (F) en de weg achter de reling (W), overbelicht regenbeeld, 200 s, 25 beelden/s. Gemaakt uit het tijd-plak-beeld: elke vlek op de tellijn is een voertuig, met begin en eind in beeldnummers. Twijfel en de file (3140-3900) beeld voor beeld nagekeken. Onafhankelijk van welk model wat telde. Aangevuld 23 december 2026: rode auto die op de lijn achter de bestelbus van 1155-1230 schuilging (beeld 1200), gevonden met het telvlak.",
 "vehicles": [
 {
 "line": "W",
@@ -358,6 +358,13 @@
 "f0": 3090,
 "f1": 3130,
 "wat": "fietser"
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 1192,
+"f1": 1210,
+"wat": "rode auto, schuil achter bestelbus"
 }
 ]
 }

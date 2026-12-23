@@ -1,6 +1,6 @@
 {
 "frag": "dcca",
-"note": "A15 (DCC2), 30 beelden/s. Basis: telling op elk beeld; alle samenvoegingen, 42 twijfelparen en tellingen uit andere varianten met het oog nagekeken.",
+"note": "A15 (DCC2), 30 beelden/s. Basis: telling op elk beeld; alle samenvoegingen, 42 twijfelparen en tellingen uit andere varianten met het oog nagekeken. 23 december 2026: 2 voertuig(en) toegevoegd dat op de tellijn achter een ander schuilging, gevonden met het telvlak en op beeld nagekeken.",
 "vehicles": [
 {
 "line": "A",
@@ -4361,6 +4361,24 @@
 "xy": [
 1595.5,
 499.2
+],
+"dir": "heen"
+},
+{
+"line": "B",
+"frame": 275,
+"xy": [
+1596.0,
+500.0
+],
+"dir": "heen"
+},
+{
+"line": "B",
+"frame": 4602,
+"xy": [
+1632.0,
+560.0
 ],
 "dir": "heen"
 }

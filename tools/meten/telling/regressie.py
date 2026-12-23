@@ -1,7 +1,7 @@
 """Gaat er elders niets achteruit? Per fragment met een gewone handtelling (GT_<fragment>.json) drie tellingen:
 
     oud      de teller zonder inzittendenregel, zonder vangnet (zoals versie 1.6.0)
-    nieuw    inzittendenregel + vangnet, zelfde detecties
+    nieuw    inzittendenregel + telvlak + vangnet, zelfde detecties
     venster  ook de kijkvensters rond de tellijnen (detecties uit `detcache.py FRAG yolox_s 1 w`), als die er zijn
     zwaarder model, zwaarder + venster: hetzelfde met YOLOX-M, als die detecties er zijn
 

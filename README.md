@@ -33,6 +33,13 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    tellingen staan erin met `telt_mee` = nee; filter daarop. "Ruwe data alle video's" zet de passages van alle
    verwerkte video's in de lijst onder elkaar in één bestand (Excel of CSV).
 
+## Kiezen wat telt
+
+Met **Wat telt mee?…** tel je alleen één strook, een bepaalde route of bepaalde voertuigen, of sluit je een stuk van
+het beeld uit. Het is een filter op de uitkomst: de video hoeft niet opnieuw en je kunt altijd terug. Uitleg:
+[docs/telkeuze.md](docs/telkeuze.md). Een voertuig dat precies op de tellijn achter een ander schuilgaat, telt mee met
+een twijfelvlag: [docs/telvlak.md](docs/telvlak.md).
+
 ## Snelheid per voertuig
 
 Teken in het instelscherm onder "Snelheid meten" twee **ijklijnen** over onderbroken wegmarkering (op de autosnelweg

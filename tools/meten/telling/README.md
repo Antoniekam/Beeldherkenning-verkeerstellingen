@@ -281,3 +281,8 @@ alleen via (c).
 De gewone handtellingen zijn gemaakt uit wat de modellen telden en missen dus wat elk model mist. Voor lastig beeld
 staan er handtellingen in tijdvakken (`handtelling/GTV_*.json`), gemaakt uit het tijd-plak-beeld zonder model.
 `lastig.py`, `net.py`, `regressie.py` en `echt2.py` meten daartegen; uitleg en uitkomsten in `docs/lastig-beeld.md`.
+
+## Telvlak rond de tellijn
+
+`telvlak.py` laat zien welke voertuigen het telvlak erbij vindt, met `--beeld` ook als blad met beelden. `net.py` en
+`regressie.py` tellen het mee. Uitleg en uitkomsten: `docs/telvlak.md`.

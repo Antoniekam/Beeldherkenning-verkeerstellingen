@@ -52,3 +52,6 @@ DARK = {'s27n', 'x27n', 'y27n', 'n26a', 'n26b'}
 # f01b = fietspad met de weg achter een reling in overbelicht regenbeeld; c54o = snelweg, verre rijbaan achter de
 # vangrail (voertuigen daar rijden ook achter vrachtwagens op de voorste rijbaan langs).
 LINES['c54o'] = [('N', (60, 330), (560, 400)), ('V', (845, 170), (870, 300))]
+
+# Blinde proef van het telvlak (23 december 2026): camera 122, verre rijbaan deels achter vrachtwagens op de voorste.
+LINES['c122a'] = LINES['c122b'] = [('V', (400, 290), (330, 450)), ('N', (420, 525), (1420, 800))]
