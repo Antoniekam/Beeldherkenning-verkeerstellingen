@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, asdict
 import numpy as np
 
 from . import categories as cat
-from . import kruispunt, zelfde
+from . import kruispunt, telkeuze, zelfde
 
 
 @dataclass
@@ -85,6 +85,11 @@ class Event:
     kmh_marge: float | None = None  # 95%-foutmarge van die meting in km/h
     dark: bool = False            # was het beeld donker (nacht) toen het voertuig de lijn kruiste?
     model: str = ""               # detectiemodel van dat tijdsblok (wisselt mee met dag en nacht)
+    plek: dict = field(default_factory=dict)      # tellijn -> waar op de lijn (0-1) het voertuig hem kruiste
+    # Uitkomst van de telkeuze (telkeuze.py); wordt bij elke wijziging van de keuze opnieuw bepaald.
+    buiten: str = ""              # reden waarom de passage buiten de telkeuze valt, "" = telt mee
+    stroken: dict = field(default_factory=dict)   # tellijn -> strooknummer
+    strook_onzeker: bool = False  # reed vlak bij een strookgrens
     oneens: bool = False          # de twee beeldmodellen kozen een andere klasse (voor de leerwachtrij, geen twijfelvlag)
 
     def to_dict(self):
@@ -93,7 +98,12 @@ class Event:
     @property
     def counted(self) -> bool:
         """Telt deze passage mee in de uitkomst?"""
-        return self.status not in ("verwijderd", BESIDE)
+        return self.status not in ("verwijderd", BESIDE) and not self.buiten
+
+    @property
+    def open_twijfel(self) -> bool:
+        """Moet de gebruiker deze passage nog controleren?"""
+        return self.doubt and self.status == "auto" and not self.buiten
 
 
 def anchor(box) -> tuple[float, float]:
@@ -386,7 +396,7 @@ class Counter:
             stream=stream, category_auto=category, category=category,
             confidence=round(conf, 3), doubt=bool(reasons), reasons=reasons, box=[round(v, 1) for v in first[3]],
             frame_start=track.history[0][0], frame_end=track.history[-1][0], votes=votes,
-            speed=track_speed(track, fps),
+            speed=track_speed(track, fps), plek=self._places(track, crossings),
         )
         self._next_event += 1
         if beside:
@@ -433,6 +443,19 @@ class Counter:
             alive = {r[0].id for r in self._recent}
             self._first_line = {k: v for k, v in self._first_line.items() if k in alive}
         return ev if ev is new_ev else None
+
+    def _places(self, track, crossings) -> dict:
+        """Waar op elke gekruiste tellijn het voertuig reed (0 = begin van de lijn, 1 = eind)."""
+        lines = {l.name: l for l in self.lines}
+        out = {}
+        for c in crossings:
+            if c[1] not in lines:
+                continue
+            before = [b for f, b, _, _ in track.history if f < c[0]]
+            foot = anchor(c[3])
+            out[c[1]] = round(telkeuze.plek_op_lijn(lines[c[1]], anchor(before[-1]), foot) if before
+                              else telkeuze.plek_op_lijn(lines[c[1]], foot), 4)
+        return out
 
     OCC_WINDOW = 2.5      # inzittende: de twee tellingen liggen hooguit zoveel seconden uit elkaar
     OCC_INSIDE = 0.6      # ... het kader van de persoon ligt voor minstens dit deel in dat van het voertuig

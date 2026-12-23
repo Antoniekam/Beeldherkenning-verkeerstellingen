@@ -17,13 +17,14 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import bibliotheek, export, instelcheck, klok, pipeline, snelheid, training
+from .. import bibliotheek, export, instelcheck, klok, pipeline, snelheid, telkeuze, training
 from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
 from ..project import Project
 from .leren import LerenTab
+from .telkeuze import TelkeuzeVenster
 
 
 def nl(x: float, d: int = 1) -> str:
@@ -48,6 +49,10 @@ def to_pixmap(frame: np.ndarray) -> QPixmap:
     return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy())
 
 
+KEUZE_TIP = ("Tel alleen bepaalde stroken, routes of voertuigen, of sluit een stuk van het beeld uit. "
+             "Kan ook na het verwerken; de video hoeft niet opnieuw.")
+
+
 class LineCanvas(QWidget):
     """Toont een beeld uit de video. Sleep met de muis om een tellijn te tekenen (of, in de stand 'ijk', een
     ijklijn langs de wegmarkering voor de snelheid)."""
@@ -57,6 +62,7 @@ class LineCanvas(QWidget):
     def __init__(self):
         super().__init__()
         self.pix: QPixmap | None = None
+        self.frame = None
         self.lines: list[CountLine] = []
         self.ijk_mode = False
         self.ijklijnen: list = []          # snelheid.IjkLijn
@@ -68,6 +74,7 @@ class LineCanvas(QWidget):
         self.setCursor(Qt.CrossCursor)
 
     def set_frame(self, frame):
+        self.frame = frame
         self.pix = to_pixmap(frame)
         self.update()
 
@@ -379,7 +386,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def status_of(p: Project) -> str:
         if p.processed:
-            todo = sum(1 for e in p.events if e.doubt and e.status == "auto")
+            todo = sum(1 for e in p.events if e.open_twijfel)
             n = sum(1 for e in p.events if e.counted)
             return f"Verwerkt: {n} geteld, {todo} te controleren" if todo else f"Klaar: {n} geteld, alles gecontroleerd"
         return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
@@ -440,6 +447,7 @@ class MainWindow(QMainWindow):
     def copy_setup(src: Project, dst: Project):
         dst.lines = [CountLine(l.name, l.p1, l.p2) for l in src.lines]
         dst.settings = type(src.settings)(**src.settings.__dict__)
+        dst.telkeuze = telkeuze.Telkeuze.from_dict(src.telkeuze.to_dict())
         dst.ijking = snelheid.Ijking.from_dict(src.ijking.to_dict()) if src.ijking else None
 
     def sync_followers(self):
@@ -548,6 +556,10 @@ class MainWindow(QMainWindow):
                                   "worden.")
         self.probe_btn.clicked.connect(self.run_probe)
         gl.addWidget(self.probe_btn)
+        self.keuze_btn = QPushButton("Wat telt mee?…")
+        self.keuze_btn.setToolTip(KEUZE_TIP)
+        self.keuze_btn.clicked.connect(self.kies_wat_telt)
+        gl.addWidget(self.keuze_btn)
         right.addWidget(g)
 
         gs = QGroupBox("Snelheid meten")
@@ -779,6 +791,7 @@ class MainWindow(QMainWindow):
         name, ok = QInputDialog.getText(self, "Tellijn", "Naam (bijvoorbeeld ‘Noord’ of ‘Dorpsstraat’):",
                                         text=self.project.lines[i].name)
         if ok and name.strip():
+            self.project.telkeuze.hernoem_lijn(self.project.lines[i].name, name.strip())
             self.project.lines[i].name = name.strip()
             self.follow.pop(self.project.video, None)
             self.refresh_lines()
@@ -788,6 +801,7 @@ class MainWindow(QMainWindow):
         if i is not None:
             l = self.project.lines[i]
             l.p1, l.p2 = l.p2, l.p1
+            self.project.telkeuze.keer_lijn_om(l.name)
             self.follow.pop(self.project.video, None)
             self.refresh_lines()
 
@@ -1143,11 +1157,16 @@ class MainWindow(QMainWindow):
         self.filter.addItem("Alle tellingen", "all")
         self.filter.addItem("Gecorrigeerd of verwijderd", "changed")
         self.filter.addItem("Langs het einde van een tellijn", "beside")
+        self.filter.addItem("Buiten je keuze (telt niet mee)", "buiten")
         for c in CATEGORIES:
             self.filter.addItem(f"Alleen: {c}", c)
         self.filter.currentIndexChanged.connect(lambda _: self.fill_table())
         top.addWidget(QLabel("Toon:"))
         top.addWidget(self.filter)
+        keuze = QPushButton("Wat telt mee?…")
+        keuze.setToolTip(KEUZE_TIP)
+        keuze.clicked.connect(self.kies_wat_telt)
+        top.addWidget(keuze)
         top.addStretch(1)
         for text, fn, tip in (
                 ("Exporteer Excel", self.do_export_excel, "Tabellen van deze video, plus het tabblad Ruwe data (één rij per passage)."),
@@ -1218,13 +1237,15 @@ class MainWindow(QMainWindow):
 
     def _matches(self, e, mode):
         if mode == "todo":
-            return e.doubt and e.status == "auto"
+            return e.open_twijfel
         if mode == "all":
             return True
         if mode == "changed":
             return e.status in ("gecorrigeerd", "verwijderd")
         if mode == "beside":
             return e.status == BESIDE
+        if mode == "buiten":
+            return bool(e.buiten)
         return e.category == mode and e.counted
 
     def fill_table(self, keep_row: int = 0):
@@ -1252,14 +1273,14 @@ class MainWindow(QMainWindow):
     def _fill_row(self, r, e):
         clock = self.project.clock(e)
         kmh = f"{e.kmh:.0f}" if e.kmh is not None else ""
-        vals = [str(e.id), clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, e.status]
+        vals = [str(e.id), clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, e.buiten or e.status]
         for c, v in enumerate(vals):
             it = QTableWidgetItem(v)
             if c == 1:
                 it.setToolTip(clock)
             if not e.counted:
                 it.setForeground(QColor("#999999"))
-            elif e.doubt and e.status == "auto":
+            elif e.open_twijfel:
                 it.setBackground(QColor("#fff2cc"))
             self.table.setItem(r, c, it)
 
@@ -1267,10 +1288,13 @@ class MainWindow(QMainWindow):
         self.refresh_list()
         ev = self.project.events
         valid = sum(1 for e in ev if e.counted)
-        todo = sum(1 for e in ev if e.doubt and e.status == "auto")
+        todo = sum(1 for e in ev if e.open_twijfel)
         beside = sum(1 for e in ev if e.status == BESIDE)
         text = (f"{valid} geteld   |   {todo} {'twijfelgeval' if todo == 1 else 'twijfelgevallen'} te controleren" if todo
                 else f"{valid} geteld   |   alles gecontroleerd")
+        buiten = sum(1 for e in ev if e.buiten)
+        if buiten:
+            text += f"   |   {buiten} buiten je keuze (niet meegeteld)"
         if beside:
             # Deze passages tellen niet mee. Zijn het er veel, dan is de tellijn te kort getekend.
             text += f"   |   {beside} langs het einde van een tellijn (niet meegeteld)"
@@ -1292,7 +1316,24 @@ class MainWindow(QMainWindow):
         for b, c in zip(self.cat_buttons, CATEGORIES):
             b.setStyleSheet("font-weight:bold; background:#cfe3ff;" if c == e.category and e.counted else "")
 
+    def kies_wat_telt(self):
+        """Venster om te kiezen welke stroken, routes, voertuigen en beelddelen meetellen."""
+        p = self.project
+        if not p or self.canvas.frame is None or (self.worker and self.worker.isRunning()):
+            return
+        if not p.lines:
+            QMessageBox.information(self, "Wat telt mee?", "Teken eerst een tellijn.")
+            return
+        self.store_setup()
+        if TelkeuzeVenster(p, self.canvas.frame, self).exec():
+            self.follow.pop(p.video, None)
+            self.sync_followers()
+            if p.processed:
+                self.fill_table()
+            self.refresh_list()
+
     def _apply(self, e, r):
+        telkeuze.toepassen(self.project)       # een andere categorie kan binnen of buiten de telkeuze vallen
         self.project.save()
         training.record(self.project, e)
         if self.filter.currentData() == "todo":
@@ -1339,7 +1380,7 @@ class MainWindow(QMainWindow):
         except PermissionError:
             QMessageBox.warning(self, "Exporteren", "Het bestand is nog geopend in een ander programma. Sluit het en probeer opnieuw.")
             return
-        todo = sum(1 for e in self.project.events if e.doubt and e.status == "auto")
+        todo = sum(1 for e in self.project.events if e.open_twijfel)
         extra = (f"\n\nLet op: er staat nog 1 twijfelgeval open." if todo == 1 else
                  f"\n\nLet op: er staan nog {todo} twijfelgevallen open." if todo else "")
         QMessageBox.information(self, "Exporteren", f"Opgeslagen als:\n{path}{extra}")

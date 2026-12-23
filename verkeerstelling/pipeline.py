@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import nachtlicht, snelheid, vangnet
+from . import nachtlicht, snelheid, telkeuze, vangnet
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
@@ -596,6 +596,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             e.time_s = e.frame / project.tijd_fps
     if classifier is not None:
         categorize(project, classifier, on_progress)
+    telkeuze.toepassen(project)       # pas hier: strook, route en klasse staan nu vast
     project.processed = True
     project.save()
     speed = idx / max(1e-6, time.time() - t0)
