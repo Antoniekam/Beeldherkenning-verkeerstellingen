@@ -1,0 +1,363 @@
+{
+"frag": "f01b",
+"note": "Fietspad (F) en de weg achter de reling (W), overbelicht regenbeeld, 200 s, 25 beelden/s. Gemaakt uit het tijd-plak-beeld: elke vlek op de tellijn is een voertuig, met begin en eind in beeldnummers. Twijfel en de file (3140-3900) beeld voor beeld nagekeken. Onafhankelijk van welk model wat telde.",
+"vehicles": [
+{
+"line": "W",
+"dir": "heen",
+"f0": 255,
+"f1": 320,
+"wat": "lijnbus"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 525,
+"f1": 565,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 580,
+"f1": 615,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 750,
+"f1": 790,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 800,
+"f1": 840,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 885,
+"f1": 925,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1155,
+"f1": 1230,
+"wat": "bestelbus"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1250,
+"f1": 1310,
+"wat": "rode auto"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1360,
+"f1": 1425,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1445,
+"f1": 1505,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1575,
+"f1": 1640,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1640,
+"f1": 1700,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 1805,
+"f1": 1860,
+"wat": "lesauto"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 2080,
+"f1": 2115,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 2660,
+"f1": 2710,
+"wat": "witte bestelbus (gemist in de voorbeeldvideo)"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 2880,
+"f1": 2960,
+"wat": "blauwe vrachtwagen (gemist in de voorbeeldvideo)"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 2960,
+"f1": 3030,
+"wat": "rode vrachtwagen"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3035,
+"f1": 3075,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3095,
+"f1": 3150,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3160,
+"f1": 3225,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3255,
+"f1": 3660,
+"wat": "witte auto, staat 14 s stil op de lijn"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3320,
+"f1": 3740,
+"wat": "grijze auto, wacht achter de witte en rijdt rond 3700 over de lijn"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3740,
+"f1": 3795,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3840,
+"f1": 3895,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 3940,
+"f1": 4000,
+"wat": "bestelbus"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 4025,
+"f1": 4065,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 4120,
+"f1": 4175,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 4245,
+"f1": 4350,
+"wat": "blauwe bakwagen"
+},
+{
+"line": "W",
+"dir": "heen",
+"f0": 4920,
+"f1": 4965,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 385,
+"f1": 410,
+"wat": "auto met aanhanger"
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 635,
+"f1": 655,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 735,
+"f1": 755,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 1095,
+"f1": 1115,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 2280,
+"f1": 2310,
+"wat": "vrachtwagen"
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 2410,
+"f1": 2430,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 3285,
+"f1": 3305,
+"wat": "scooter"
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 3490,
+"f1": 3515,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 3600,
+"f1": 3620,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 3685,
+"f1": 3705,
+"wat": ""
+},
+{
+"line": "W",
+"dir": "terug",
+"f0": 3805,
+"f1": 3825,
+"wat": ""
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 491,
+"f1": 531,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 569,
+"f1": 609,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 644,
+"f1": 684,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 2358,
+"f1": 2398,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 2454,
+"f1": 2494,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 2602,
+"f1": 2642,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 2817,
+"f1": 2857,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 3376,
+"f1": 3416,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 4412,
+"f1": 4452,
+"wat": "scooter"
+},
+{
+"line": "F",
+"dir": "heen",
+"f0": 4816,
+"f1": 4856,
+"wat": "fietser"
+},
+{
+"line": "F",
+"dir": "terug",
+"f0": 3090,
+"f1": 3130,
+"wat": "fietser"
+}
+]
+}

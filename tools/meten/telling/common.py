@@ -35,7 +35,7 @@ LINES.update({
  'd26a': [('N', (200, 420), (680, 400)), ('V', (975, 350), (990, 480))],
  'f01a': [('F', (0, 520), (620, 520)), ('W', (810, 620), (1450, 300))],
 })
-for _h, _s in (('c10b', 'c10a'), ('dccb', 'dcca'), ('d26b', 'd26a'), ('n26a', 'd26a'), ('n26b', 'd26a')):
+for _h, _s in (('c10b', 'c10a'), ('dccb', 'dcca'), ('d26b', 'd26a'), ('f01b', 'f01a'), ('n26a', 'd26a'), ('n26b', 'd26a')):
     LINES[_h] = LINES[_s]
 
 JUNCTION = set()
@@ -47,3 +47,8 @@ for _h, _s in (('h61', 's61'), ('h28', 's28'), ('h27', 's27d'), ('h6mm', 's6mm')
 
 # Fragmenten met een donker beeld (nacht): de teller let daar op dubbele kaders door koplampen.
 DARK = {'s27n', 'x27n', 'y27n', 'n26a', 'n26b'}
+
+# Lastig beeld (22 december 2026): tegenlicht, overbelichting, voertuigen deels achter een reling of hek.
+# f01b = fietspad met de weg achter een reling in overbelicht regenbeeld; c54o = snelweg, verre rijbaan achter de
+# vangrail (voertuigen daar rijden ook achter vrachtwagens op de voorste rijbaan langs).
+LINES['c54o'] = [('N', (60, 330), (560, 400)), ('V', (850, 195), (870, 300))]

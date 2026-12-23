@@ -158,6 +158,8 @@ class Counter:
         # Kruispunt: sporen wachten tot duidelijk is bij welke rit ze horen (zie kruispunt.py).
         self.turns = kruispunt.Junction(lines, end_tolerance) if junction and len(lines) > 1 else None
         self._waiting: list = []
+        self._cls: dict[int, int] = {}             # telling -> klasse van het detectiemodel
+        self.occupants: list = []                  # (voertuig, weggevallen telling van een inzittende), voor controle
         self.event_tracks: dict[int, list] = {}    # telling -> sporen waaruit de rit bestaat (kruispunt)
 
     def observe(self, track, frame_idx: int):
@@ -368,6 +370,9 @@ class Counter:
         boxes = {f: b for f, b, _, _ in track.history}
         travel = self._travel(track)
         self._first_line[ev.id] = first[1]
+        self._cls[ev.id] = cls
+        if self.turns is None and self._occupant(ev, boxes, cls, fps):
+            return None
         new_ev, survivor = ev, ev          # survivor: het spoor dat (voorlopig) als het voertuig telt
         while True:
             dup = self._find_duplicate(survivor, boxes, fps) or self._same_vehicle(survivor, boxes, fps)
@@ -403,6 +408,47 @@ class Counter:
             alive = {r[0].id for r in self._recent}
             self._first_line = {k: v for k, v in self._first_line.items() if k in alive}
         return ev if ev is new_ev else None
+
+    OCC_WINDOW = 2.5      # inzittende: de twee tellingen liggen hooguit zoveel seconden uit elkaar
+    OCC_INSIDE = 0.6      # ... het kader van de persoon ligt voor minstens dit deel in dat van het voertuig
+    OCC_SHARE = 0.5       # ... op minstens dit deel van de beelden waarop beide te zien zijn
+    OCC_SMALL = 0.35      # ... en is hooguit zo groot (deel van het voertuigkader)
+
+    def _inside(self, person: dict, vehicle: dict) -> bool:
+        """Ligt het kader van de persoon de hele tijd in het kader van het voertuig?"""
+        common = [f for f in person if f in vehicle]
+        if len(common) < 3:
+            return False
+        hits = 0
+        for f in common:
+            a, b = person[f], vehicle[f]
+            iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+            area_a, area_b = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
+            hits += iw > 0 and ih > 0 and iw * ih >= self.OCC_INSIDE * area_a and area_a <= self.OCC_SMALL * area_b
+        return hits >= self.OCC_SHARE * len(common)
+
+    def _occupant(self, ev: Event, boxes: dict, cls: int, fps: float) -> bool:
+        """Een 'persoon' die de hele tijd binnen het kader van een auto, bus of vrachtwagen meerijdt, is de
+        bestuurder achter de voorruit of een stuk van het voertuig tussen de spijlen van een reling. Gezien op
+        een weg achter een reling: het model zag daar personen van 50 bij 150 beeldpunten in de auto's en telde
+        ze als voetganger. Die telling vervalt. Geeft True als de nieuwe telling zelf de inzittende is; is de
+        nieuwe telling het voertuig, dan vervallen de eerdere tellingen van zijn inzittenden."""
+        line = ev.stream.rsplit(" (", 1)[0]
+        gone = False
+        for rec in list(reversed(self._recent)):
+            other, ob = rec[0], rec[1]
+            ocls = self._cls.get(other.id)
+            if other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > self.OCC_WINDOW * fps:
+                continue
+            if cls == cat.COCO_PERSON and ocls in cat.COCO_VEHICLES and self._inside(boxes, ob):
+                self.occupants.append((other, ev))
+                gone = True
+                break
+            if ocls == cat.COCO_PERSON and cls in cat.COCO_VEHICLES and self._inside(ob, boxes):
+                self.dropped.add(other.id)
+                self.occupants.append((ev, other))
+                self._recent = [r for r in self._recent if r[0] is not other]
+        return gone
 
     def _same_vehicle(self, ev: Event, boxes: dict, fps: float):
         """Zoekt een eerder geteld spoor in dezelfde stroom dat een ander stuk van hetzelfde voertuig is.
