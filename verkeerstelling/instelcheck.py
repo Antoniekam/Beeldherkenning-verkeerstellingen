@@ -127,8 +127,9 @@ def proef_punten(proef: Proef) -> list[Punt]:
     out = []
     for name, pts in proef.langs.items():
         n = len(pts)
+        name = name.replace(" ", "\u00a0")               # "Lijn A" niet over twee regels verdelen
         out.append(Punt(2, f"Bij de oranje {'stip' if n == 1 else 'stippen'} rijdt verkeer net naast {name}. Dat wordt niet "
-                           "geteld. Trek de lijn daar verder door. Hoort dat verkeer er niet bij, laat hem dan zo.",
+                           "geteld. Trek de lijn verder door, of laat hem zo als dat niet hoeft.",
                         f"Er rijdt verkeer langs {name}"))
     return out
 

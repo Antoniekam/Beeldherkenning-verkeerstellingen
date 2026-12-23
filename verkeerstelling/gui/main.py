@@ -9,7 +9,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QDateTime, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QDateTime, QEventLoop, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
@@ -110,6 +110,7 @@ class LineCanvas(QWidget):
         self.toevoegen.setObjectName("primary")
         stijl.knopicoon(self.toevoegen, "plus", "#ffffff")
         self.toevoegen.setCursor(Qt.PointingHandCursor)
+        self.openen = ""                   # naam van de video die nu geopend wordt
         self.junction = False              # kruispunt: lijnen zijn armen, zonder heen-pijl
         self.langs: list = []              # voetpunten van voertuigen langs een lijneinde (proefbeelden)
         self.setMinimumSize(400, 240)
@@ -124,6 +125,12 @@ class LineCanvas(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self._pas_hoogte()
+
+    def toon_openen(self, naam: str):
+        """Laat meteen zien dat er iets gebeurt; een grote video openen kan een paar tellen duren."""
+        self.openen = naam
+        self.toevoegen.setVisible(not naam and self.pix is None)
+        self.repaint()
 
     def leeg(self):
         self.pix, self.lines, self.langs, self.ijklijnen, self.ijking, self.gekozen = None, [], [], [], None, -1
@@ -305,8 +312,10 @@ class LineCanvas(QWidget):
         m = self.rect().center()
         p.drawPixmap(m.x() - 28, m.y() - 92, stijl.tekening("film", "#9c9ca3", 56))
         f = QFont(self.font())
-        for px, gewicht, kleur, dy, tekst in ((17, QFont.DemiBold, stijl.TEKST, -22, "Welke video wil je tellen?"),
-                                              (13, QFont.Normal, stijl.TEKST_2, 4, "Sleep hem hierheen, of kies er een.")):
+        kop, uitleg = (("Video openen…", self.openen) if self.openen else
+                       ("Welke video wil je tellen?", "Sleep hem hierheen, of kies er een."))
+        for px, gewicht, kleur, dy, tekst in ((17, QFont.DemiBold, stijl.TEKST, -22, kop),
+                                              (13, QFont.Normal, stijl.TEKST_2, 4, uitleg)):
             f.setPixelSize(px)
             f.setWeight(gewicht)
             p.setFont(f)
@@ -454,6 +463,14 @@ class ClipPlayer(BeeldVlak):
         self._tick()
         self.timer.start(int(1000 / self.fps))
 
+    def resizeEvent(self, e):
+        """Bij een andere maat het stilstaande beeld opnieuw uitsnijden; het hoort het vak precies te vullen."""
+        super().resizeEvent(e)
+        if self.eerst and self.cap and self.timer.isActive():
+            self._seek(self.cross)
+            self.wacht = 0
+            self._tick()
+
     def _seek(self, naar: int | None = None):
         self.pos = self.range[0] if naar is None else naar
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.pos)
@@ -530,6 +547,8 @@ class MainWindow(QMainWindow):
         self._tab_changed(0)
         for knop in self.findChildren(QPushButton):
             knop.setFocusPolicy(Qt.TabFocus)           # de blauwe rand is er voor het toetsenbord, niet na een klik
+        self.setFocusPolicy(Qt.ClickFocus)             # rustplek voor de focus als het onderdeel dat hem had verdwijnt
+        self.setFocus()
         self.setAcceptDrops(True)
         stijl.titelbalk(self)
         self.load_list()
@@ -544,6 +563,8 @@ class MainWindow(QMainWindow):
             sc.setEnabled(i == 3)
         if i == 3:
             self.leren.laad()
+        if not self.tabs.tabBar().hasFocus():
+            self.setFocus()
 
     # ---------------------------------------------------------------- Slepen naar het venster
     @staticmethod
@@ -971,12 +992,17 @@ class MainWindow(QMainWindow):
         if self.bezig() or not paths:
             return
         self.store_setup()
-        for path in paths:
-            self.add_video(path, select=False)
-        self.refresh_list()
-        eerste = str(Path(paths[0]))
-        if eerste in self.projects:
-            self.open_video(eerste)
+        self.canvas.toon_openen(Path(paths[0]).stem if len(paths) == 1 else f"{len(paths)} video's")
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+        try:
+            for path in paths:
+                self.add_video(path, select=False)
+            self.refresh_list()
+            eerste = str(Path(paths[0]))
+            if eerste in self.projects:
+                self.open_video(eerste)
+        finally:
+            self.canvas.toon_openen("")
 
     def copy_from_menu(self):
         if not self.project:
@@ -1404,6 +1430,7 @@ class MainWindow(QMainWindow):
             daarna()
 
     def _zet_vast(self, vast: bool):
+        self.setFocus()  # anders springt de focus naar het eerstvolgende onderdeel dat nog aan staat
         for onderdeel in (self.canvas, self.scroll, self.start_btn, self.video_list, self.add_btn, self.rm_btn, self.copy_btn):
             onderdeel.setEnabled(not vast)
         self.tabs.tabBar().setEnabled(not vast)
@@ -1483,6 +1510,7 @@ class MainWindow(QMainWindow):
             p.processed = False
             p.save()
         self.player.timer.stop()
+        self.setFocus()
         self.tabs.setTabEnabled(1, True)
         self.tabs.setTabEnabled(0, False)
         self.tabs.setTabEnabled(2, False)
@@ -1550,6 +1578,7 @@ class MainWindow(QMainWindow):
 
     def _after_run(self):
         self.worker.wait()                 # de draad is klaar met rekenen; na dit punt mag alles weer
+        self.setFocus()
         self.tabs.setTabEnabled(0, True)
         self.tabs.setTabEnabled(1, False)
         self.video_list.setEnabled(True)
@@ -1805,6 +1834,7 @@ class MainWindow(QMainWindow):
         self.table.setColumnHidden(2, len({e.stream for e in self.project.events}) < 2)
         self.table.setColumnHidden(0, True)            # het volgnummer staat achter de info-knop en in Excel
         self.update_status()
+        self.setFocus() if mode == "todo" and not self.visible_events else self.table.setFocus()
         self._toon_klaar(mode == "todo" and not self.visible_events)
         if self.visible_events:
             self.table.selectRow(min(keep_row, len(self.visible_events) - 1))
