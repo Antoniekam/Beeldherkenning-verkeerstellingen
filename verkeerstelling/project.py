@@ -41,6 +41,7 @@ class Settings:
     interval_min: int = 15
     junction: bool = False         # kruispunt: stroom = van lijn naar lijn
     motorway: bool = False         # autosnelweg: er rijden geen fietsers, brommers of voetgangers
+    line_zoom: bool = True         # overdag extra scherp kijken in een venster rond elke tellijn (mist minder, kost rekentijd)
 
 
 @dataclass

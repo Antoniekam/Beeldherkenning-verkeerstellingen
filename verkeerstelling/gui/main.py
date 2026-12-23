@@ -542,6 +542,13 @@ class MainWindow(QMainWindow):
         self.motorway.setToolTip("Aanvinken bij een weg waar alleen snelverkeer rijdt. Een tweewieler telt dan "
                                  "altijd als motor, nooit als brommer of fiets.")
         gl.addWidget(self.motorway)
+        self.line_zoom = QCheckBox("Extra scherp kijken rond de tellijnen (aanbevolen)")
+        self.line_zoom.setChecked(True)
+        self.line_zoom.setToolTip("Het model bekijkt overdag naast het hele beeld ook een uitsnede rond elke tellijn. "
+                                  "Voertuigen die klein in beeld zijn of achter een reling of vangrail rijden worden "
+                                  "dan veel minder gemist. Het verwerken duurt wel langer (zonder videokaart twee tot "
+                                  "drie keer zo lang).")
+        gl.addWidget(self.line_zoom)
         self.probe_btn = QPushButton("Controleer met proefbeelden")
         self.probe_btn.setToolTip("Herkent voertuigen op een aantal beelden uit de video en laat met oranje stippen "
                                   "zien waar verkeer langs het einde van een lijn rijdt. Dat verkeer zou niet geteld "
@@ -673,6 +680,7 @@ class MainWindow(QMainWindow):
         s.model, s.frame_stride = self.model.currentData(), self.stride.currentData()
         s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
         s.motorway = self.motorway.isChecked()
+        s.line_zoom = self.line_zoom.isChecked()
         s.doubt_threshold = self.doubt.value() / 100
         if not self._start_unknown:
             p.start = self.start_edit.dateTime().toPython().isoformat()
@@ -708,6 +716,7 @@ class MainWindow(QMainWindow):
         self.show_ijk_status()
         self.junction.setChecked(p.settings.junction)
         self.motorway.setChecked(p.settings.motorway)
+        self.line_zoom.setChecked(p.settings.line_zoom)
         self.model.setCurrentIndex(max(0, self.model.findData(p.settings.model)))
         self.stride.setCurrentIndex(max(0, self.stride.findData(p.settings.frame_stride)))
         self.interval.setCurrentIndex(max(0, self.interval.findData(p.settings.interval_min)))

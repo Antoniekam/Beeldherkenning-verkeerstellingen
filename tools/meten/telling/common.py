@@ -51,4 +51,4 @@ DARK = {'s27n', 'x27n', 'y27n', 'n26a', 'n26b'}
 # Lastig beeld (22 december 2026): tegenlicht, overbelichting, voertuigen deels achter een reling of hek.
 # f01b = fietspad met de weg achter een reling in overbelicht regenbeeld; c54o = snelweg, verre rijbaan achter de
 # vangrail (voertuigen daar rijden ook achter vrachtwagens op de voorste rijbaan langs).
-LINES['c54o'] = [('N', (60, 330), (560, 400)), ('V', (850, 195), (870, 300))]
+LINES['c54o'] = [('N', (60, 330), (560, 400)), ('V', (845, 170), (870, 300))]

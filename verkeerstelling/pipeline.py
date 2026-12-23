@@ -10,11 +10,12 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import nachtlicht, snelheid
+from . import nachtlicht, snelheid, vangnet
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
-from .detector import Detector
+from .categories import COCO_VEHICLES
+from .detector import Detector, line_windows
 from .project import Project
 from .tracker import Tracker
 
@@ -160,7 +161,8 @@ def categorize(project: Project, classifier, on_progress=None):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT) or r.startswith("reed langs")]
+        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT, vangnet.NET_HINT,
+                                                   WAY_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {FINE[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[FINE.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
@@ -235,6 +237,44 @@ def model_for(project: Project) -> str:
     return model
 
 
+WAY_HINT = "rijrichting onzeker"
+
+
+def net_events(project: Project, net, fps: float) -> tuple[list[Event], list[Event]]:
+    """Tellingen voor voertuigen die overdag over de tellijn bewogen zonder dat het model ze herkende (zie
+    vangnet.py). Geeft (nieuwe tellingen, tellingen die vervallen omdat ze een stuk van zo'n voertuig waren)."""
+    def vehicle(e):
+        return bool(e.votes) and int(max(e.votes, key=e.votes.get)) in COCO_VEHICLES
+
+    net.finish()
+    widths = [net.vehicle_widths(i) for i in range(len(project.lines))]
+    found, replaced = vangnet.unmatched(net.passages, project.events, project.lines, fps, vehicle, widths)
+    if not found:
+        return [], []
+    cap = cv2.VideoCapture(project.video)
+    events = []
+    for n, p in enumerate(found, 1):
+        line = project.lines[p.line]
+        mid = (p.f0 + p.f1) // 2
+        cap.set(cv2.CAP_PROP_POS_FRAMES, mid)
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        box = vangnet.net_box(line, p, frame.shape)
+        name = f"snapshots/net{n:06d}_{mid}.jpg"
+        save_snapshot(frame, box, project.folder / name)
+        crop = f"crops/net{n:06d}_0.jpg"
+        cv2.imwrite(str(project.folder / crop), best_crop(frame, np.array(box)), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        reasons = [vangnet.NET_HINT] + ([WAY_HINT] if p.unsure else [])
+        events.append(Event(
+            id=0, track_id=-100000 - n, frame=mid, time_s=mid / fps,
+            stream=f"{line.name} ({'terug' if p.way < 0 else 'heen'})", category_auto=LICHT, category=LICHT,
+            confidence=0.5, doubt=True, reasons=reasons, box=[round(v, 1) for v in box], snapshot=name, crop=crop,
+            frame_start=p.f0, frame_end=p.f1))
+    cap.release()
+    return events, replaced
+
+
 def light_events(project: Project, light, fps: float) -> list[Event]:
     """Tellingen voor voertuigen waarvan in het donker alleen de lampen de tellijn passeerden (zie nachtlicht.py)."""
     counted = [e for e in project.events if e.counted]
@@ -253,7 +293,7 @@ def light_events(project: Project, light, fps: float) -> list[Event]:
         box = nachtlicht.light_box(line, p, frame.shape)
         name = f"snapshots/licht{n:06d}_{p.frame}.jpg"
         save_snapshot(frame, box, project.folder / name)
-        reasons = [nachtlicht.LIGHT_HINT] + (["rijrichting onzeker"] if unsure else [])
+        reasons = [nachtlicht.LIGHT_HINT] + ([WAY_HINT] if unsure else [])
         events.append(Event(
             id=0, track_id=-n, frame=p.frame, time_s=p.frame / fps,
             stream=f"{line.name} ({'heen' if way > 0 else 'terug'})", category_auto=LICHT, category=LICHT,
@@ -373,6 +413,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                     f.unlink()
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
+    net = None                        # vangnet voor daglicht (beweging over de tellijn die het model niet herkende)
+    windows = None                    # kijkvensters rond de tellijnen (zie detector.line_windows)
     cap = FrameReader(cap)
     if _readers is not None:
         _readers.append(cap)
@@ -406,12 +448,20 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                 # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
                 stride = auto_stride(fps, counter.dark)
                 tracker.max_missed = max(8, int(1.5 * fps / stride))
-        det = detector.detect(frame)
+        if windows is None:
+            # Het model ziet het hele beeld verkleind; een voertuig achter een reling of ver weg blijft dan te
+            # klein. Overdag kijkt het daarom ook op volle scherpte naar een venster rond elke tellijn.
+            windows = line_windows(project.lines, frame.shape) if s.line_zoom and not s.junction else []
+        det = detector.detect(frame, () if counter.dark else windows)
         if counter.dark and not s.junction:
             if light is None:
                 light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
             light.observe(idx, frame)
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
+        if not counter.dark and not s.junction:
+            if net is None:
+                net = vangnet.MotionNet(project.lines, fps, frame.shape)
+            net.observe(idx, frame, [(t.id, t.box) for t in tracks if t.missed == 0 and t.hits >= 3])
         fh, fw = frame.shape[:2]
         for t in tracks:
             if t.missed == 0 and t.history[-1][0] == idx:
@@ -456,6 +506,10 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     project.events = [e for e in project.events if e.id not in counter.dropped]
     if light is not None:
         project.events += light_events(project, light, fps)
+    if net is not None:
+        extra, replaced = net_events(project, net, fps)
+        gone = {id(e) for e in replaced}
+        project.events = [e for e in project.events if id(e) not in gone] + extra
     project.events.sort(key=lambda e: e.frame)
     starts = [b[0] for b in blocks]
     for i, e in enumerate(project.events, 1):

@@ -18,8 +18,12 @@ from scipy.optimize import linear_sum_assignment
 from common import *
 
 
+def bestand(frag):
+    return json.load(open(HERE / 'handtelling' / f'GTV_{frag}.json', encoding='utf-8'))
+
+
 def handtelling(frag):
-    return json.load(open(HERE / 'handtelling' / f'GTV_{frag}.json', encoding='utf-8'))['vehicles']
+    return bestand(frag)['vehicles']
 
 
 def rijen(events):
@@ -44,8 +48,12 @@ def koppel(vehicles, rows, pad, same_dir=True):
     return {i: j for i, j in zip(a, b) if cost[i, j] < 1e5}
 
 
-def vergelijk(frag, events, pad=25):
-    V, R = handtelling(frag), rijen(events)
+def vergelijk(frag, events, pad=None):
+    """`pad`: zoveel beelden voor of na het tijdvak telt een telling nog mee (standaard uit het bestand, anders 25).
+    Staat in het bestand "lines", dan zijn alleen die tellijnen met de hand geteld en doet de rest niet mee."""
+    gt = bestand(frag)
+    pad = gt.get('pad', 25) if pad is None else pad
+    V, R = gt['vehicles'], [r for r in rijen(events) if r[0] in gt.get('lines', [r[0]])]
     m = koppel(V, R, pad)
     restv = [i for i in range(len(V)) if i not in m]
     restr = [j for j in range(len(R)) if j not in m.values()]

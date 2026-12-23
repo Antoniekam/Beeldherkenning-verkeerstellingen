@@ -32,11 +32,15 @@ COVER_S = 0.2        # kaders van het model gelden zoveel seconden ruimer ...
 COVER_T = 0.06       # ... en dit deel van de lijn ruimer: een kader ligt zelden precies om het voertuig
 AROUND_X = 0.3       # naast het kader telt dit deel van de breedte nog mee (schaduw) ...
 BELOW = 1.0          # ... en eronder dit deel van de hoogte (weerschijn op nat wegdek, schaduw)
+TAIL_S = 2.0         # beweging die op dezelfde plek van de lijn zonder onderbreking aansluit op een kader, hoort tot
+                     # zoveel seconden ervoor of erna nog bij dat voertuig (achterkant van een vrachtwagen, neus)
 OPEN_S = 0.16        # wat na aftrek van de kaders overblijft moet minstens zo lang duren ...
 OPEN_T = 0.05        # ... over minstens dit deel van de lijn (randjes naast een kader tellen niet)
 SAME_TIME = 0.5      # twee vlekken die voor minstens dit deel van de kortste tegelijk voorbijkomen ...
 SAME_GAP = 0.08      # ... met hooguit dit deel van de lijn ertussen, zijn één voertuig (reling of paal ervoor)
 MATCH_S = 0.4        # een telling tot zoveel seconden voor of na de vlek, op hetzelfde stuk van de lijn, hoort erbij
+FOLLOW_S = 1.6       # een vlek die binnen zoveel seconden achter een geteld voertuig op dezelfde strook begint, is zijn
+                     # kielzog (weerschijn van remlichten op nat wegdek, opspattend water) en geen tweede voertuig
 LEARN_MIN = 6        # vanaf zoveel getelde voertuigen op een lijn leert het vangnet hoe breed een voertuig daar is
 WIDE = 0.5           # een gemist voertuig is minstens dit deel van de breedte van een smal geteld voertuig (20e percentiel)
 WIDE_ABS = 0.12      # te weinig tellingen om van te leren: dan minstens dit deel van de lijn
@@ -79,12 +83,24 @@ def motion(S: np.ndarray, fps: float) -> np.ndarray:
     return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel) > 0
 
 
-def find_blobs(mask: np.ndarray, cover: np.ndarray, fps: float) -> list[tuple]:
+def find_blobs(mask: np.ndarray, cover: np.ndarray, fps: float, first=None, last=None) -> list[tuple]:
     """Vlekken beweging waar het detectiemodel geen kader had. `mask`: beweging (K x N), `cover`: waar op dat
-    moment een gevolgd kader over de lijn lag. Geeft (eerste kolom, laatste kolom, t0, t1, oppervlak) per vlek."""
+    moment een gevolgd kader over de lijn lag; `first` en `last`: het eerste en laatste beeld waarop elk spoor over
+    de lijn lag (een spoor dat op de lijn begint of ophoudt, dekt het voertuig maar half). Geeft (eerste kolom, laatste kolom, t0, t1, oppervlak) per vlek."""
     K, N = mask.shape
     grow = np.ones((max(3, int(COVER_T * K) | 1), max(3, int(COVER_S * fps) | 1)), np.uint8)
-    rest = (mask & ~(cv2.dilate(cover.astype(np.uint8), grow) > 0)).astype(np.uint8)
+    m8 = mask.astype(np.uint8)
+    own = np.zeros_like(m8)
+    for edge, anchor_x in ((first, 2), (last, 0)):      # begin van een spoor: terug in de tijd; einde: vooruit
+        if edge is None:
+            continue
+        cur = cv2.dilate(edge.astype(np.uint8), grow) & m8
+        step = np.ones((1, 3), np.uint8)
+        step[0, anchor_x] = 0
+        for _ in range(int(TAIL_S * fps)):
+            cur = (cv2.dilate(cur, step) | cur) & m8
+        own |= cur
+    rest = (mask & ~(cv2.dilate(cover.astype(np.uint8), grow) > 0) & ~(own > 0)).astype(np.uint8)
     rest = cv2.morphologyEx(rest, cv2.MORPH_OPEN, np.ones((max(3, int(OPEN_T * K) | 1), max(3, int(OPEN_S * fps) | 1)), np.uint8))
     n, _, stats, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
     parts = sorted([int(x), int(x + w - 1), int(y), int(y + h), int(area)] for x, y, w, h, area in stats[1:])
@@ -163,16 +179,22 @@ class MotionNet:
             K = S.shape[0]
             mask = motion(S, self.fps)
             cover = np.zeros(S.shape[:2], bool)
+            edges: dict[int, list] = {}                 # spoor -> [eerste (kolom, r0, r1), laatste]
             for j, sp in enumerate(self.spans[li]):
                 for t, r0, r1 in sp:
                     cover[r0:r1 + 1, j] = True
+                    edges.setdefault(t, [(j, r0, r1), None])[1] = (j, r0, r1)
                     # Hoe breed is de beweging onder het kader van dit spoor? Daaruit blijkt hoe breed een
                     # voertuig op deze lijn is, in dezelfde maat als waarin de vlekken gemeten worden.
                     if frames[j] >= self.done:
                         self.widths[li][t] = max(self.widths[li].get(t, 0), int(mask[r0:r1 + 1, j].sum()))
             side = np.stack(self.sides[li], axis=2).astype(np.float32)          # 2 x k x beelden
             side = np.abs(side - np.median(side, axis=2, keepdims=True))
-            for a, b, t0, t1, area in find_blobs(mask, cover, self.fps):
+            first, last = np.zeros_like(cover), np.zeros_like(cover)
+            for (j0, a0, a1), (j1, b0, b1) in edges.values():
+                first[a0:a1 + 1, j0] = True
+                last[b0:b1 + 1, j1] = True
+            for a, b, t0, t1, area in find_blobs(mask, cover, self.fps, first, last):
                 f0, f1 = int(frames[a]), int(frames[b])
                 # Een vlek die tot in het stuk loopt dat blijft liggen komt in het volgende blok heel terug.
                 if f0 < self.done or f0 >= limit or ((f1 >= limit or b == len(frames) - 1) and not final):
@@ -275,7 +297,9 @@ def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps
                 continue
             hits = [e for e in evs if p.f0 - pad <= e[0] <= p.f1 + pad and p.t0 <= e[3] <= p.t1]
             solid = [e for e in hits if vehicle is None or vehicle(e[5])]
-            if solid:
+            wake = [e for e in evs if p.f0 - FOLLOW_S * fps <= e[0] <= p.f0 + pad
+                    and min(e[2], p.t1) - max(e[1], p.t0) >= 0.3 * (p.t1 - p.t0) and e[5].counted and (vehicle is None or vehicle(e[5]))]
+            if solid or wake:
                 continue
             replaced += [e[5] for e in hits]
             # Rijrichting: de richting van de getelde voertuigen die op dit deel van de lijn reden.
