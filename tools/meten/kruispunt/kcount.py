@@ -13,6 +13,7 @@ def kcount(frag, lines=None, model='yolox_s', stride=None, confidence=0.25, coun
     for idx in range(0, n, stride):
         d = det[starts[idx]:starts[idx + 1]]
         tracks, fin = tr.update(idx, d[:, 1:5], d[:, 5], d[:, 6].astype(int))
+        c.see(idx, fps, d[:, 1:5], d[:, 5])
         for t in tracks: c.observe(t, idx)
         for t in fin: allt[t.id] = t; ev += c.finish(t, fps)
         if idx % step == 0: ev += c.settle(idx, fps, tr.tracks)

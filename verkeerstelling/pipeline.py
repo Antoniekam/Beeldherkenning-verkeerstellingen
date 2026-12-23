@@ -409,7 +409,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
 
     def detector_for(name: str) -> Detector:
         if name not in detectors:
-            detectors[name] = Detector(name, conf=min(s.confidence, 0.1))
+            # Kruispunt: ook heel zwakke kaders, om vaste kaders (middeneiland) te leren; het volgen gebruikt ze niet.
+            detectors[name] = Detector(name, conf=min(s.confidence, 0.05 if s.junction else 0.1))
         return detectors[name]
 
     day_model = s.model
@@ -533,6 +534,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             if net is None:
                 net = vangnet.MotionNet(project.lines, fps, frame.shape)
             net.observe(idx, frame, [(t.id, t.box) for t in tracks if t.missed == 0 and t.hits >= 3])
+        counter.see(idx, fps, det.boxes, det.scores)
         fh, fw = frame.shape[:2]
         for t in tracks:
             if t.missed == 0 and t.history[-1][0] == idx:

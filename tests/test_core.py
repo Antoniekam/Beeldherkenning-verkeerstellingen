@@ -244,6 +244,15 @@ def test_direction_decides_origin_and_destination():
     assert [e.stream for e in ev] == ["West → Oost"]
 
 
+def test_round_trip_over_the_same_arm_counts_once():
+    """Een voertuig dat rond het eiland rijdt en over dezelfde arm vertrekt, is één beweging West → West."""
+    path = [(f, 10 + 6 * f, 340) for f in range(50)] + [(50 + f, 304, 340 - 6 * f) for f in range(1, 14)]
+    path += [(63 + f, 304 - 6 * f, 262) for f in range(1, 50)]
+    ev = _junction_run([path], CROSS)
+    assert [e.stream for e in ev] == ["West → West"]
+    assert any("gekeerd" in r for r in ev[0].reasons)
+
+
 def test_export_has_turning_sheets(tmp_path):
     from openpyxl import load_workbook
     from verkeerstelling.counting import Event
@@ -558,3 +567,30 @@ def test_framereader_geeft_dezelfde_beelden_in_volgorde():
     reader.read()
     reader.release()
     assert not reader.thread.is_alive() and cap.released
+
+
+def test_static_box_is_learned_and_cut_out_of_a_track():
+    """Een zwak kader dat minutenlang op dezelfde plek terugkomt (middeneiland) is geen voertuig: een spoor dat
+    erop blijft hangen wordt daar geknipt. Een voertuig dat er alleen langs rijdt, wordt niet geraakt."""
+    from types import SimpleNamespace
+    from verkeerstelling.kruispunt import Clutter, Junction
+    fps = 25.0
+    island = [400.0, 200.0, 600.0, 280.0]
+    cl = Clutter()
+    for f in range(0, 2000):
+        boxes, scores = [], []
+        if f % 3:                                   # flikkert, lage score
+            boxes.append(island); scores.append(0.12)
+        x = 100.0 + (f % 200) * 4.0                 # elke 8 s rijdt er een auto voorbij
+        boxes.append([x, 300.0, x + 120.0, 360.0]); scores.append(0.8)
+        cl.update(f, fps, np.array(boxes), np.array(scores))
+    assert len(cl._static) == 1
+    assert cl.on([island])[0] and not cl.on([[300.0, 300.0, 420.0, 360.0]])[0]
+
+    j = Junction([CountLine("W", (50, 100), (50, 500)), CountLine("O", (900, 100), (900, 500))])
+    j.clutter, j.fps = cl, fps
+    hist = [(f, [100.0 + 8 * f, 210.0, 220.0 + 8 * f, 270.0], 0.8, 2) for f in range(30)]
+    hist += [(f, list(island), 0.2, 2) for f in range(30, 80)]              # blijft op het eiland hangen
+    hist += [(f, [300.0 + 8 * (f - 80), 210.0, 420.0 + 8 * (f - 80), 270.0], 0.8, 2) for f in range(80, 110)]
+    parts = j._off_clutter(SimpleNamespace(id=1, history=hist))
+    assert [len(p) for p in parts] == [30, 30]

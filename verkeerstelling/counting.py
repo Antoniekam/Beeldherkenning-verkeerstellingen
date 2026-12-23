@@ -162,6 +162,11 @@ class Counter:
         self.occupants: list = []                  # (voertuig, weggevallen telling van een inzittende), voor controle
         self.event_tracks: dict[int, list] = {}    # telling -> sporen waaruit de rit bestaat (kruispunt)
 
+    def see(self, frame_idx: int, fps: float, boxes, scores) -> None:
+        """Kruispunt: alle kaders van dit beeld (ook zwakke), om vaste kaders te leren (eiland, geparkeerde auto)."""
+        if self.turns is not None:
+            self.turns.clutter.update(frame_idx, fps, boxes, scores)
+
     def observe(self, track, frame_idx: int):
         """Kijkt of de laatste beweging van een track een tellijn kruist. Geeft nieuwe kruisingen terug.
 
@@ -242,7 +247,10 @@ class Counter:
                 events.append(ev)
         return events
 
+    HOLD_SPLIT = True     # ritten die een geknipt spoor delen samen afhandelen
     SETTLE_S = 12.0       # kruispunt: zo lang na het eind van een rit wachten op een vervolgspoor
+
+    SHADOW_WAIT_S = 60.0   # langer wacht een rit niet op een lopend spoor dat op hetzelfde voertuig lag
 
     def settle(self, frame_idx: int, fps: float, active=(), final: bool = False) -> list[Event]:
         """Kruispunt: maakt de tellingen van ritten die af zijn. `active`: de sporen die nog lopen (een rit kan
@@ -254,6 +262,23 @@ class Counter:
         rides = self.turns.rides(self._waiting + live, fps)
         hold = frame_idx - self.SETTLE_S * fps
         ready = [r for r in rides if final or (r.end < hold and not live_ids.intersection(r.ids))]
+        if not final and self.HOLD_SPLIT:
+            # Een geknipt spoor zit in twee ritten: die gaan samen, anders verdwijnt het andere stuk uit de wachtrij.
+            while True:
+                ready_ids = {id(r) for r in ready}
+                later = {i for r in rides if id(r) not in ready_ids for i in r.ids}
+                keep = [r for r in ready if not later.intersection(r.ids)]
+                if len(keep) == len(ready):
+                    break
+                ready = keep
+        if not final and ready:
+            # Een rit wacht nog even als een ander, nog lopend spoor op hetzelfde voertuig ligt (tweede kader): pas
+            # als dat spoor af is, is te zien dat de korte rit daar een schaduw van was.
+            ready_ids = {id(r) for r in ready}
+            busy = [r for r in rides if id(r) not in ready_ids]
+            limit = frame_idx - self.SHADOW_WAIT_S * fps
+            ready = [r for r in ready if r.end < limit
+                     or not any(kruispunt.same_vehicle(r.history, b.history) for b in busy if b.start <= r.end)]
         gone = {i for r in ready for i in r.ids}
         self._waiting = [t for t in self._waiting if t.id not in gone]
         events = []
