@@ -26,6 +26,7 @@ THICK = (-2, 0, 2)   # elk meetpunt is het gemiddelde van zoveel beeldpunten dwa
 BLOCK_S = 60.0       # de achtergrond wordt per blok van zoveel seconden bepaald ...
 CONTEXT_S = 30.0     # ... met zoveel seconden ervoor erbij
 DIFF = 35            # zoveel moet een beeldpunt van de achtergrond afwijken (0-255, grootste van de drie kleuren)
+NOISE = 6.0          # ... en minstens zoveel keer de gewone schommeling op die plek van de lijn
 CLOSE_S = 0.2        # gaten in de beweging tot zoveel seconden worden gedicht
 CLOSE_T = 0.03       # ... en tot dit deel van de lijn
 COVER_S = 0.2        # kaders van het model gelden zoveel seconden ruimer ...
@@ -38,9 +39,13 @@ OPEN_S = 0.16        # wat na aftrek van de kaders overblijft moet minstens zo l
 OPEN_T = 0.05        # ... over minstens dit deel van de lijn (randjes naast een kader tellen niet)
 SAME_TIME = 0.5      # twee vlekken die voor minstens dit deel van de kortste tegelijk voorbijkomen ...
 SAME_GAP = 0.08      # ... met hooguit dit deel van de lijn ertussen, zijn één voertuig (reling of paal ervoor)
+PIECE_S = 0.6        # stukken die binnen zoveel seconden van elkaar voorbijkomen ...
+PIECE_T = 0.35       # ... met hooguit dit deel van de lijn ertussen, zijn één voertuig
 MATCH_S = 0.4        # een telling tot zoveel seconden voor of na de vlek, op hetzelfde stuk van de lijn, hoort erbij
 FOLLOW_S = 1.6       # een vlek die binnen zoveel seconden achter een geteld voertuig op dezelfde strook begint, is zijn
                      # kielzog (weerschijn van remlichten op nat wegdek, opspattend water) en geen tweede voertuig
+ON_ROAD = 0.6        # een vlek ligt voor minstens dit deel op het stuk van de lijn waar het model voertuigen telde
+                     # (een tellijn steekt vaak uit over berm, water of struiken, waar het altijd een beetje beweegt)
 LEARN_MIN = 6        # vanaf zoveel getelde voertuigen op een lijn leert het vangnet hoe breed een voertuig daar is
 WIDE = 0.5           # een gemist voertuig is minstens dit deel van de breedte van een smal geteld voertuig (20e percentiel)
 WIDE_ABS = 0.12      # te weinig tellingen om van te leren: dan minstens dit deel van de lijn
@@ -78,7 +83,11 @@ def motion(S: np.ndarray, fps: float) -> np.ndarray:
     # De camera stelt de belichting bij als er iets groots of fels in beeld komt: de hele lijn wordt dan tegelijk
     # iets lichter of donkerder. Die gezamenlijke verschuiving (de mediaan over de lijn, per beeld) gaat eraf.
     D = D - np.median(D.mean(axis=2), axis=0)[None, :, None].astype(np.int16)
-    mask = (np.abs(D).max(axis=2) > DIFF).astype(np.uint8)
+    A = np.abs(D).max(axis=2)
+    # Een plek waar het beeld van zichzelf onrustig is (struiken, water, grof beton met compressieruis) vraagt
+    # een hogere drempel: zoveel keer de gewone schommeling van die plek.
+    noise = 1.4826 * np.median(A, axis=1, keepdims=True)
+    mask = (A > np.maximum(DIFF, NOISE * noise)).astype(np.uint8)
     kernel = np.ones((max(3, int(CLOSE_T * K) | 1), max(3, int(CLOSE_S * fps) | 1)), np.uint8)
     return cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel) > 0
 
@@ -275,6 +284,25 @@ def _line_events(events: list, lines: list[CountLine]) -> dict[int, list]:
     return out
 
 
+def _together(passages: list[Passage], fps: float) -> list[Passage]:
+    """Stukken van één voertuig weer bij elkaar: vlekken die (bijna) tegelijk en dicht bij elkaar op de lijn
+    voorbijkomen. Een onrustige strook op de lijn of een kader dat maar een deel van het voertuig dekte knipt een
+    voertuig in stukken; elk stuk apart tellen geeft dubbeltellingen."""
+    out: list[Passage] = []
+    for p in sorted(passages, key=lambda p: p.f0):
+        for c in out:
+            if p.f0 <= c.f1 + PIECE_S * fps and c.f0 <= p.f1 + PIECE_S * fps and p.t0 <= c.t1 + PIECE_T and c.t0 <= p.t1 + PIECE_T:
+                apart = p.t0 >= c.t1 or c.t0 >= p.t1
+                c.width = min(1.0, c.width + p.width) if apart else max(c.width, p.width)
+                c.f0, c.f1, c.t0, c.t1, c.area = min(c.f0, p.f0), max(c.f1, p.f1), min(c.t0, p.t0), max(c.t1, p.t1), c.area + p.area
+                c.frame = c.f0
+                c.way = c.way or p.way
+                break
+        else:
+            out.append(Passage(p.line, p.frame, p.f0, p.f1, p.t0, p.t1, p.area, p.width, p.way, p.unsure))
+    return out
+
+
 def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps: float, vehicle=None,
               widths: list | None = None):
     """De vlekken die een gemist voertuig zijn: geen telling op die plek en dat moment, en zo breed als een
@@ -292,8 +320,14 @@ def unmatched(passages: list[Passage], events: list, lines: list[CountLine], fps
         known = widths[li] if widths else {}
         seen = [known[e[5].track_id] for e in evs if (vehicle is None or vehicle(e[5])) and known.get(e[5].track_id, 0) > 0]
         need = max(WIDE_PX / length, WIDE * float(np.quantile(seen, 0.2)) if len(seen) >= LEARN_MIN else WIDE_ABS)
-        for p in passages:
-            if p.line != li or p.width < need or not MIN_S * fps <= p.f1 - p.f0 + 1 <= LONG_S * fps:
+        road = np.zeros(200, bool)                # het stuk van de lijn waar getelde voertuigen overheen gingen
+        solid_evs = [e for e in evs if e[5].counted and (vehicle is None or vehicle(e[5]))]
+        for e in solid_evs:
+            road[int(np.clip(e[1], 0, 1) * 199):int(np.clip(e[2], 0, 1) * 199) + 1] = True
+        for p in _together([p for p in passages if p.line == li], fps):
+            if p.width < need or not MIN_S * fps <= p.f1 - p.f0 + 1 <= LONG_S * fps:
+                continue
+            if len(solid_evs) >= LEARN_MIN and road[int(p.t0 * 199):int(p.t1 * 199) + 1].mean() < ON_ROAD:
                 continue
             hits = [e for e in evs if p.f0 - pad <= e[0] <= p.f1 + pad and p.t0 <= e[3] <= p.t1]
             solid = [e for e in hits if vehicle is None or vehicle(e[5])]
