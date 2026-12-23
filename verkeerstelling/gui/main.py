@@ -1426,8 +1426,10 @@ class MainWindow(QMainWindow):
                 it.setToolTip(clock)
             if not e.counted:
                 it.setForeground(QColor("#97979d"))
+            elif c in (4, 6) and e.doubt and e.status == "auto":
+                it.setForeground(QColor(stijl.ORANJE))        # ook bij de zekerheid: Status valt soms buiten beeld
             elif c == 6 and e.status == "auto":
-                it.setForeground(QColor(stijl.ORANJE if e.doubt else stijl.TEKST_2))
+                it.setForeground(QColor(stijl.TEKST_2))
             elif c == 6:
                 it.setForeground(QColor(stijl.GROEN))
             self.table.setItem(r, c, it)
