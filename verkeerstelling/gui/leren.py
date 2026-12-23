@@ -13,19 +13,21 @@ import subprocess
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QListWidget, QMessageBox, QPlainTextEdit, QPushButton,
-    QScrollArea, QSplitter, QVBoxLayout, QWidget,
+    QFileDialog, QGridLayout, QHBoxLayout, QLabel, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
+    QSplitter, QVBoxLayout, QWidget,
 )
 
 from .. import bibliotheek as B
 from ..categories import DESCRIPTIONS, FINE, SHORTCUTS
+from . import stijl
+from .onderdelen import ToetsKnop, keuzelijst, tekstlabel
 
 RIJEN, KOLOMMEN = 5, 6
 PER_VEL = RIJEN * KOLOMMEN
-TEGEL = 178
+TEGEL = 150
 SNELTOETS = dict(zip(FINE, SHORTCUTS)) | {B.ONBEPAALD: "X", B.GEEN: "Delete"}
 
 
@@ -40,10 +42,10 @@ class Tegel(QLabel):
     def __init__(self, nr: int):
         super().__init__()
         self.nr = nr
-        self.setFixedSize(TEGEL + 8, TEGEL + 44)
-        self.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
-        self.setWordWrap(True)
+        self.setFixedSize(TEGEL + 16, TEGEL + 44)
+        self.setCursor(Qt.PointingHandCursor)
         self.item, self.keuze, self.pix = None, "", None
+        self.huidig, self.tekst, self.kleur = "", "", stijl.TEKST_2
 
     def toon(self, item, pad: Path | None, huidig: str = ""):
         self.item, self.keuze = item, ""
@@ -52,45 +54,66 @@ class Tegel(QLabel):
         if item is not None and pad is not None and pad.exists():
             p = QPixmap(str(pad))
             if not p.isNull():
-                self.pix = p.scaled(TEGEL, TEGEL, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                d = self.devicePixelRatioF()
+                self.pix = p.scaled(int(TEGEL * d), int(TEGEL * d), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                self.pix.setDevicePixelRatio(d)
         self.teken()
 
     def teken(self):
         if self.item is None:
-            self.clear()
-            self.setStyleSheet("")
-            return
-        if self.keuze:
-            tekst, kleur = self.keuze, "#1a7f37"
+            self.tekst, self.kleur = "", stijl.TEKST_2
+        elif self.keuze:
+            self.tekst, self.kleur = self.keuze, stijl.ACCENT_IN
         elif self.huidig:
-            tekst, kleur = self.huidig, "#333"
+            self.tekst, self.kleur = self.huidig, stijl.TEKST
         elif zonder_voorstel(self.item):
-            tekst, kleur = "zonder voorstel", "#888"
+            self.tekst, self.kleur = "zonder voorstel", stijl.TEKST_2
         else:
             z = self.item["model_zekerheid"]
             pct = f" {round(float(z) * 100)}%" if z else ""
-            tekst, kleur = f"voorstel: {self.item['model_klasse']}{pct}", "#555"
-        rand = "3px solid #1a7f37" if self.keuze else "1px solid #ccc"
-        self.setStyleSheet(f"border: {rand}; color: {kleur}; background: white; font-size: 9pt;")
+            self.tekst, self.kleur = f"voorstel: {self.item['model_klasse']}{pct}", stijl.TEKST_2
+        self.setEnabled(self.item is not None)
+        self.update()
+
+    def paintEvent(self, _):
+        """Witte kaart met de uitsnede boven en de klasse eronder; een gekozen kaart krijgt een blauwe rand met vinkje."""
+        if self.item is None:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(stijl.ACCENT), 2.5) if self.keuze else QPen(QColor(stijl.RAND), 1))
+        p.setBrush(QColor(stijl.ACCENT_ZACHT if self.keuze else stijl.KAART))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(1.5, 1.5, -1.5, -1.5), 10, 10)
         if self.pix is not None:
-            vel = QPixmap(TEGEL + 4, TEGEL + 40)          # beeld boven, tekst eronder
-            vel.fill(Qt.white)
-            p = QPainter(vel)
-            p.drawPixmap((TEGEL + 4 - self.pix.width()) // 2, 2 + (TEGEL - self.pix.height()) // 2, self.pix)
-            p.setPen(QColor(kleur))
-            f = QFont(self.font())
-            f.setPointSizeF(8.5)
-            f.setBold(bool(self.keuze))
-            p.setFont(f)
-            p.drawText(2, TEGEL + 4, TEGEL, 34, Qt.AlignHCenter | Qt.AlignTop | Qt.TextWordWrap, tekst)
-            p.end()
-            self.setPixmap(vel)
-        else:
-            self.setText(tekst)
+            m = self.pix.deviceIndependentSize()
+            p.drawPixmap(QPointF((self.width() - m.width()) / 2, 8 + (TEGEL - m.height()) / 2), self.pix)
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.DemiBold if self.keuze else QFont.Normal)
+        p.setFont(f)
+        p.setPen(QColor(self.kleur))
+        p.drawText(QRectF(6, TEGEL + 10, self.width() - 12, 30), Qt.AlignCenter | Qt.TextWordWrap, self.tekst)
+        if self.keuze:
+            p.setPen(QPen(QColor("white"), 1.5))
+            p.setBrush(QColor(stijl.ACCENT))
+            p.drawEllipse(QPointF(self.width() - 17, 17), 9, 9)
+            p.drawPixmap(QPointF(self.width() - 23, 11), stijl.tekening("vink", "#ffffff", 12))
 
     def mousePressEvent(self, e):
         if self.item is not None:
             self.geklikt.emit(self.nr, e.button() == Qt.RightButton)
+
+
+class VelRol(QScrollArea):
+    """Schuifgebied dat doorgeeft hoe breed het is, zodat het vel zich aan het venster aanpast."""
+
+    def __init__(self, bij_breedte):
+        super().__init__()
+        self.bij_breedte = bij_breedte
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.bij_breedte(self.viewport().width())
 
 
 class LerenTab(QWidget):
@@ -101,24 +124,32 @@ class LerenTab(QWidget):
         self.overgeslagen: set = set()
         self.sneltoetsen: list = []          # delen toetsen met het controlescherm; het hoofdvenster zet ze aan en uit
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 4, 24, 20)
+        lay.setSpacing(14)
 
         kop = QHBoxLayout()
-        self.stand = QLabel("")
+        tekst = QVBoxLayout()
+        tekst.setSpacing(2)
+        self.titel = tekstlabel("Leren", "titel")
+        self.stand = tekstlabel("", "uitleg")
         self.stand.setWordWrap(True)
-        kop.addWidget(self.stand, 1)
+        tekst.addWidget(self.titel)
+        tekst.addWidget(self.stand)
+        kop.addLayout(tekst, 1)
         b = QPushButton("Map van de bibliotheek kiezen")
+        stijl.knopicoon(b, "map")
         b.clicked.connect(self.kies_map)
         kop.addWidget(b)
         lay.addLayout(kop)
 
         rij = QHBoxLayout()
-        self.toon = QComboBox()
+        self.toon = keuzelijst()
+        self.toon.setMaxVisibleItems(24)
         self.toon.addItem("Wachtrij: twijfelgevallen en steekproef", "wachtrij")
         self.toon.addItem("Wachtrij: alleen de steekproef (controle van het model)", B.STEEKPROEF)
         for c in B.KEUZES:
             self.toon.addItem(f"Labels nakijken: {c}", "label:" + c)
         self.toon.currentIndexChanged.connect(lambda _: self.nieuw_vel(True))
-        rij.addWidget(QLabel("Toon:"))
         rij.addWidget(self.toon, 1)
         self.vel_info = QLabel("")
         self.vel_info.setObjectName("hint")
@@ -126,27 +157,45 @@ class LerenTab(QWidget):
         lay.addLayout(rij)
 
         split = QSplitter()
+        split.setHandleWidth(20)
+        split.setChildrenCollapsible(False)
         links = QWidget()
-        grid = QGridLayout(links)
-        grid.setSpacing(4)
+        links.setObjectName("doorzichtig")
+        grid = self.grid = QGridLayout(links)
+        grid.setSpacing(8)
+        grid.setContentsMargins(0, 0, 6, 0)
+        grid.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.tegels = []
         for i in range(PER_VEL):
             t = Tegel(i)
             t.geklikt.connect(self.klik)
-            grid.addWidget(t, i // KOLOMMEN, i % KOLOMMEN)
             self.tegels.append(t)
-        rol = QScrollArea()                   # op een klein scherm past het vel niet in de hoogte
+        self.kolommen = 0
+        self.leeg = tekstlabel("De wachtrij is leeg. Na elke verwerkte video komen hier nieuwe uitsnedes bij.", "uitleg")
+        self.leeg.setAlignment(Qt.AlignCenter)
+        self.leeg.setWordWrap(True)
+        self.leeg.hide()
+        rol = self.rol = VelRol(self.herschik)                  # op een klein scherm past het vel niet in de hoogte
         rol.setWidget(links)
         rol.setWidgetResizable(True)
+        rol.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        rol.setMinimumWidth(2 * (TEGEL + 24) + 20)
+        split.addWidget(self.leeg)
         split.addWidget(rol)
 
         rechts = QWidget()
         rl = QVBoxLayout(rechts)
-        rl.addWidget(QLabel("1. Kies een klasse, 2. klik de uitsnedes aan die zo heten (rechtsklik = wissen)"))
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(8)
+        rl.addWidget(tekstlabel("Klasse", "kop"))
+        uitleg = tekstlabel("Kies een klasse en klik de uitsnedes aan die zo heten. Rechtsklik wist een keuze.", "hint")
+        uitleg.setWordWrap(True)
+        rl.addWidget(uitleg)
         kg = QGridLayout()
+        kg.setSpacing(6)
         self.knoppen = {}
         for i, c in enumerate(B.KEUZES):
-            k = QPushButton(f"{SNELTOETS[c]}  {c}")
+            k = ToetsKnop(c[:1].upper() + c[1:], "Del" if SNELTOETS[c] == "Delete" else SNELTOETS[c])
             k.setCheckable(True)
             k.setToolTip(DESCRIPTIONS.get(c, "Uit dit beeld niet vast te stellen" if c == B.ONBEPAALD else "Geen voertuig, of een dubbele"))
             k.clicked.connect(lambda _, c=c: self.kies_kwast(c))
@@ -158,30 +207,53 @@ class LerenTab(QWidget):
         self.rest.setToolTip("Geeft elke uitsnede die je niet hebt aangeklikt het voorstel van het model. Uitsnedes zonder voorstel blijven open.")
         self.rest.clicked.connect(self.rest_klopt)
         rl.addWidget(self.rest)
-        op = QPushButton("Vel opslaan en volgende  (Enter)")
+        op = QPushButton("Vel opslaan en volgende")
         op.setObjectName("primary")
+        op.setToolTip("Sneltoets: Enter")
         op.clicked.connect(self.opslaan)
         self.sneltoetsen.append(QShortcut(QKeySequence(Qt.Key_Return), self, activated=self.opslaan))
         rl.addWidget(op)
 
         rl.addSpacing(12)
-        rl.addWidget(QLabel("Modelversies"))
+        rl.addWidget(tekstlabel("Modelversies", "kop"))
         self.versies = QListWidget()
+        self.versies.setMinimumHeight(80)
         self.versies.currentRowChanged.connect(self.toon_kaart)
         rl.addWidget(self.versies, 1)
         self.kaart = QPlainTextEdit()
         self.kaart.setReadOnly(True)
+        self.kaart.setMinimumHeight(110)
         rl.addWidget(self.kaart, 2)
         mr = QHBoxLayout()
+        mr.setSpacing(6)
         for tekst, fn in (("Bijtrainen starten", self.bijtrainen), ("Neem in gebruik", self.neem_over),
-                          ("Terug naar meegeleverd model", self.terug)):
+                          ("Meegeleverd model", self.terug)):
             k = QPushButton(tekst)
+            k.setObjectName("smal")
             k.clicked.connect(fn)
             mr.addWidget(k)
         rl.addLayout(mr)
-        split.addWidget(rechts)
-        split.setSizes([KOLOMMEN * (TEGEL + 14), 420])
+        rechts.setObjectName("doorzichtig")
+        rl.setContentsMargins(0, 0, 10, 0)
+        schuif = QScrollArea()                # laag scherm: de rechterkolom schuift mee
+        schuif.setWidgetResizable(True)
+        schuif.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        schuif.setMinimumWidth(440)
+        schuif.setWidget(rechts)
+        split.addWidget(schuif)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        split.setStretchFactor(2, 0)
+        split.setSizes([KOLOMMEN * (TEGEL + 24), KOLOMMEN * (TEGEL + 24), 440])
         lay.addWidget(split, 1)
+
+    def herschik(self, breed: int):
+        """Zoveel kolommen als er naast elkaar passen, zodat je nooit opzij hoeft te schuiven."""
+        n = max(2, min(KOLOMMEN + 4, (breed - 6) // (TEGEL + 24)))
+        if n != self.kolommen:
+            self.kolommen = n
+            for i, t in enumerate(self.tegels):
+                self.grid.addWidget(t, i // n, i % n)
 
     # ------------------------------------------------------------------ bibliotheek
     def laad(self):
@@ -200,11 +272,11 @@ class LerenTab(QWidget):
         s = self.bib.stand()
         per = s["per_rol"]
         self.stand.setText(
-            f"Bibliotheek: {self.bib.root}\n"
             f"{s['uitsnedes']} uitsnedes van {s['cameras']} camera's ({s['blinde_cameras']} blind). "
             f"Labels: {sum(per[B.TRAINING].values())} training, {sum(per[B.BLIND].values())} blind, "
             f"{sum(per[B.CONTROLE].values())} controle. "
             f"Wachtrij: {s['wachtrij_twijfel']} twijfel, {s['wachtrij_steekproef']} steekproef.")
+        self.stand.setToolTip(f"Map van de bibliotheek: {self.bib.root}")
 
     def kies_map(self):
         d = QFileDialog.getExistingDirectory(self, "Map van de trainingsbibliotheek", str(B.standaard_map()))
@@ -238,7 +310,9 @@ class LerenTab(QWidget):
             soort = B.STEEKPROEF if mode == B.STEEKPROEF else ""
             alle = [it for it in self.bib.wachtrij(PER_VEL + len(self.overgeslagen), soort) if it["id"] not in self.overgeslagen]
             items = alle[:PER_VEL]
-            self.vel_info.setText("" if items else "De wachtrij is leeg. Na elke verwerkte video komen hier nieuwe uitsnedes bij.")
+            self.vel_info.setText("")
+        self.leeg.setVisible(not items and not self.nakijken)
+        self.rol.setVisible(bool(items) or self.nakijken)
         self.rest.setEnabled(not self.nakijken and any(not zonder_voorstel(it) for it in items))
         for i, t in enumerate(self.tegels):
             it = items[i] if i < len(items) else None
@@ -285,10 +359,10 @@ class LerenTab(QWidget):
         for k in self._versies:
             b = k.get("meting", {}).get(B.BLIND)
             uit = f"blind {b['procent']:.1f}%".replace(".", ",") if b else "geen blinde meting"
-            vlag = "  IN GEBRUIK" if k["versie"] == actief else ""
-            self.versies.addItem(f"{k['versie']}  |  {uit}  |  advies: {k.get('advies', '-')}{vlag}")
+            vlag = "   ·   in gebruik" if k["versie"] == actief else ""
+            self.versies.addItem(f"{k['versie']}   ·   {uit}   ·   advies: {k.get('advies', '-')}{vlag}")
         if not actief:
-            self.versies.addItem("meegeleverd model (van de installatie)  IN GEBRUIK")
+            self.versies.addItem("Meegeleverd model   ·   in gebruik")
         self.versies.setCurrentRow(0)
 
     def _gekozen(self):

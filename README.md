@@ -15,11 +15,11 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
 
 1. **Video's toevoegen.** Klik links op "Video's toevoegen…" en kies een of meer bestanden.
 2. **Instellen.** Sleep met de muis een tellijn over de weg. De pijl geeft de richting "heen" aan; de andere kant
-   heet "terug". Bij een kruispunt teken je een lijn op elke arm en vink je "Kruispunt" aan: een stroom is dan
+   heet "terug". Bij een kruispunt teken je een lijn op elke arm en zet je "Kruispunt of rotonde" aan: een stroom is dan
    "lijn A → lijn B". Controleer het begintijdstip van de opname (wordt uit de bestandsnaam gehaald als dat kan).
    Video's van dezelfde camera (zelfde nummer vooraan in de bestandsnaam) nemen de tellijnen vanzelf over; met
    "Tellijnen overnemen van…" kan dat ook handmatig.
-3. **Verwerken.** "Verwerk deze video" of "Verwerk alle klaarstaande video's". Je ziet de voortgang, de snelheid
+3. **Verwerken.** "Verwerk deze video" of "Verwerk klaarstaande". Je ziet de voortgang, de snelheid
    en de resterende tijd.
 4. **Controleren.** De lijst toont eerst alleen de twijfelgevallen. Bij elke telling speelt het stukje video in
    een lus. Toets de letter of het cijfer op de knop voor de categorie, Enter als het klopt, Delete als het geen voertuig of een
@@ -32,6 +32,12 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    Het tabblad is een Excel-tabel (RuweData): kies Invoegen > Draaitabel en je kunt meteen draaien. Verwijderde
    tellingen staan erin met `telt_mee` = nee; filter daarop. "Ruwe data alle video's" zet de passages van alle
    verwerkte video's in de lijst onder elkaar in één bestand (Excel of CSV).
+
+## Uiterlijk
+
+Kleuren, lettertype en opmaak staan op één plek: `verkeerstelling/gui/stijl.py`; de eigen knoppen en schakelaars in
+`verkeerstelling/gui/onderdelen.py`. Het lettertype is Inter (SIL Open Font License 1.1, tekst in
+`verkeerstelling/gui/middelen/Inter-LICENSE.txt`). De iconen worden door het programma zelf getekend.
 
 ## Snelheid per voertuig
 

@@ -14,6 +14,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 WizardStyle=modern
+SetupIconFile=verkeerstelling.ico
+UninstallDisplayIcon={app}\Verkeerstelling.exe
 DisableProgramGroupPage=yes
 [Languages]
 Name: "dutch"; MessagesFile: "compiler:Languages\Dutch.isl"
