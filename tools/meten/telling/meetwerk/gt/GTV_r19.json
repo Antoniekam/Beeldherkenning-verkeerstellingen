@@ -1,0 +1,76 @@
+{
+"frag": "r19",
+"pad": 30,
+"note": "Blinde controle: beeld dat nergens voor afstelling is gebruikt. Met het oog geteld uit het tijd-plak-beeld van de tellijn, zonder uitkomst van het model; onduidelijke momenten en voertuigen achter vrachtwagens op losse beelden nagekeken. Voertuig met aanhanger = 1. 'rand' = op het eerste of laatste moment van het stuk, telt niet mee.",
+"vehicles": [
+{
+"line": "A", "dir": "heen", "f0": 1512, "f1": 1528, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 2077, "f1": 2093, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 2132, "f1": 2148, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 2647, "f1": 2663, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 2934, "f1": 2950, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 3840, "f1": 3856, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 3904, "f1": 3920, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 4075, "f1": 4091, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 4203, "f1": 4219, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 4308, "f1": 4324, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 4442, "f1": 4458, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 6165, "f1": 6205, "wat": "vrachtwagen, verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 6245, "f1": 6261, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 6367, "f1": 6383, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 6500, "f1": 6516, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 7252, "f1": 7268, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 7717, "f1": 7733, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 7727, "f1": 7743, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 7817, "f1": 7833, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 7937, "f1": 7953, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 8127, "f1": 8143, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 8162, "f1": 8178, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 8292, "f1": 8308, "wat": "voorste strook"
+}
+]
+}

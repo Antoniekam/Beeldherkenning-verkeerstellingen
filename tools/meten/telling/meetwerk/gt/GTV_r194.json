@@ -1,0 +1,106 @@
+{
+"frag": "r194",
+"pad": 30,
+"note": "Blinde controle: beeld dat nergens voor afstelling is gebruikt. Met het oog geteld uit het tijd-plak-beeld van de tellijn, zonder uitkomst van het model; onduidelijke momenten en voertuigen achter vrachtwagens op losse beelden nagekeken. Voertuig met aanhanger = 1. 'rand' = op het eerste of laatste moment van het stuk, telt niet mee.",
+"vehicles": [
+{
+"line": "A", "dir": "terug", "f0": 1012, "f1": 1028, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 1422, "f1": 1438, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 1509, "f1": 1525, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 1822, "f1": 1838, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 1857, "f1": 1873, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 1937, "f1": 1953, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 2820, "f1": 2836, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 2932, "f1": 2948, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 2982, "f1": 2998, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3057, "f1": 3073, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3242, "f1": 3258, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3282, "f1": 3298, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3352, "f1": 3368, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3402, "f1": 3418, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3482, "f1": 3498, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3752, "f1": 3768, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 3782, "f1": 3798, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 4797, "f1": 4813, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 4817, "f1": 4833, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 4885, "f1": 4901, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 4932, "f1": 4948, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 5825, "f1": 5841, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 5917, "f1": 5933, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 5997, "f1": 6013, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 6147, "f1": 6163, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 6892, "f1": 6908, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 7547, "f1": 7563, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 7767, "f1": 7783, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 7815, "f1": 7831, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 7885, "f1": 7901, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 8377, "f1": 8393, "wat": "voorste strook"
+},
+{
+"line": "A", "dir": "heen", "f0": 8502, "f1": 8518, "wat": "verre strook"
+},
+{
+"line": "A", "dir": "terug", "f0": 8582, "f1": 8598, "wat": "voorste strook"
+}
+]
+}

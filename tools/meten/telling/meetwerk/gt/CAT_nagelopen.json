@@ -1,0 +1,101 @@
+{
+ "uitleg": "Categorie van elke getelde passage met de hand nagelopen op de uitsnede (programma yolox_s + categoriemodel, standaardinstellingen). Indeling op het oog: personenauto/bestelbus = Licht; bakwagen, losse trekker, grote bakwagen-bestelbus, auto met aanhanger = Middelzwaar; trekker met oplegger, vrachtwagen met aanhanger = Zwaar. Grensgeval = niet als fout geteld.",
+ "s28": {
+  "nagelopen": 121,
+  "fout": [],
+  "grensgeval": [
+   113
+  ]
+ },
+ "s27d": {
+  "nagelopen": 46,
+  "fout": [
+   {
+    "id": 46,
+    "programma": "Zwaar",
+    "echt": "Middelzwaar",
+    "wat": "koelbakwagen"
+   }
+  ],
+  "grensgeval": []
+ },
+ "s61": {
+  "nagelopen": 448,
+  "fout": [
+   {
+    "id": 106,
+    "programma": "Licht",
+    "echt": "Middelzwaar",
+    "wat": "aanhanger/autotransport"
+   },
+   {
+    "id": 361,
+    "programma": "Licht",
+    "echt": "Middelzwaar",
+    "wat": "kleine bakwagen van voren"
+   },
+   {
+    "id": 389,
+    "programma": "Bus",
+    "echt": "Zwaar",
+    "wat": "vrachtwagen van voren"
+   },
+   {
+    "id": 502,
+    "programma": "Licht",
+    "echt": "Middelzwaar",
+    "wat": "auto met aanhanger"
+   }
+  ],
+  "grensgeval": [
+   245,
+   367,
+   449,
+   488
+  ]
+ },
+ "s6mm": {
+  "nagelopen": 203,
+  "niet_bekeken": 124,
+  "opmerking": "alle 83 niet-lichte of onzekere passages bekeken, plus 120 van de 244 zekere personenauto's (0 fout)",
+  "fout": [
+   {
+    "id": 30,
+    "programma": "Brom-/snorfiets",
+    "echt": "Motor",
+    "wat": "motor op snelweg"
+   },
+   {
+    "id": 295,
+    "programma": "Brom-/snorfiets",
+    "echt": "Motor",
+    "wat": "motor op snelweg"
+   },
+   {
+    "id": 59,
+    "programma": "Licht",
+    "echt": "Middelzwaar of Zwaar",
+    "wat": "vrachtwagen half achter muur"
+   },
+   {
+    "id": 235,
+    "programma": "Licht",
+    "echt": "Zwaar",
+    "wat": "vrachtwagencabine half achter muur"
+   },
+   {
+    "id": 297,
+    "programma": "Licht",
+    "echt": "Zwaar",
+    "wat": "vrachtwagencabine half achter muur"
+   }
+  ],
+  "grensgeval": [
+   1,
+   3,
+   108,
+   116,
+   336
+  ]
+ }
+}
