@@ -3,6 +3,7 @@
     oud      de teller zonder inzittendenregel, zonder vangnet (zoals versie 1.6.0)
     nieuw    inzittendenregel + vangnet, zelfde detecties
     venster  ook de kijkvensters rond de tellijnen (detecties uit `detcache.py FRAG yolox_s 1 w`), als die er zijn
+    zwaarder model, zwaarder + venster: hetzelfde met YOLOX-M, als die detecties er zijn
 
     python regressie.py f01a c10b ...
 """
@@ -32,7 +33,9 @@ def meet(frag, model='yolox_s'):
         out['oud'] = evaluate(frag, count(frag, model=model))
     finally:
         Counter._occupant = echt
-    variants = [('nieuw', model)] + ([('venster', model + 'w')] if os.path.exists(f'{CACHE}/{frag}_{model}w.npz') else [])
+    variants = [('nieuw', model)] + [(naam, m) for naam, m in (('venster', model + 'w'), ('zwaarder model', 'yolox_m'),
+                                                           ('zwaarder + venster', 'yolox_mw'))
+                                     if os.path.exists(f'{CACHE}/{frag}_{m}.npz')]
     for naam, m in variants:
         ev, ex, gone = net.met_net(frag, m)
         out[naam] = evaluate(frag, [e for e in ev if e not in gone] + ex)
