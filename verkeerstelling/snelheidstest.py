@@ -17,6 +17,7 @@ from .detector import Detector, models_dir
 
 BEELDEN = 120        # zoveel beelden per model
 OPWARMEN = 8         # de eerste keren tellen niet mee: een videokaart bouwt dan nog zijn rekenplan op
+UITSNEDES_PER_VOERTUIG = 5   # de scherpste uitsnede plus pipeline.EXTRA_CROPS
 
 
 def _frames(video: str | None) -> tuple[list, float, float]:
@@ -66,7 +67,7 @@ def _classifier(frames: list) -> list[str]:
     from .classifier import Classifier
     clf = Classifier()
     crops = [f[200:420, 300:620] for f in frames[:16]]
-    lines = []
+    lines, tijd = [], {}
     for label, groot in (("klein beeldmodel", False), ("klein en groot beeldmodel samen", True)):
         if groot and clf.groot is None:
             lines.append("groot beeldmodel: niet aanwezig")
@@ -75,8 +76,16 @@ def _classifier(frames: list) -> list[str]:
         t = time.perf_counter()
         clf.embed(crops, with_classes=True, groot=groot)
         ms = 1000 * (time.perf_counter() - t) / len(crops)
+        tijd[groot] = ms
         kern = f"{clf.provider}" + (f" en {clf.groot_provider}" if groot else "")
         lines.append(f"categorie, {label}: {ms:.1f} ms per uitsnede ({kern})")
+    # De schatting per uur hierboven telt alleen het tellen zelf. De categorie komt erbij: per voertuig de
+    # scherpste uitsnede plus vier extra om over te stemmen.
+    # De scherpste uitsnede gaat door alle modellen; de extra uitsnedes alleen met een videokaart ook door het grote.
+    extra = tijd[True] if True in tijd and getattr(clf, "groot_snel", False) else tijd[False]
+    per_voertuig = (tijd.get(True, tijd[False]) + (UITSNEDES_PER_VOERTUIG - 1) * extra) / 1000
+    erbij = " en ".join(f"{n * per_voertuig / 60:.1f} minuten bij {n} voertuigen per uur" for n in (500, 3000))
+    lines.append(f"  de categorie komt bovenop de schatting per uur: {per_voertuig:.2f} s per voertuig, dus {erbij}")
     return lines
 
 
