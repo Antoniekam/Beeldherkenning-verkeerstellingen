@@ -126,6 +126,7 @@ def from_label(label: str) -> str:
 
 # COCO-klassen (index in de 80 klassen) die het basismodel kent.
 COCO_PERSON, COCO_BICYCLE, COCO_CAR, COCO_MOTORCYCLE, COCO_BUS, COCO_TRUCK = 0, 1, 2, 3, 5, 7
+COCO_VEHICLES = {COCO_CAR, COCO_BUS, COCO_TRUCK}      # hierin kan een bestuurder te zien zijn
 COCO_RELEVANT = {COCO_PERSON, COCO_BICYCLE, COCO_CAR, COCO_MOTORCYCLE, COCO_BUS, COCO_TRUCK}
 
 # Eerste indeling op wat het detectiemodel zag; het categoriemodel bepaalt daarna de fijne klasse.

@@ -41,6 +41,8 @@ class Settings:
     interval_min: int = 15
     junction: bool = False         # kruispunt: stroom = van lijn naar lijn
     motorway: bool = False         # autosnelweg: er rijden geen fietsers, brommers of voetgangers
+    line_zoom: bool = False        # overdag ook een venster rond elke tellijn bekijken; helpt het snelle model in lastig
+                                   # beeld (gemeten 80% -> 96%), maar het zwaardere model doet het beter (98%) en sneller
 
 
 @dataclass
@@ -56,6 +58,7 @@ class Project:
     ijking: Ijking | None = None   # snelheidsijking op wegmarkering; None = geen snelheid meten
     tijd_fps: float | None = None  # echte beelden per seconde volgens de cameraklok (None = niet gemeten)
     tijd_uitleg: str = ""
+    lastig: tuple | None = None    # vooraf gemeten: (voertuigen die het snelle model mist, die het zwaardere model ziet)
 
     @property
     def time_fps(self) -> float:
@@ -88,7 +91,7 @@ class Project:
             "lines": [{"name": l.name, "p1": list(l.p1), "p2": list(l.p2)} for l in self.lines],
             "events": [e.to_dict() for e in self.events],
             "ijking": self.ijking.to_dict() if self.ijking else None,
-            "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg,
+            "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg, "lastig": list(self.lastig) if self.lastig else None,
         }
         tmp = self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -107,6 +110,7 @@ class Project:
             p.events = [Event(**e) for e in d.get("events", [])]
             p.ijking = Ijking.from_dict(d["ijking"]) if d.get("ijking") else None
             p.tijd_fps, p.tijd_uitleg = d.get("tijd_fps"), d.get("tijd_uitleg", "")
+            p.lastig = tuple(d["lastig"]) if d.get("lastig") else None
             for e in p.events:
                 # Telling uit versie 1.x: de oude categorienaam omzetten naar de huidige klasse.
                 e.category, e.category_auto = modern(e.category), modern(e.category_auto)

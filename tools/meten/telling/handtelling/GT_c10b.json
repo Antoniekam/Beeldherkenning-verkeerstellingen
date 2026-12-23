@@ -1,6 +1,6 @@
 {
 "frag": "c10b",
-"note": "Controlestuk A1 (165-330 s), niet in training. Basis = telling elk beeld; samenvoeging, twijfelparen en dichte paren nagekeken; 1 dubbel (auto+aanhanger) eruit, 1 vrachtwagen links (alleen bij elk 2e beeld geteld) erbij.",
+"note": "Controlestuk A1 (165-330 s), niet in training. Basis = telling elk beeld; samenvoeging, twijfelparen en dichte paren nagekeken; 1 dubbel (auto+aanhanger) eruit, 1 vrachtwagen links (alleen bij elk 2e beeld geteld) erbij. 23 dec 2026: R beeld 724 geschrapt. Dat was geen voertuig maar de lading en bestuurder van de open bestelwagen die op beeld 728 al geteld is (model zag er een persoon in; op losse beelden nagekeken: bestelbus 714, open bestelwagen 728, blauwe auto 726).",
 "vehicles": [
 {
 "line": "L",
@@ -1916,15 +1916,6 @@
 "frame": 714,
 "xy": [
 1425.0,
-560.0
-],
-"dir": "terug"
-},
-{
-"line": "R",
-"frame": 724,
-"xy": [
-1334.3,
 560.0
 ],
 "dir": "terug"

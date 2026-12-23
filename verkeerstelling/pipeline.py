@@ -10,11 +10,12 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import nachtlicht, snelheid
+from . import nachtlicht, snelheid, vangnet
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
-from .detector import Detector
+from .categories import COCO_VEHICLES
+from .detector import Detector, line_windows
 from .project import Project
 from .tracker import Tracker
 
@@ -160,7 +161,8 @@ def categorize(project: Project, classifier, on_progress=None):
         order = np.argsort(-p)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
-        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT) or r.startswith("reed langs")]
+        e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT, vangnet.NET_HINT,
+                                                   WAY_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {FINE[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[FINE.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
@@ -205,6 +207,71 @@ def dark_share(video: str, samples: int = 12) -> float:
     return dark / seen if seen else 0.0
 
 
+HARD_MODEL = "yolox_m"   # lastig beeld overdag: dit model in plaats van het snelle
+HARD_SAMPLES = 60        # zoveel beelden, verspreid over de opname, bekijken beide modellen vooraf
+HARD_SEEN = 0.5          # een voertuig dat het zwaardere model minstens zo zeker ziet ...
+HARD_FAST = 0.3          # ... en het snelle model niet eens zo zeker, mist het snelle model
+HARD_MIN = 20            # pas vanaf zoveel voertuigen bij de tellijnen zegt de vergelijking iets
+HARD_SHARE = 0.15        # mist het snelle model minstens dit deel, dan is het beeld lastig
+HARD_REACH = 0.5         # 'bij de tellijn': het voetpunt ligt hooguit dit deel van de lijnlengte van de lijn af
+
+
+def _near_line(box, lines) -> bool:
+    cx, cy = (box[0] + box[2]) / 2, box[3]
+    for l in lines:
+        (x1, y1), (x2, y2) = l.p1, l.p2
+        dx, dy = x2 - x1, y2 - y1
+        length = float(np.hypot(dx, dy)) + 1e-9
+        t = min(1.0, max(0.0, ((cx - x1) * dx + (cy - y1) * dy) / length ** 2))
+        if np.hypot(cx - x1 - t * dx, cy - y1 - t * dy) <= HARD_REACH * max(length, 200.0):
+            return True
+    return False
+
+
+def missed_by_fast(fast, heavy, lines) -> tuple[int, int]:
+    """Twee detecties van hetzelfde beeld: (voertuigen bij de tellijnen die alleen het zware model ziet, alle
+    voertuigen die het zware model daar ziet)."""
+    keep = fast.scores >= HARD_FAST
+    fb = fast.boxes[keep]
+    miss = tot = 0
+    for b, sc, c in zip(heavy.boxes, heavy.scores, heavy.classes):
+        if sc < HARD_SEEN or int(c) not in COCO_VEHICLES or not _near_line(b, lines):
+            continue
+        tot += 1
+        if len(fb):
+            ix = np.clip(np.minimum(b[2], fb[:, 2]) - np.maximum(b[0], fb[:, 0]), 0, None)
+            iy = np.clip(np.minimum(b[3], fb[:, 3]) - np.maximum(b[1], fb[:, 1]), 0, None)
+            union = (b[2] - b[0]) * (b[3] - b[1]) + (fb[:, 2] - fb[:, 0]) * (fb[:, 3] - fb[:, 1]) - ix * iy
+            if float((ix * iy / (union + 1e-9)).max()) >= 0.3:
+                continue
+        miss += 1
+    return miss, tot
+
+
+def hard_share(video: str, lines, fast: Detector, heavy: Detector, samples: int = HARD_SAMPLES) -> tuple[int, int]:
+    """Is dit lastig beeld voor het snelle model? Het model krijgt het hele beeld verkleind te zien; een voertuig
+    achter een reling of vangrail, in overbelicht beeld of ver weg blijft dan te vaag (gemeten: 80% en 83% geteld
+    waar het zwaardere model 98% haalt). Op gewoon beeld telt het snelle model juist beter (minder dubbel). Daarom
+    kijken beide modellen vooraf naar een aantal beelden uit de opname: (gemist door het snelle model, gezien door
+    het zware) bij de tellijnen, overdag."""
+    cap = cv2.VideoCapture(video)
+    total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
+    miss = tot = 0
+    for k in range(samples if total > samples else 0):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, int((k + 0.5) * total / samples))
+        ok, frame = cap.read()
+        if not ok or is_dark(frame):
+            continue
+        m, t = missed_by_fast(fast.detect(frame), heavy.detect(frame), lines)
+        miss, tot = miss + m, tot + t
+    cap.release()
+    return miss, tot
+
+
+def is_hard(miss: int, tot: int) -> bool:
+    return tot >= HARD_MIN and miss >= HARD_SHARE * tot
+
+
 def _moved(track) -> bool:
     """Heeft dit spoor zich verplaatst? Stilstaande dingen (borden, geparkeerde auto's) krijgen in het
     voorbeeldbeeld geen kader; ze worden ook niet geteld, omdat ze geen tellijn kruisen."""
@@ -235,6 +302,44 @@ def model_for(project: Project) -> str:
     return model
 
 
+WAY_HINT = "rijrichting onzeker"
+
+
+def net_events(project: Project, net, fps: float) -> tuple[list[Event], list[Event]]:
+    """Tellingen voor voertuigen die overdag over de tellijn bewogen zonder dat het model ze herkende (zie
+    vangnet.py). Geeft (nieuwe tellingen, tellingen die vervallen omdat ze een stuk van zo'n voertuig waren)."""
+    def vehicle(e):
+        return bool(e.votes) and int(max(e.votes, key=e.votes.get)) in COCO_VEHICLES
+
+    net.finish()
+    widths = [net.vehicle_widths(i) for i in range(len(project.lines))]
+    found, replaced = vangnet.unmatched(net.passages, project.events, project.lines, fps, vehicle, widths)
+    if not found:
+        return [], []
+    cap = cv2.VideoCapture(project.video)
+    events = []
+    for n, p in enumerate(found, 1):
+        line = project.lines[p.line]
+        mid = (p.f0 + p.f1) // 2
+        cap.set(cv2.CAP_PROP_POS_FRAMES, mid)
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        box = vangnet.net_box(line, p, frame.shape)
+        name = f"snapshots/net{n:06d}_{mid}.jpg"
+        save_snapshot(frame, box, project.folder / name)
+        crop = f"crops/net{n:06d}_0.jpg"
+        cv2.imwrite(str(project.folder / crop), best_crop(frame, np.array(box)), [cv2.IMWRITE_JPEG_QUALITY, 92])
+        reasons = [vangnet.NET_HINT] + ([WAY_HINT] if p.unsure else [])
+        events.append(Event(
+            id=0, track_id=-100000 - n, frame=mid, time_s=mid / fps,
+            stream=f"{line.name} ({'terug' if p.way < 0 else 'heen'})", category_auto=LICHT, category=LICHT,
+            confidence=0.5, doubt=True, reasons=reasons, box=[round(v, 1) for v in box], snapshot=name, crop=crop,
+            frame_start=p.f0, frame_end=p.f1))
+    cap.release()
+    return events, replaced
+
+
 def light_events(project: Project, light, fps: float) -> list[Event]:
     """Tellingen voor voertuigen waarvan in het donker alleen de lampen de tellijn passeerden (zie nachtlicht.py)."""
     counted = [e for e in project.events if e.counted]
@@ -253,7 +358,7 @@ def light_events(project: Project, light, fps: float) -> list[Event]:
         box = nachtlicht.light_box(line, p, frame.shape)
         name = f"snapshots/licht{n:06d}_{p.frame}.jpg"
         save_snapshot(frame, box, project.folder / name)
-        reasons = [nachtlicht.LIGHT_HINT] + (["rijrichting onzeker"] if unsure else [])
+        reasons = [nachtlicht.LIGHT_HINT] + ([WAY_HINT] if unsure else [])
         events.append(Event(
             id=0, track_id=-n, frame=p.frame, time_s=p.frame / fps,
             stream=f"{line.name} ({'heen' if way > 0 else 'terug'})", category_auto=LICHT, category=LICHT,
@@ -308,6 +413,12 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             detectors[name] = Detector(name, conf=min(s.confidence, 0.05 if s.junction else 0.1))
         return detectors[name]
 
+    day_model = s.model
+    if fixed is None and s.model in TOO_LIGHT_FOR_NIGHT and s.model != HARD_MODEL and project.lines:
+        # Het snelle model mist in lastig beeld te veel; of dit zulk beeld is, meten beide modellen vooraf.
+        project.lastig = hard_share(project.video, project.lines, detector_for(s.model), detector_for(HARD_MODEL))
+        if is_hard(*project.lastig):
+            day_model = HARD_MODEL
     blocks: list[tuple[int, bool, str]] = []     # (eerste beeld, donker?, model) van elk tijdsblok
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
     counter = Counter(project.lines, s.doubt_threshold, s.junction)
@@ -374,6 +485,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                     f.unlink()
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
+    net = None                        # vangnet voor daglicht (beweging over de tellijn die het model niet herkende)
+    windows = None                    # kijkvensters rond de tellijnen (zie detector.line_windows)
     cap = FrameReader(cap)
     if _readers is not None:
         _readers.append(cap)
@@ -399,7 +512,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         if (idx // stride) % 50 == 0 or detector is None:
             # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen, en het model wisselt mee.
             counter.dark = is_dark(frame, counter.dark)
-            model = night_model(s.model) if counter.dark else s.model
+            model = night_model(s.model) if counter.dark else day_model
             detector = fixed or detector_for(model)
             if not blocks or blocks[-1][1:] != (counter.dark, model):
                 blocks.append((idx, counter.dark, model))
@@ -407,12 +520,20 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                 # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
                 stride = auto_stride(fps, counter.dark)
                 tracker.max_missed = max(8, int(1.5 * fps / stride))
-        det = detector.detect(frame)
+        if windows is None:
+            # Het model ziet het hele beeld verkleind; een voertuig achter een reling of ver weg blijft dan te
+            # klein. Overdag kijkt het daarom ook op volle scherpte naar een venster rond elke tellijn.
+            windows = line_windows(project.lines, frame.shape) if s.line_zoom and not s.junction else []
+        det = detector.detect(frame, windows) if windows and not counter.dark else detector.detect(frame)
         if counter.dark and not s.junction:
             if light is None:
                 light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
             light.observe(idx, frame)
         tracks, finished = tracker.update(idx, det.boxes, det.scores, det.classes)
+        if not counter.dark and not s.junction:
+            if net is None:
+                net = vangnet.MotionNet(project.lines, fps, frame.shape)
+            net.observe(idx, frame, [(t.id, t.box) for t in tracks if t.missed == 0 and t.hits >= 3])
         counter.see(idx, fps, det.boxes, det.scores)
         fh, fw = frame.shape[:2]
         for t in tracks:
@@ -458,6 +579,10 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     project.events = [e for e in project.events if e.id not in counter.dropped]
     if light is not None:
         project.events += light_events(project, light, fps)
+    if net is not None:
+        extra, replaced = net_events(project, net, fps)
+        gone = {id(e) for e in replaced}
+        project.events = [e for e in project.events if id(e) not in gone] + extra
     project.events.sort(key=lambda e: e.frame)
     starts = [b[0] for b in blocks]
     for i, e in enumerate(project.events, 1):

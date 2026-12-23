@@ -25,7 +25,7 @@ MODEL_URLS = {
     "yolox_x": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_x.onnx",
 }
 MODEL_LABELS = {
-    "yolox_s": "Snel (YOLOX-S)",
+    "yolox_s": "Snel (YOLOX-S), schakelt zelf over bij nacht of lastig beeld",
     "yolox_m": "Gebalanceerd, ook voor nachtbeelden (YOLOX-M)",
     "yolox_l": "Nauwkeurig (YOLOX-L)",
     "yolox_x": "Zwaarst (YOLOX-X, videokaart aanbevolen)",
@@ -126,6 +126,40 @@ def _nms(boxes: np.ndarray, scores: np.ndarray, iou_thr: float) -> np.ndarray:
     return np.array(keep, dtype=int)
 
 
+WINDOW_EDGE = 6          # beeldpunten: zo dicht tegen de vensterrand geldt een kader als afgesneden
+WINDOW_REACH = 1.7       # een kijkvenster is zoveel keer de lengte van de tellijn breed en hoog
+WINDOW_MIN = 480         # ... maar minstens zoveel beeldpunten
+WINDOW_GAIN = 0.75       # een venster heeft pas zin als het duidelijk kleiner is dan het hele beeld
+
+
+def line_windows(lines, shape) -> list[tuple[int, int, int, int]]:
+    """Kijkvensters rond de tellijnen. Het model krijgt het hele beeld verkleind tot 640 beeldpunten; een
+    voertuig achter een reling of in overbelicht beeld blijft dan te vaag (gemeten: score 0,1 in het hele
+    beeld, 0,6 in het venster). Rond elke tellijn kijkt het model daarom nog een keer op een uitsnede, waar
+    het voertuig anderhalf tot drie keer zo groot is. Vensters die grotendeels samenvallen worden er één."""
+    h, w = shape[:2]
+    wins: list[list[int]] = []
+    for l in lines:
+        (ax, ay), (bx, by) = l.p1, l.p2
+        side = max(WINDOW_MIN, WINDOW_REACH * float(np.hypot(bx - ax, by - ay)))
+        if side >= WINDOW_GAIN * max(w, h):
+            continue
+        sw, sh = min(side, w), min(side, h)
+        x1 = int(min(max(0.0, (ax + bx) / 2 - sw / 2), w - sw))
+        y1 = int(min(max(0.0, (ay + by) / 2 - sh / 2), h - sh))
+        new = [x1, y1, int(x1 + sw), int(y1 + sh)]
+        for o in wins:
+            ix = max(0, min(o[2], new[2]) - max(o[0], new[0])) * max(0, min(o[3], new[3]) - max(o[1], new[1]))
+            small = min((o[2] - o[0]) * (o[3] - o[1]), (new[2] - new[0]) * (new[3] - new[1]))
+            u = [min(o[0], new[0]), min(o[1], new[1]), max(o[2], new[2]), max(o[3], new[3])]
+            if ix > 0.6 * small and max(u[2] - u[0], u[3] - u[1]) < WINDOW_GAIN * max(w, h):
+                o[:] = u
+                break
+        else:
+            wins.append(new)
+    return [tuple(o) for o in wins]
+
+
 class Detector:
     def __init__(self, model: str = "yolox_s", conf: float = 0.25, iou: float = 0.5,
                  keep_classes=COCO_RELEVANT, progress=None, night_boost: bool = True):
@@ -167,14 +201,8 @@ class Detector:
         blob = canvas.transpose(2, 0, 1)[None].astype(np.float16 if self.fp16 else np.float32)
         return blob, r
 
-    def detect(self, frame: np.ndarray) -> Detections:
-        if frame.ndim == 2:  # zwart-witbeeld
-            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-        if self.night_boost and frame[::8, ::8].mean() < 55:
-            # Donker beeld: contrast lokaal versterken, zodat voertuigen achter koplampen beter zichtbaar zijn.
-            lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
-            lab[:, :, 0] = self._clahe.apply(lab[:, :, 0])
-            frame = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+    def _raw(self, frame: np.ndarray):
+        """Kaders, scores en klassen van één doorgang van het model, vóór het uitdunnen (NMS)."""
         blob, r = self._preprocess(frame)
         out = self.session.run(None, {self.input_name: blob})[0][0]
         grid, stride = self._grid
@@ -192,10 +220,36 @@ class Detector:
         else:
             classes, scores = cls_scores.argmax(1), cls_scores.max(1)
         m = scores >= self.conf
-        if not m.any():
+        xy, wh = xy[m], wh[m]
+        return np.concatenate([xy - wh / 2, xy + wh / 2], 1) / r, scores[m], classes[m]
+
+    def detect(self, frame: np.ndarray, windows=()) -> Detections:
+        """Zoekt voertuigen in het beeld. `windows` zijn kijkvensters (x1, y1, x2, y2) waar het model nog een
+        keer op in ware grootte kijkt (zie `line_windows`); wat het daar vindt komt bij de rest."""
+        if frame.ndim == 2:  # zwart-witbeeld
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
+        if self.night_boost and frame[::8, ::8].mean() < 55:
+            # Donker beeld: contrast lokaal versterken, zodat voertuigen achter koplampen beter zichtbaar zijn.
+            lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+            lab[:, :, 0] = self._clahe.apply(lab[:, :, 0])
+            frame = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
+        h, w = frame.shape[:2]
+        boxes, scores, classes = self._raw(frame)
+        for (x1, y1, x2, y2) in windows:
+            b, sc, c = self._raw(frame[y1:y2, x1:x2])
+            if not len(b):
+                continue
+            b = b + np.array([x1, y1, x1, y1], np.float32)
+            # Een kader dat tegen de rand van het venster ligt is een afgesneden stuk van iets groters: dat
+            # voertuig staat in het hele beeld al goed. Alleen waar het venster de beeldrand raakt mag het.
+            e = WINDOW_EDGE
+            cut = (((b[:, 0] < x1 + e) & (x1 > 0)) | ((b[:, 1] < y1 + e) & (y1 > 0))
+                   | ((b[:, 2] > x2 - e) & (x2 < w)) | ((b[:, 3] > y2 - e) & (y2 < h)))
+            boxes = np.concatenate([boxes, b[~cut]])
+            scores = np.concatenate([scores, sc[~cut]])
+            classes = np.concatenate([classes, c[~cut]])
+        if not len(boxes):
             return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, int))
-        xy, wh, scores, classes = xy[m], wh[m], scores[m], classes[m]
-        boxes = np.concatenate([xy - wh / 2, xy + wh / 2], 1) / r
         # NMS over alle klassen heen: één voertuig mag maar één kader krijgen.
         keep = _nms(boxes, scores, self.iou)
         all_boxes, all_scores, all_classes = boxes, scores, classes
@@ -214,7 +268,6 @@ class Detector:
                 if iou[a, b] > 0.2 and boxes[r, 0] - 5 <= cx <= boxes[r, 2] + 5:
                     classes[r] = all_classes[wheels[b]]
                     boxes[r] = [min(boxes[r, 0], wb[0]), min(boxes[r, 1], wb[1]), max(boxes[r, 2], wb[2]), max(boxes[r, 3], wb[3])]
-        h, w = frame.shape[:2]
         boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, w)
         boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, h)
         return Detections(boxes, scores[keep], classes)
