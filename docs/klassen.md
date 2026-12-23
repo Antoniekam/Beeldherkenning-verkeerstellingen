@@ -417,36 +417,39 @@ ook niet beter dan over de vijf scherpste. Van de 407 nieuwe blinde voertuigen z
 
 ### Verse camera's, gericht zoeken naar combinaties en de rol van nakijken (23 december 2026)
 
-Uit 180 nieuwe stukken van tien minuten (128 camera's, waarvan 122 nieuw) zijn in twee rondes voorbeelden
-gezocht van de soorten waar het model de meeste fouten maakt: vrachtwagen met aanhanger (82 erbij), auto met
-aanhanger (50), vrachtwagen zonder aanhanger (61) en personenbusjes. Van 34 nieuwe blinde camera's zijn 371
-zware voertuigen op groot formaat beoordeeld zonder de uitkomst van het model te zien. De bibliotheek telt
-daarmee 7.153 trainvoorbeelden en 1.497 blinde voertuigen.
+Uit 225 nieuwe stukken van tien minuten (128 camera's, waarvan 122 nieuw) zijn in vier rondes voorbeelden
+gezocht van de soorten waar het model de meeste fouten maakt: vrachtwagen met aanhanger (115 erbij), auto met
+aanhanger (58), vrachtwagen zonder aanhanger (62) en personenbusjes. Van de nieuwe blinde camera's zijn 485
+voertuigen, vrijwel allemaal zware, op groot formaat beoordeeld zonder de uitkomst van het model te zien. De
+bibliotheek telt daarmee 7.196 trainvoorbeelden en 1.611 blinde voertuigen.
 
 Beide beeldmodellen zijn opnieuw getraind met `tools/leerkring/bijtrainen.py` en gemeten met de echte
 classificatie, één uitsnede per voertuig:
 
-| Blind (1.497 voertuigen) | 1.5.2 | nieuw |
+| Blind (1.611 voertuigen) | 1.5.2 | nieuw |
 |---|---|---|
-| Juiste klasse (17 klassen) | 1.433 (95,7%) | 1.438 (96,1%) |
-| Juiste NDW-klasse | 97,8% | 97,8% |
-| Vrachtwagen met aanhanger | 13 van 24 | 17 van 24 |
-| Auto met aanhanger | 7 van 10 | 9 van 10 |
-| Vrachtwagen | 152 van 162 | 154 van 162 |
-| Trekker met oplegger (herkend / zuiver) | 98 / 96 | 97 / 97 |
-| Alleen de 371 voertuigen van de nieuwe camera's | 345 (93,0%) | 348 (93,8%) |
-| Vaste controlefragmenten (1.276) | 1.251 | 1.249 |
+| Juiste klasse (17 klassen) | 1.533 (95,2%) | 1.542 (95,7%) |
+| Juiste NDW-klasse | 97,3% | 97,5% |
+| Vrachtwagen met aanhanger | 14 van 25 | 19 van 25 |
+| Auto met aanhanger | 7 van 10 | 10 van 10 |
+| Vrachtwagen | 162 van 179 | 165 van 179 |
+| Trekker met oplegger (herkend / zuiver) | 98 / 94 | 97 / 96 |
+| Alleen de 485 voertuigen van de nieuwe camera's | 445 (91,8%) | 451 (93,0%) |
+| De 1.126 blinde voertuigen van voor deze ronde | 1.088 (96,6%) | 1.091 (96,9%) |
+| Vaste controlefragmenten (1.276) | 1.251 | 1.250 |
 
 Op camera's die het model nog nooit zag ligt de uitkomst voor zware voertuigen dus lager dan op de eerdere
-blinde set. Meer voorbeelden van de combinaties helpen voor die klassen zelf, maar het totaal blijft rond 96%.
-Eerder op de dag is ook gemeten of meer beelddetail helpt (een heel model bijtrainen op een breed beeld van
-384 bij 224 punten in plaats van 224 bij 224): geen winst.
+blinde set; vooral een vrachtwagen zonder aanhanger wordt daar vaak voor een trekker met oplegger aangezien
+(26 van 36 goed) en een personenbusje met ruiten rondom voor een bestelauto. Meer voorbeelden van de
+combinaties helpen voor die klassen zelf, maar het totaal blijft rond 96%. Eerder op de dag is ook gemeten of
+meer beelddetail helpt (een heel model bijtrainen op een breed beeld van 384 bij 224 punten in plaats van 224
+bij 224): geen winst.
 
-Wat het model zelf zeker noemt (zekerheid 0,7 of hoger, 89% van de voertuigen) is op de blinde set 98,4% goed,
-in de NDW-indeling 99,3%. Worden alleen de twijfelgevallen (11%) in het tabblad Controleren nagekeken, dan
-komt de telling uit op 98,6% juiste klasse en 99,4% juiste NDW-klasse. Per klasse blijft dan alles op 97% of
-hoger, behalve vrachtwagen met aanhanger (22 van 24) en klassen waarvan te weinig blinde voorbeelden zijn om
-het te meten (gelede bus 3, landbouwvoertuig 10, brom- en snorfiets 29). Bij een drempel van 0,8 (19% nakijken)
-is dat 99,3% en 99,7%.
+Wat het model zelf zeker noemt (zekerheid 0,7 of hoger, 89% van de voertuigen) is op de blinde set 98,0% goed,
+in de NDW-indeling 99,0%. Worden alleen de twijfelgevallen (11%) in het tabblad Controleren nagekeken, dan
+komt de telling uit op 98,3% juiste klasse en 99,1% juiste NDW-klasse. Onder de 97% blijven dan vrachtwagen
+(171 van 179), personenauto (108 van 113, de personenbusjes), vrachtwagen met aanhanger (23 van 25) en klassen
+waarvan te weinig blinde voorbeelden zijn om het te meten (gelede bus 3, landbouwvoertuig 11, brom- en
+snorfiets 29). Bij een drempel van 0,8 (19% nakijken) is dat 99,0% en 99,6%, en zit ook vrachtwagen boven de 97%.
 
 Werkwijze en scripts: `tools/meten/klassen/beeldlaag/LEESMIJ.md`.
