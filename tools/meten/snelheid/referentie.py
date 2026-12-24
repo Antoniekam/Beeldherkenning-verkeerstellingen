@@ -22,8 +22,10 @@ def gray(f):
         cache[f] = cv2.GaussianBlur(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32), (5, 5), 0) if ok else None
     return cache[f]
 def line_y(yy, x):
-    g = cal.naar_beeld([(lat - 12, yy), (lat + 12, yy)])
-    return g[0, 1] + (x - g[0, 0]) * (g[1, 1] - g[0, 1]) / (g[1, 0] - g[0, 0])
+    # dwarslijn als kromme (bij lensvervorming is een rechte lijn tussen de uiteinden fout)
+    g = cal.naar_beeld(np.c_[np.linspace(lat - 12, lat + 12, 49), np.full(49, yy)])
+    o = np.argsort(g[:, 0])
+    return float(np.interp(x, g[o, 0], g[o, 1]))
 def bottom(f, box):
     """Onderste rij van het voertuig in de middelste helft van de kaderbreedte, via verschil met de achtergrond."""
     g = gray(f)

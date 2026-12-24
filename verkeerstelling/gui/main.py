@@ -833,7 +833,9 @@ class MainWindow(QMainWindow):
         if lijnen:
             lat, ok = QInputDialog.getDouble(
                 self, "IJklijn", "Afstand dwars op de weg tot de eerste ijklijn, in meter (rijstrook op de autosnelweg: "
-                "3,5 m; negatief = aan de andere kant). Voor de snelheid hoeft dit niet precies te kloppen.",
+                "3,5 m; negatief = aan de andere kant). Bij twee onderbroken lijnen hoeft dit niet precies te kloppen; bij "
+                "één onderbroken lijn met kantstrepen telt de verhouding (bijv. -3 en +3 als de middenstreep midden "
+                "tussen de kantstrepen ligt).",
                 3.5 * len(lijnen), -60, 60, 2)
             if not ok:
                 return
@@ -882,9 +884,11 @@ class MainWindow(QMainWindow):
         c = self.project.ijking if self.project else None
         n = len(self.canvas.ijklijnen)
         if c is None:
-            self.ijk_status.setText("Geen snelheid: teken twee onderbroken ijklijnen." if n == 0 else
+            self.ijk_status.setText("Geen snelheid: teken twee onderbroken ijklijnen, of één onderbroken lijn en de "
+                                    "kantstrepen aan weerszijden." if n == 0 else
                                     f"{n} ijklijn(en) getekend. Nodig: twee onderbroken lijnen langs de weg (de tweede "
-                                    f"mag op de andere rijbaan liggen).")
+                                    f"mag op de andere rijbaan liggen), of één onderbroken lijn met aan weerszijden een "
+                                    f"doorgetrokken lijn.")
             return
         self.ijk_status.setText(
             f"<span style='color:#1a7f37'>Snelheid wordt gemeten</span> op {c.y_max - c.y_min:.0f} m weg "
@@ -899,7 +903,9 @@ class MainWindow(QMainWindow):
     def update_hint(self):
         if self.ijk_btn.isChecked():
             t = ("<b>IJklijn:</b> sleep precies over een onderbroken streep, van dichtbij tot zo ver mogelijk in "
-                 "beeld. Teken daarna een tweede lijn over de streep ernaast (mag op de andere rijbaan).")
+                 "beeld. Teken daarna een tweede lijn over de streep ernaast (mag op de andere rijbaan). Is er maar "
+                 "één onderbroken streep (tweestrooksweg), teken dan ook de kantstrepen aan beide kanten als "
+                 "doorgetrokken lijn. Een groothoeklens (kromme lijnen) wordt zelf herkend.")
         elif self.junction.isChecked():
             t = ("<b>Kruispunt:</b> teken op élke arm één lijn dwars over alle rijstroken, een stukje van het "
                  "midden af. Laat de lijnen van naast elkaar liggende armen op elkaar aansluiten, zodat er geen "
