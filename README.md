@@ -97,6 +97,25 @@ meting, de handtellingen, de werkwijze en waar het nog niet goed genoeg is staan
 Voertuigen die net langs het einde van een tellijn rijden staan in het controlescherm onder "Langs het einde van een
 tellijn". Ze tellen niet mee tot je ze bevestigt.
 
+### Afslagbewegingen op een kruispunt of rotonde
+
+Op een gewoon kruispunt (camera 28, twee stukken) klopte elke beweging: 107 van 107 en 121 van 121. Op een rotonde
+met een middeneiland verdwijnen auto's achter het eiland en breekt het spoor. De tool telt zo'n rit dan als twee
+halve ritten of schat de herkomst of bestemming, en markeert dat. Daarom is de werkwijze op een rotonde:
+
+1. Verwerk de video en open het controlescherm. Loop daar alle bewegingen na met de reden "herkomst geschat",
+   "bestemming geschat", "spoor onderbroken" of "gekeerd op het kruispunt": bevestig, verbeter of verwijder ze.
+2. Overdag is dat 15 tot 25% van de bewegingen. In zes metingen overdag op ongebruikte stukken (rotonde Best) werd
+   geen voertuig gemist en waren de ongemarkeerde bewegingen juist; zonder nakijken telde de tool 6 tot 20% te veel.
+3. In de schemer of het donker (koplampen aan) is de afslagtelling op een rotonde niet betrouwbaar. Op een
+   ongebruikt stuk van 5 minuten om 08:00 in november kreeg 41 van de 45 motorvoertuigen de juiste beweging (91%),
+   werd 1 voertuig gemist, kregen er 3 een verkeerde beweging (waarvan 1 zonder markering) en werden er 8 te veel
+   geteld; 37 van de 60 bewegingen waren gemarkeerd. Kijk zulke opnamen helemaal na, of tel de rotonde bij daglicht.
+4. De tellingen per arm (hoeveel erin en eruit) zijn ook in de schemer wel bruikbaar: op de zuid- en oostarm had
+   elke passage een telling.
+
+De metingen staan in `tools/meten/kruispunt/`.
+
 ## Techniek en licenties
 
 - Detectie: YOLOX (Apache 2.0) via ONNX Runtime.

@@ -298,3 +298,43 @@ de bus telt als twee halve ritten. De 30 ongemarkeerde motorvoertuigen zijn alle
 Gemist: nooit aangetoond. Ongemarkeerd is juist. Te veel: was 5 tot 20% per stuk, in de zesde meting 6% (2 op 33).
 De eis van 98% juiste beweging en hooguit 2% te veel is dus nog niet gehaald; wat rest zijn voertuigen die lang
 stilstaan in een file op de rotonde en waarvan het spoor in stukken breekt.
+
+
+### Geprobeerd na de zesde meting, zonder winst (23 en 24 december)
+
+- Hogere invoerresolutie (960, 1280) voor YOLOX-S, -M en -X: meer losse kaders, meer passages zonder afslagtelling.
+- Zwaarder model op 640 (YOLOX-X): ziet het middeneiland bijna niet meer als voertuig (1,5% van de beelden tegen
+  39%), maar verliest grote voertuigen aan de beeldrand eerder: camera 28 105 in plaats van 107.
+- YOLOX-S bijtrainen met YOLOX-X als voorbeeld op 25.196 beelden van 540 camera's (drie runs): de gewone tellijn
+  mist dan meer (28 tot 38 van 3.390 tegen 19) en het eilandgedrag wordt niet overgenomen.
+- Stilstaand spoor niet laten overspringen op een passerend voertuig: geen effect.
+
+Er is dus geen route naar volautomatisch 98% op deze rotonde aangetoond. Gekozen (24 december): opleveren met
+nakijken van de gemarkeerde bewegingen; de werkwijze staat in de README in de hoofdmap.
+
+### Zevende blinde meting: rbo (26 november 08:00 tot 08:05, schemer)
+
+Laatste ongebruikte stuk (eerste helft van rb_l). Schemer, koplampen aan, lichtvlekken op nat wegdek, file op de
+W-afrit. De tool telde 60 bewegingen, 37 gemarkeerd. Waarheid bepaald met tijd-plakken per armlijn (`kslit.py`) en
+de drukke stukken beeld voor beeld; dit is geen volledig onafhankelijke handtelling.
+
+| | aantal |
+|---|---|
+| echte motorvoertuigen (na te gaan) | 45 |
+| juiste beweging | 41 van 45 (91,1%) |
+| gemist | 1 |
+| verkeerde beweging | 3 |
+| te veel | 8 |
+| niet meegeteld in de beoordeling | 8: 2 auto's die bij het begin al op de rotonde reden, 3 tweewielers, 3 voetgangers |
+
+- Gemist: een donkere auto komt rond beeld 960 uit W, rijdt om het eiland en verlaat de rotonde weer over W
+  (beeld 1174). Het spoor dat hem draagt begon als vast kader op het eiland; hij krijgt geen eigen beweging.
+- Verkeerd: W (4127) terug naar W telt als W → Z, aan elkaar geknoopt met een latere auto (gemarkeerd "gekeerd");
+  O (4779) → Z telt als O → W (gemarkeerd); W (7340) → Z telt als O → Z en is niet gemarkeerd.
+- Te veel: acht halve ritten naar W met geschatte herkomst, alle gemarkeerd.
+- Van de 23 ongemarkeerde bewegingen zijn er 22 juist.
+- Z en O: elke passage in de tijd-plak heeft een telling. W: twee afritpassages (1010 en rond 5710) dragen geen
+  eigen merkteken omdat de rit aan een andere afritpassage is gekoppeld.
+
+Conclusie: wat overdag gold (niets gemist, ongemarkeerd is juist) geldt in de schemer niet. Rotondes in schemer
+of donker helemaal nakijken.
