@@ -569,6 +569,71 @@ def test_framereader_geeft_dezelfde_beelden_in_volgorde():
     assert not reader.thread.is_alive() and cap.released
 
 
+def test_rekendraad_geeft_dezelfde_stappen_in_volgorde():
+    """Het model rekent in een eigen draad vooruit; de hoofddraad moet elk beeld in volgorde krijgen, met het
+    klaargezette beeld overdag en met de overgeslagen beelden in het donker."""
+    from types import SimpleNamespace
+    from verkeerstelling.detector import letterbox
+    from verkeerstelling.pipeline import Analyser, FrameReader, auto_stride
+
+    class Cap:
+        def __init__(self, level):
+            self.i, self.level = 0, level
+
+        def read(self):
+            self.i += 1
+            return (True, np.full((90, 160, 3), self.level, np.uint8)) if self.i <= 30 else (False, None)
+
+        def release(self):
+            pass
+
+    class Det:
+        def detect(self, frame):
+            return int(frame[0, 0, 0])
+
+    def run(level):
+        s = SimpleNamespace(model="yolox_s", junction=False, frame_stride=0, line_zoom=False)
+        reader = FrameReader(Cap(level), prepare=letterbox)
+        a = Analyser(reader, 25, 1, 30.0, s, [], Det(), None, "yolox_s")
+        items = []
+        while not items or items[-1][0] not in ("einde", "fout"):
+            items.append(a.get())
+        a.release(), reader.release()
+        return items
+
+    day = run(200)
+    assert [i[1] for i in day[:-1]] == list(range(25)) and day[-1] == ("einde", 25)
+    assert all(i[0] == "beeld" and i[3] == 200 and i[4] is False for i in day[:-1])
+    night = run(10)
+    step = auto_stride(30.0, True)
+    assert step > 1 and [i[1] for i in night[:-1]] == list(range(25))
+    assert [i[0] for i in night[:-1]] == ["beeld" if k % step == 0 else "donker" for k in range(25)]
+    assert night[0][4] is True and night[0][6] == step
+
+
+def test_fout_in_rekendraad_komt_bij_de_hoofddraad():
+    from types import SimpleNamespace
+    from verkeerstelling.pipeline import Analyser, FrameReader
+
+    class Cap:
+        def read(self):
+            return True, np.zeros((90, 160, 3), np.uint8)
+
+        def release(self):
+            pass
+
+    class Det:
+        def detect(self, frame):
+            raise RuntimeError("stuk")
+
+    s = SimpleNamespace(model="yolox_s", junction=False, frame_stride=1, line_zoom=False)
+    reader = FrameReader(Cap())
+    a = Analyser(reader, 10, 1, 30.0, s, [], Det(), None, "yolox_s")
+    kind, exc = a.get()
+    a.release(), reader.release()
+    assert kind == "fout" and isinstance(exc, RuntimeError)
+
+
 def test_static_box_is_learned_and_cut_out_of_a_track():
     """Een zwak kader dat minutenlang op dezelfde plek terugkomt (middeneiland) is geen voertuig: een spoor dat
     erop blijft hangen wordt daar geknipt. Een voertuig dat er alleen langs rijdt, wordt niet geraakt."""

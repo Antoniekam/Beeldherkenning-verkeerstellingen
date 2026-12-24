@@ -49,9 +49,42 @@ opnieuw afgespeeld) kost de rest nu 1,8 ms per beeld op 720p en ongeveer 5 ms op
 de video de grens. Met een model dat op de videokaart 4 tot 6 ms per beeld rekent, komt de verwerking daarmee op
 papier op 100 tot 125 beelden per seconde, dat is vier tot vijf keer zo snel als afspelen.
 
+## Gemeten op de videokaart (RTX 3090 Ti, 23 en 24 december 2026)
+
+Pc met RTX 3090 Ti en Ryzen 9 7900X, vanuit de broncode met DirectML. De snelheidstest gaf op 1080p: uitpakken
+2,6 ms, YOLOX-S 6,7 tot 7,0 ms per beeld (waarvan het model 4,4 ms), YOLOX-M 9,6 tot 9,9 ms, het kleine beeldmodel
+6,7 ms per uitsnede en klein en groot samen 19,9 ms.
+
+Twee video's zijn daarna helemaal verwerkt:
+
+| Video | Lengte | Verwerkt in | Tempo |
+|---|---|---|---|
+| 1920 x 1080, 38 beelden per seconde | 10:56 | 4:19 | 2,5 keer afspelen |
+| 1280 x 720, 30 beelden per seconde | 24:56 | 6:56 | 3,6 keer afspelen |
+
+Het doel (vier keer afspelen) werd dus niet gehaald, terwijl de videokaart maar voor 37 tot 39% bezet was. De rem
+zat in het werk rond het model: klaarzetten, model, volgen en tellen gebeurden na elkaar in één draad, zodat de
+videokaart stilstond terwijl de processor het vorige beeld afwerkte.
+
+## Model, klaarzetten en tellen tegelijk (24 december 2026)
+
+De verwerking loopt nu in drie draden die elkaar de beelden in volgorde doorgeven:
+
+1. de leesdraad pakt de video uit en zet elk beeld alvast klaar voor het model (`FrameReader` met `letterbox`);
+2. de rekendraad bepaalt dag of nacht, kiest het model en laat het rekenen (`pipeline.Analyser`);
+3. de hoofddraad volgt, telt en bewaart uitsnedes.
+
+Elke stap doet precies wat hij deed, in dezelfde volgorde; alleen wacht de videokaart niet meer op de rest. Het
+tempo wordt daarmee bepaald door de langzaamste van de drie stappen in plaats van door de som.
+
+Controle: een dagstuk (A15, 900 beelden) en een nachtstuk (camera 26, 900 beelden, met wisselen van model en de
+lichtteller) zijn met de oude en de nieuwe code verwerkt. Alle tellingen met al hun velden en alle bewaarde
+snapshots en uitsnedes (288 en 22 bestanden) zijn exact gelijk.
+
+De snelheidstest verwerkt met een video nu ook het begin echt (hooguit 30 seconden) en meldt het werkelijke tempo;
+de schatting uit losse metingen bleek te gunstig.
+
 ## Nog niet gemeten
 
-De videokaart zelf. De rekenomgeving heeft er geen. De eerste stap is daarom de snelheidstest op een pc met
-videokaart (RTX 3090 Ti) draaien. Pas met die uitkomst is te zeggen of het kwartier gehaald wordt, en of er meer
-nodig is (bijvoorbeeld beelden zonder beweging overslaan; dat verandert de telling mogelijk wel en moet dan eerst
-tegen de handtellingen gemeten worden).
+Het tempo van de drie draden op de videokaart. De rekenomgeving heeft geen videokaart; daar bepaalt het model
+alles en is de winst klein.
