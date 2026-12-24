@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import klok
+from . import klok, telkeuze
 from .categories import modern
 from .counting import CountLine, Event
 from .snelheid import Ijking
@@ -55,6 +55,7 @@ class Project:
     fps: float = 25.0
     events: list[Event] = field(default_factory=list)
     processed: bool = False
+    telkeuze: telkeuze.Telkeuze = field(default_factory=telkeuze.Telkeuze)   # wat telt mee (strook, route, soort, vlak)
     ijking: Ijking | None = None   # snelheidsijking op wegmarkering; None = geen snelheid meten
     tijd_fps: float | None = None  # echte beelden per seconde volgens de cameraklok (None = niet gemeten)
     tijd_uitleg: str = ""
@@ -90,6 +91,7 @@ class Project:
             "settings": self.settings.__dict__,
             "lines": [{"name": l.name, "p1": list(l.p1), "p2": list(l.p2)} for l in self.lines],
             "events": [e.to_dict() for e in self.events],
+            "telkeuze": self.telkeuze.to_dict(),
             "ijking": self.ijking.to_dict() if self.ijking else None,
             "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg, "lastig": list(self.lastig) if self.lastig else None,
         }
@@ -108,6 +110,7 @@ class Project:
             p.settings = Settings(**d.get("settings", {}))
             p.lines = [CountLine(l["name"], tuple(l["p1"]), tuple(l["p2"])) for l in d.get("lines", [])]
             p.events = [Event(**e) for e in d.get("events", [])]
+            p.telkeuze = telkeuze.Telkeuze.from_dict(d.get("telkeuze"))
             p.ijking = Ijking.from_dict(d["ijking"]) if d.get("ijking") else None
             p.tijd_fps, p.tijd_uitleg = d.get("tijd_fps"), d.get("tijd_uitleg", "")
             p.lastig = tuple(d["lastig"]) if d.get("lastig") else None

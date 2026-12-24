@@ -11,11 +11,11 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import nachtlicht, snelheid, vangnet
+from . import nachtlicht, snelheid, telkeuze, telvlak, vangnet
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
-from .categories import COCO_VEHICLES
+from .categories import COCO_CAR, COCO_VEHICLES
 from .detector import Detector, letterbox, line_windows
 from .project import Project
 from .tracker import Tracker
@@ -270,7 +270,7 @@ def categorize(project: Project, classifier, on_progress=None):
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
         e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT, vangnet.NET_HINT,
-                                                   WAY_HINT) or r.startswith("reed langs")]
+                                                   WAY_HINT, telvlak.HIDDEN_HINT) or r.startswith("reed langs")]
         if e.confidence < thr:
             e.reasons.append(f"lage zekerheid, mogelijk ook {FINE[order[1]]}")
         elif name in (MOTOR, BROMFIETS) and p[FINE.index(BROMFIETS if name == MOTOR else MOTOR)] > 0.1:
@@ -419,6 +419,46 @@ def model_for(project: Project) -> str:
 WAY_HINT = "rijrichting onzeker"
 
 
+def hidden_events(project: Project, vlak, loose: dict, counter: Counter, fps: float) -> list[Event]:
+    """Tellingen voor voertuigen die precies op de tellijn achter een ander voertuig schuilgingen (zie telvlak.py).
+    `loose`: spoor -> (kwaliteit, uitsnede, extra uitsnedes, klasse, zekerheid, stemmen) van de ongetelde sporen."""
+    found = vlak.find(project.events)
+    if not found:
+        return []
+    cap = cv2.VideoCapture(project.video)
+    events = []
+    for n, p in enumerate(found, 1):
+        line = project.lines[p.line]
+        a, b = vlak.tracks[p.first], vlak.tracks[p.second]
+        box = [round(float(v), 1) for v in b[p.f1]]       # het eerste beeld waarop het voertuig weer te zien is
+        cap.set(cv2.CAP_PROP_POS_FRAMES, p.f1)
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        name = f"snapshots/verborgen{n:06d}_{p.f1}.jpg"
+        save_snapshot(frame, box, project.folder / name)
+        parts = sorted((loose[i] for i in (p.first, p.second) if i in loose), key=lambda r: -r[0])
+        _, crop, crops_extra, cls, conf, _ = parts[0] if parts else (0, "", [], COCO_CAR, 0.5, {})
+        votes: dict = {}
+        for r in parts:
+            for k, v in r[5].items():
+                votes[k] = round(votes.get(k, 0) + v, 2)
+        ev = Event(
+            id=0, track_id=p.second, frame=p.frame, time_s=p.frame / fps,
+            stream=f"{line.name} ({'heen' if p.way > 0 else 'terug'})", category_auto=counter.class_map.get(cls, PERSONENAUTO),
+            category=counter.class_map.get(cls, PERSONENAUTO), confidence=round(conf, 3), doubt=True,
+            reasons=[telvlak.HIDDEN_HINT], box=[round(v, 1) for v in p.box], snapshot=name, crop=crop, crops_extra=crops_extra,
+            frame_start=next(iter(a)), frame_end=next(reversed(b)), votes=votes, plek={line.name: round(p.place, 4)})
+        if project.ijking is not None:
+            history = [(f, t[f], 1.0, cls) for t in (a, b) for f in t]
+            m = snelheid.meet(history, project.ijking, project.time_fps, ev.frame_start, ev.frame_end)
+            if m is not None:
+                ev.kmh, ev.kmh_marge = m.kmh, m.marge
+        events.append(ev)
+    cap.release()
+    return events
+
+
 def net_events(project: Project, net, fps: float) -> tuple[list[Event], list[Event]]:
     """Tellingen voor voertuigen die overdag over de tellijn bewogen zonder dat het model ze herkende (zie
     vangnet.py). Geeft (nieuwe tellingen, tellingen die vervallen omdat ze een stuk van zo'n voertuig waren)."""
@@ -562,6 +602,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     bucket = max(1, int(round(fps)))
 
     turns = counter.turns is not None       # kruispunt: tellingen komen pas als de hele rit bekend is
+    vlak = telvlak.Telvlak(project.lines, fps)    # voertuigen die op de tellijn achter een ander schuilgaan
+    loose: dict[int, tuple] = {}            # ongetelde sporen bij de lijn, met hun uitsnede
     kept: dict[int, tuple] = {}             # kruispunt: spoor -> (kwaliteit, beeld, bestand) van de scherpste uitsnede
 
     def attach(ev, n, crops):
@@ -585,7 +627,17 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                 cv2.imwrite(str(project.folder / name), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
                 kept[track.id] = (q, f, name, save_extra(project.folder, name, own))
             return
-        for n, ev in enumerate(counter.finish(track, fps)):
+        finished_events = counter.finish(track, fps)
+        if not counter.dark:
+            # Ongetelde stukken spoor bij de lijn kunnen samen één verborgen voertuig zijn; getelde sporen dekken af.
+            vlak.add(track)
+            if crops and not finished_events and track.hits >= telvlak.MIN_HITS and vlak.near(track):
+                own = sorted(crops.values(), key=lambda c: -c[0])
+                name = f"crops/v{track.id:06d}_0.jpg"
+                cv2.imwrite(str(project.folder / name), own[0][2], [cv2.IMWRITE_JPEG_QUALITY, 92])
+                cls, conf, _, _, votes = counter._classify(track)
+                loose[track.id] = (own[0][0], name, save_extra(project.folder, name, own), cls, conf, votes)
+        for n, ev in enumerate(finished_events):
             ev.snapshot = pending.pop((track.id, ev.frame), "")
             if project.ijking is not None:
                 m = snelheid.meet(track.history, project.ijking, tfps, ev.frame_start, ev.frame_end)
@@ -694,6 +746,13 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     if turns:
         settle(idx, final=True)
     project.events = [e for e in project.events if e.id not in counter.dropped]
+    if not turns:
+        project.events += hidden_events(project, vlak, loose, counter, fps)
+        used = {x for e in project.events for x in [e.crop, *e.crops_extra]}
+        for _, crop, extra, *_ in loose.values():
+            for f in (crop, *extra):
+                if f not in used:
+                    (project.folder / f).unlink(missing_ok=True)
     if light is not None:
         project.events += light_events(project, light, fps)
     if net is not None:
@@ -713,6 +772,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             e.time_s = e.frame / project.tijd_fps
     if classifier is not None:
         categorize(project, classifier, on_progress)
+    telkeuze.toepassen(project)       # pas hier: strook, route en klasse staan nu vast
     project.processed = True
     project.save()
     speed = idx / max(1e-6, time.time() - t0)

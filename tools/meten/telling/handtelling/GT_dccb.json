@@ -1,6 +1,6 @@
 {
 "frag": "dccb",
-"note": "Controlestuk A15 (250-420 s), niet in training. Basis = telling elk beeld; alle samenvoegingen, twijfelparen en dichte paren nagekeken. Eruit: achterkant vrachtwagen, 2e spoor op SUV, 2e spoor op witte auto. Erbij: bestelbus die ten onrechte was samengevoegd. 23 dec 2026: A beeld 922 geschrapt. Dat was geen voertuig maar de schildering op de zijkant van een oplegger (model zag er een persoon in; op losse beelden nagekeken: bestelbus 918, vrachtwagen 930, auto 958).",
+"note": "Controlestuk A15 (250-420 s), niet in training. Basis = telling elk beeld; alle samenvoegingen, twijfelparen en dichte paren nagekeken. Eruit: achterkant vrachtwagen, 2e spoor op SUV, 2e spoor op witte auto. Erbij: bestelbus die ten onrechte was samengevoegd. 23 dec 2026: A beeld 922 geschrapt. Dat was geen voertuig maar de schildering op de zijkant van een oplegger (model zag er een persoon in; op losse beelden nagekeken: bestelbus 918, vrachtwagen 930, auto 958). 23 december 2026: 4 voertuig(en) toegevoegd dat op de tellijn achter een ander schuilging, gevonden met het telvlak en op beeld nagekeken.",
 "vehicles": [
 {
 "line": "A",
@@ -3546,6 +3546,42 @@
 "xy": [
 1592.8,
 494.6
+],
+"dir": "heen"
+},
+{
+"line": "B",
+"frame": 131,
+"xy": [
+1601.0,
+508.3
+],
+"dir": "heen"
+},
+{
+"line": "B",
+"frame": 2332,
+"xy": [
+1643.0,
+578.4
+],
+"dir": "heen"
+},
+{
+"line": "A",
+"frame": 3443,
+"xy": [
+717.7,
+650.0
+],
+"dir": "terug"
+},
+{
+"line": "B",
+"frame": 4371,
+"xy": [
+1617.9,
+536.4
 ],
 "dir": "heen"
 }

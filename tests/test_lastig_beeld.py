@@ -208,3 +208,16 @@ def test_gewoon_beeld_blijft_op_het_snelle_model(tmp_path):
 def test_te_weinig_voertuigen_zegt_niets():
     from verkeerstelling import pipeline
     assert not pipeline.is_hard(5, 5) and pipeline.is_hard(4, 20) and not pipeline.is_hard(2, 20)
+
+
+def test_berijder_hoort_bij_zijn_fiets():
+    """Een los gevolgde berijder ligt zijn hele leven in het kader van de fiets; een voetganger ernaast niet."""
+    from verkeerstelling.counting import Counter
+    teller = Counter([])
+    fiets = {f: (100 + f, 40, 140 + f, 100) for f in range(40)}
+    berijder = {f: (104 + f, 38, 136 + f, 80) for f in range(5, 35)}
+    ernaast = {f: (125 + f, 40, 160 + f, 95) for f in range(5, 35)}
+    kruist = {f: (60 + 3 * f, 45, 90 + 3 * f, 90) for f in range(5, 35)}       # loopt achter de fiets langs
+    kort = {f: b for f, b in berijder.items() if f < 12}
+    assert teller._rider(berijder, fiets)
+    assert not teller._rider(ernaast, fiets) and not teller._rider(kruist, fiets) and not teller._rider(kort, fiets)

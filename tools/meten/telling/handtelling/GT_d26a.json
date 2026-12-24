@@ -1,6 +1,6 @@
 {
  "frag": "d26a",
- "note": "Camera 26 overdag (zwart-wit, 720p). Basis: telling op elk beeld; samenvoegingen en 11 twijfelparen met het oog nagekeken. 23 dec 2026: N beeld 621 geschrapt: dat was de bestuurder van de lijnbus van beeld 610 (als 'persoon' geteld), geen tweede voertuig.",
+ "note": "Camera 26 overdag (zwart-wit, 720p). Basis: telling op elk beeld; samenvoegingen en 11 twijfelparen met het oog nagekeken. 23 dec 2026: N beeld 621 geschrapt: dat was de bestuurder van de lijnbus van beeld 610 (als 'persoon' geteld), geen tweede voertuig. 23 december 2026: 1 voertuig(en) toegevoegd dat op de tellijn achter een ander schuilging, gevonden met het telvlak en op beeld nagekeken.",
  "vehicles": [
   {
    "line": "N",
@@ -1403,6 +1403,15 @@
    "xy": [
     984.8,
     435.3
+   ],
+   "dir": "heen"
+  },
+  {
+   "line": "V",
+   "frame": 2865,
+   "xy": [
+    983.1,
+    420.0
    ],
    "dir": "heen"
   }

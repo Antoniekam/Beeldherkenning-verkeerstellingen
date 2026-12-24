@@ -56,13 +56,17 @@ def export_excel(project: Project, path: str | Path) -> Path:
     ws["A1"].font = Font(bold=True, size=14)
     ws["A2"], ws["B2"] = "Video", Path(project.video).name
     ws["A3"], ws["B3"] = "Start opname", project.start_dt().strftime("%d-%m-%Y %H:%M:%S") if project.start else "onbekend"
-    todo = sum(1 for e in valid if e.doubt and e.status == "auto")
+    todo = sum(1 for e in valid if e.open_twijfel)
     ws["A4"], ws["B4"] = "Twijfelgevallen nog te controleren", todo
     ws["A5"], ws["B5"] = "Handmatig gecorrigeerd", sum(1 for e in events if e.status in ("gecorrigeerd", "verwijderd"))
     ws["D2"], ws["E2"] = "Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"
     c = project.ijking
     ws["D3"], ws["E3"] = "Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
                                              f"±{c.rel_fout * 196:.1f}% (95%)".replace(".", ",")) if c else "geen (snelheid niet gemeten)"
+    keuze = project.telkeuze.omschrijving()
+    if keuze:
+        ws["A6"], ws["B6"] = "Telkeuze", "; ".join(keuze) + f". Daardoor niet meegeteld: {sum(1 for e in events if e.buiten)}"
+        ws["A6"].font = ws["B6"].font = Font(bold=True, color="C00000")
     _header(ws, 7, ["Stroom"] + CATEGORIES + ["Totaal"])
     tally = Tally((e.stream, e.category) for e in valid)
     streams = sorted({e.stream for e in valid})
@@ -99,6 +103,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
     wi.freeze_panes = "C2"
 
     _turn_sheets(wb, project, valid)
+    _lane_sheet(wb, project, valid)
     if any(e.kmh is not None for e in valid):
         _speed_sheet(wb, project, valid)
 
@@ -107,14 +112,15 @@ def export_excel(project: Project, path: str | Path) -> Path:
                     "Zekerheid", "Twijfel", "Reden", "Status", "Snapshot", "Snelheid (km/h)", "Marge ± (km/h)"])
     for r, e in enumerate(events, 2):
         row = [e.id, project.clock(e), round(e.time_s, 1), e.stream, e.category, e.category_auto,
-               e.confidence, "ja" if e.doubt else "", "; ".join(e.reasons), e.status, e.snapshot, e.kmh, e.kmh_marge]
+               e.confidence, "ja" if e.doubt else "", "; ".join(e.reasons),
+               f"niet meegeteld: {e.buiten}" if e.buiten else e.status, e.snapshot, e.kmh, e.kmh_marge]
         for c, v in enumerate(row, 1):
             wt.cell(row=r, column=c, value=v)
         if e.snapshot:
             cell = wt.cell(row=r, column=11)
             cell.hyperlink = e.snapshot.replace("\\", "/")
             cell.font = Font(color="0563C1", underline="single")
-        fill = GONE if not e.counted else DOUBT if (e.doubt and e.status == "auto") else None
+        fill = GONE if not e.counted else DOUBT if e.open_twijfel else None
         if fill:
             for c in range(1, 14):
                 wt.cell(row=r, column=c).fill = fill
@@ -227,6 +233,34 @@ def _turn_sheets(wb, project: Project, valid):
     wi.auto_filter.ref = f"A1:{get_column_letter(len(CATEGORIES) + 4)}{max(1, len(keys) + 1)}"
 
 
+def _lane_sheet(wb, project: Project, valid):
+    """Per tellijn met stroken: het aantal voertuigen per strook en richting, per categorie."""
+    lijnen = [(l.name, project.telkeuze.stroken[l.name]) for l in project.lines
+              if l.name in project.telkeuze.stroken and project.telkeuze.stroken[l.name].grenzen]
+    if not lijnen:
+        return
+    ws = wb.create_sheet("Per strook")
+    _header(ws, 1, ["Tellijn", "Strook", "Stroom"] + CATEGORIES + ["Totaal", "Waarvan strook onzeker"])
+    n = len(CATEGORIES)
+    r = 2
+    for naam, stroken in lijnen:
+        evs = [e for e in valid if naam in e.stroken]
+        for nr in range(1, stroken.aantal + 1):
+            own = [e for e in evs if e.stroken[naam] == nr]
+            for st in sorted({e.stream for e in own}) or [""]:
+                rij = [e for e in own if e.stream == st]
+                tally = Tally(e.category for e in rij)
+                waarden = [naam, nr, st or ("telt niet mee" if nr in stroken.uit else "geen voertuigen")]
+                waarden += [tally[k] for k in CATEGORIES]
+                waarden += [f"=SUM(D{r}:{get_column_letter(n + 3)}{r})", sum(e.strook_onzeker for e in rij)]
+                for c, v in enumerate(waarden, 1):
+                    ws.cell(row=r, column=c, value=v)
+                r += 1
+    _widths(ws, [16, 8, 26] + [14] * (n + 2))
+    ws.row_dimensions[1].height = 48
+    ws.freeze_panes = "D2"
+
+
 SPEED_BINS = list(range(0, 160, 10))
 
 
@@ -274,6 +308,7 @@ RAW_COLUMNS = [
     "dag_nacht", "gezien_door", "model",
     "track_id", "beeld_eerste", "beeld_laatste", "kader_x1", "kader_y1", "kader_x2", "kader_y2",
     "snapshot", "uitsnede",
+    "strook", "strook_onzeker", "buiten_telkeuze",
 ]
 RAW_WIDTHS = {"video": 28, "tijdstip": 19, "datum": 11, "interval": 17, "stroom": 24, "klasse": 22,
               "klasse_automatisch": 22, "groep": 20, "rdw": 24, "ndw_lengteklasse": 32, "driedeling": 16,
@@ -318,6 +353,8 @@ def raw_rows(project: Project) -> list[list]:
             "nacht" if e.dark else "dag", "lampen" if lamps else "model", e.model,
             e.track_id, e.frame_start, e.frame_end, *box[:4],
             e.snapshot.replace("\\", "/"), e.crop.replace("\\", "/"),
+            ", ".join(str(n) if len(e.stroken) == 1 else f"{k}: {n}" for k, n in e.stroken.items()),
+            "ja" if e.strook_onzeker else "nee", e.buiten,
         ])
     return rows
 
