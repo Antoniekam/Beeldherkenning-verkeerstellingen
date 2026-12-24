@@ -247,14 +247,22 @@ def categorize(project: Project, classifier, on_progress=None):
     if fine is not None:
         # Stemmen: de kansen van de beeldlaag middelen over de uitsnedes van hetzelfde voertuig. Eén onscherp of
         # ongelukkig moment geeft dan niet de doorslag (gemeten, zie docs/klassen.md).
-        for i, e in enumerate(events):
-            extra = [cv2.imread(str(project.folder / x)) for x in e.crops_extra]
-            extra = [x for x in extra if x is not None]
-            if extra:
-                # Het grote model kijkt alleen naar de extra uitsnedes als het op een videokaart draait; op de
-                # processor zou dat per voertuig seconden kosten. De scherpste uitsnede krijgt het altijd.
-                _, fx = classifier.embed(extra, with_classes=True, groot=getattr(classifier, "groot_snel", False))
-                fine[i] = (fine[i] + fx.sum(0)) / (1 + len(extra))
+        # Het grote model kijkt alleen naar de extra uitsnedes als het op een videokaart draait; op de processor
+        # zou dat per voertuig seconden kosten. De scherpste uitsnede krijgt het altijd.
+        groot = getattr(classifier, "groot_snel", False)
+        for i in range(0, len(events), 4):
+            # De extra uitsnedes van enkele voertuigen samen in één keer door het model: scheelt tijd op een videokaart.
+            extras = [[x for x in (cv2.imread(str(project.folder / n)) for n in e.crops_extra) if x is not None]
+                      for e in events[i:i + 4]]
+            flat = [x for ex in extras for x in ex]
+            if not flat:
+                continue
+            _, fx = classifier.embed(flat, with_classes=True, groot=groot)
+            at = 0
+            for j, ex in enumerate(extras):
+                if ex:
+                    fine[i + j] = (fine[i + j] + fx[at:at + len(ex)].sum(0)) / (1 + len(ex))
+                    at += len(ex)
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude, fine=fine)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):

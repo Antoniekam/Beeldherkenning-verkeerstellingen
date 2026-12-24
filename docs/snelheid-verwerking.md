@@ -84,7 +84,32 @@ snapshots en uitsnedes (288 en 22 bestanden) zijn exact gelijk.
 De snelheidstest verwerkt met een video nu ook het begin echt (hooguit 30 seconden) en meldt het werkelijke tempo;
 de schatting uit losse metingen bleek te gunstig.
 
+Gemeten op de pc met RTX 3090 Ti (24 december, dezelfde twee video's, elk één keer):
+
+| Video | Eerst | Drie draden | Alleen het tellen |
+|---|---|---|---|
+| 1080p, 38 beelden per seconde | 2,5 keer afspelen | 3,0 keer | 108 naar 130 beelden per seconde |
+| 720p, 30 beelden per seconde | 3,6 keer afspelen | 3,8 keer | 129 naar 141 beelden per seconde |
+
+Alle vastgelegde passages (83 en 526) waren identiek, ook tijdstip, categorie en twijfel. De videokaart bleef rond
+40% bezet. Het tellen zelf gaat op een video van 30 beelden per seconde daarmee 4,3 tot 4,7 keer zo snel als
+afspelen; wat het totaal onder de vier keer houdt is het voorwerk en vooral de categorie (62 van de 390 seconden
+bij 504 voertuigen).
+
+## Geprobeerd en afgevallen: twee exemplaren van het model naast elkaar
+
+Twee of drie exemplaren van het detectiemodel tegelijk laten rekenen op de videokaart werkt niet met DirectML: de
+verwerking stopte na ruim 20 seconden met een fout van de videokaart ("80004005 Unspecified error"), bij drie
+exemplaren sloot Python hard af. Vaker van beurt wisselen tussen de draden (0,5 in plaats van 5 ms) maakte het met
+één exemplaar 6 tot 12% trager. Beide zijn teruggedraaid.
+
+## Categorie in grotere porties (24 december 2026)
+
+De extra uitsnedes gingen per voertuig apart door de beeldmodellen, dus in porties van hooguit vier. Nu gaan de
+extra uitsnedes van vier voertuigen samen, en op een videokaart krijgt het grote beeldmodel 16 uitsnedes per keer
+in plaats van 4. Controle in de rekenomgeving (A15, 68 voertuigen): categorie, zekerheid en twijfel van elk
+voertuig exact gelijk; de categorie kostte 67 in plaats van 103 seconden.
+
 ## Nog niet gemeten
 
-Het tempo van de drie draden op de videokaart. De rekenomgeving heeft geen videokaart; daar bepaalt het model
-alles en is de winst klein.
+De categorie in grotere porties op de videokaart.
