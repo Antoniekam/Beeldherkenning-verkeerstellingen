@@ -338,3 +338,45 @@ de drukke stukken beeld voor beeld; dit is geen volledig onafhankelijke handtell
 
 Conclusie: wat overdag gold (niets gemist, ongemarkeerd is juist) geldt in de schemer niet. Rotondes in schemer
 of donker helemaal nakijken.
+
+### Herstel na de zevende meting (24 december, avond)
+
+Oorzaak van de gemiste auto op rbo: het spoor begon op het vaste kader van het middeneiland. Het eind van dat stuk
+schoof al mee met de auto waar het kader op oversprong, zodat begin en eind te ver uit elkaar lagen en het stuk
+niet werd afgeknipt. Daarna bleef het kader in de W-arm hangen en sprong het op de binnenkomende auto over; de
+regel "bleef in de straat hangen en schoof terug" gooide die binnenkomst weg.
+
+- `Junction._stays`: een spoor dat op een vast kader begon, of er met zwakke score op lag, wordt daar geknipt als
+  het ergens in dat stuk 0,6 s stillag (niet alleen begin tegen eind). Voor stukken midden in een spoor met hoge
+  score blijft de oude toets gelden: de ruimere toets kostte daar op rbh een echte auto (W → Z, beeld 2742).
+- Een binnenkomst na hangen in de straat telt wel als het spoor daarna tot voorbij het midden van het kruispunt
+  rijdt (`_round_trip`).
+
+Effect op 13 stukken (voor → na): rbo 60 → 61 (de gemiste auto telt nu als "W (terug)", gemarkeerd; W 4127 terug
+naar W is nu juist), rbn 38 (O → W wordt het juiste O → Z), rbh 64 → 62 en rbi 85 → 84 (drie dubbele kaders op één
+voertuig weg, op beeld nagekeken), rbj 77 → 76, rbe 75 → 76, rbm 51, rbk 36, rbd 78, rbg 167, rbf 144, camera 28
+107 en 121. Op rbo blijft het 41 van 45 juist, 3 verkeerd en 8 te veel; gemist 0.
+
+### Achtste blinde meting: rbp (26 november 08:05 tot 08:10)
+
+Het allerlaatste ongebruikte stuk (tweede helft van rb_l), gemeten na het herstel. Lichter dan rbo, schoolspits
+met veel fietsers. 90 bewegingen: 69 auto's, bussen en vrachtwagens, 21 tweewielers en voetgangers. Nagekeken met
+tijd-plakken per armlijn; niet elke auto is van begin tot eind gevolgd, dus dit is een telling per arm en per
+beweging, geen handtelling per voertuig.
+
+| beweging | op beeld | geteld |
+|---|---|---|
+| Z → W | 25 | 32 |
+| Z → O | 3 | 3 |
+| W → Z | 23 | 24 |
+| O → Z | 6 | 7 |
+| O → W | 2 | 3 |
+| samen | 59 | 69 |
+
+- Gemist: niet aangetoond. Elke autopassage in de tijd-plakken van W, Z en O hoort bij een telling.
+- Te veel: ongeveer 10 op 59 (17%), vooral halve ritten naar W met geschatte herkomst.
+- Verkeerd: minstens 1. Een bus uit Z naar W telt als O → W (samengevoegd met een auto die tegelijk uit O kwam) en
+  is niet gemarkeerd.
+
+Alle stukken van Best zijn nu gebruikt; een volgende blinde meting vraagt nieuwe beelden.
+

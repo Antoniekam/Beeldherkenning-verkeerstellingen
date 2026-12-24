@@ -107,10 +107,11 @@ halve ritten of schat de herkomst of bestemming, en markeert dat. Daarom is de w
    "bestemming geschat", "spoor onderbroken" of "gekeerd op het kruispunt": bevestig, verbeter of verwijder ze.
 2. Overdag is dat 15 tot 25% van de bewegingen. In zes metingen overdag op ongebruikte stukken (rotonde Best) werd
    geen voertuig gemist en waren de ongemarkeerde bewegingen juist; zonder nakijken telde de tool 6 tot 20% te veel.
-3. In de schemer of het donker (koplampen aan) is de afslagtelling op een rotonde niet betrouwbaar. Op een
-   ongebruikt stuk van 5 minuten om 08:00 in november kreeg 41 van de 45 motorvoertuigen de juiste beweging (91%),
-   werd 1 voertuig gemist, kregen er 3 een verkeerde beweging (waarvan 1 zonder markering) en werden er 8 te veel
-   geteld; 37 van de 60 bewegingen waren gemarkeerd. Kijk zulke opnamen helemaal na, of tel de rotonde bij daglicht.
+3. In de schemer of het donker (koplampen aan) is de afslagtelling op een rotonde niet betrouwbaar zonder alles
+   na te kijken. Op twee ongebruikte stukken van 5 minuten rond 08:00 in november werd na een herstel geen auto
+   meer gemist, maar telde de tool 15 tot 20% te veel en kregen enkele auto's een verkeerde beweging, waarvan een
+   paar zonder markering. Ruim de helft van de bewegingen was gemarkeerd. Kijk zulke opnamen helemaal na, of tel
+   de rotonde bij daglicht.
 4. De tellingen per arm (hoeveel erin en eruit) zijn ook in de schemer wel bruikbaar: op de zuid- en oostarm had
    elke passage een telling.
 
