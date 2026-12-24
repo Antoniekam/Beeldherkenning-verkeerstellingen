@@ -84,27 +84,7 @@ snapshots en uitsnedes (288 en 22 bestanden) zijn exact gelijk.
 De snelheidstest verwerkt met een video nu ook het begin echt (hooguit 30 seconden) en meldt het werkelijke tempo;
 de schatting uit losse metingen bleek te gunstig.
 
-Gemeten op de pc met RTX 3090 Ti (24 december, dezelfde twee video's, elk één keer):
-
-| Video | Eerst | Drie draden | Alleen het tellen |
-|---|---|---|---|
-| 1080p, 38 beelden per seconde | 2,5 keer afspelen | 3,0 keer | 108 naar 130 beelden per seconde |
-| 720p, 30 beelden per seconde | 3,6 keer afspelen | 3,8 keer | 129 naar 141 beelden per seconde |
-
-Alle vastgelegde passages (83 en 526) waren identiek, ook tijdstip, categorie en twijfel. De videokaart bleef rond
-40% bezet.
-
-## Twee exemplaren van het model naast elkaar
-
-Omdat de videokaart met één beeld tegelijk maar voor 40% bezet is, rekenen op een videokaart nu twee exemplaren
-van het model naast elkaar aan opeenvolgende beelden (`GPU_WORKERS`; de uitkomsten komen in volgorde terug). Op de
-processor blijft het één exemplaar, want dat gebruikt al alle kernen. Met de omgevingsvariabele
-`VERKEERSTELLING_REKENDRADEN` is het aantal te kiezen, om te meten. Daarnaast geven de draden elkaar tijdens het
-verwerken vaker de beurt (elke 0,5 ms in plaats van 5 ms), zodat het model niet wacht op het volgen en tellen.
-
-Controle in de rekenomgeving (zonder videokaart, met twee exemplaren afgedwongen): hetzelfde dag- en nachtstuk,
-alle tellingen en alle bewaarde beelden exact gelijk aan de oude code.
-
 ## Nog niet gemeten
 
-Het tempo met twee exemplaren op de videokaart.
+Het tempo van de drie draden op de videokaart. De rekenomgeving heeft geen videokaart; daar bepaalt het model
+alles en is de winst klein.
