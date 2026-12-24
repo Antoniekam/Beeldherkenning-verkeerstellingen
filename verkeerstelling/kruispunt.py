@@ -487,6 +487,10 @@ class Junction:
             ca, cb = _centre(h[i][1]), _centre(h[k][1])
             stays = h[k][0] - h[i][0] >= self.JUMP_S * self.fps \
                 and float(np.hypot(*(cb - ca))) < 0.3 * _size(h[i][1])
+            # Een spoor dat op de vaste plek begon, of er met zwakke score op lag, volgde daar geen voertuig: het
+            # eind van zo'n stuk schuift al mee met het voertuig waar het kader op overspringt.
+            if not stays and (i == 0 or float(np.mean([o[2] for o in h[i:k + 1]])) < Clutter.WEAK):
+                stays = self._stays(h[i:k + 1])
             if not stays:
                 on[i:k + 1] = False
             i = k + 1
@@ -507,6 +511,25 @@ class Junction:
             self._clean.clear()
         self._clean[track.id] = (key, parts)
         return parts
+
+    def _stays(self, run) -> bool:
+        """Lag het kader ergens in dit stuk minstens JUMP_S stil? Het eind van zo'n stuk schuift al mee met het
+        voertuig waar het kader op overspringt, dus begin en eind vergelijken is niet genoeg."""
+        need = self.JUMP_S * self.fps
+        if run[-1][0] - run[0][0] < need:
+            return False
+        frames = np.array([o[0] for o in run])
+        pts = np.array([_centre(o[1]) for o in run])
+        j = 0
+        for i in range(len(run)):
+            while j < len(run) and frames[j] - frames[i] < need:
+                j += 1
+            if j >= len(run):
+                break
+            reach = 0.3 * _size(run[i][1])
+            if float(np.max(np.hypot(*(pts[i:j + 1] - pts[i]).T))) < reach:
+                return True
+        return False
 
     def _split(self, history):
         """Knipt een spoor waar het kader na een tijd zonder waarneming ver weg weer opduikt. De volger heeft het
@@ -622,9 +645,11 @@ class Junction:
                         break
                     if len(g) == 1 and not self.inward(b[1], b[2]):
                         continue        # bleef op de lijn hangen en kruiste hem nog eens naar buiten: zelfde vertrek
-                    if len(g) == 1 and self.inward(b[1], b[2]):
+                    if len(g) == 1 and self.inward(b[1], b[2]) and not self._round_trip(ride.history[b[4]:]):
                         # Na het vertrek bleef het kader in de straat hangen (geparkeerde auto) en schoof later
                         # over dezelfde lijn terug, zonder daarna een andere arm te bereiken: geen nieuw voertuig.
+                        # Reed het daarna tot voorbij het midden van het kruispunt, dan is het kader in de straat
+                        # op een binnenkomend voertuig overgesprongen: dat is wel een nieuwe binnenkomst.
                         continue
                 kept.append(g)
             # Keren: over een arm het kruispunt op en seconden later over dezelfde arm er weer af, nadat het spoor

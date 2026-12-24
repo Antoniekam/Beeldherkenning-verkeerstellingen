@@ -594,3 +594,45 @@ def test_static_box_is_learned_and_cut_out_of_a_track():
     hist += [(f, [300.0 + 8 * (f - 80), 210.0, 420.0 + 8 * (f - 80), 270.0], 0.8, 2) for f in range(80, 110)]
     parts = j._off_clutter(SimpleNamespace(id=1, history=hist))
     assert [len(p) for p in parts] == [30, 30]
+
+
+def test_track_born_on_static_box_loses_that_start():
+    """Een spoor dat op het vaste kader begon en daarna met een auto meeging: het eind van het stuk op het eiland
+    schuift al mee, maar het begin hoort niet bij die auto."""
+    from types import SimpleNamespace
+    from verkeerstelling.kruispunt import Clutter, Junction
+    island = [400.0, 200.0, 600.0, 280.0]
+    j = Junction([CountLine("W", (50, 100), (50, 500)), CountLine("O", (900, 100), (900, 500))])
+    j.clutter = Clutter()
+    j.clutter._static, j.fps = np.array([island]), 25.0
+    hist = [(f, list(island), 0.15, 2) for f in range(60)]
+    hist += [(60 + k, [400.0 - 12 * k, 200.0, 600.0 - 12 * k, 280.0], 0.5, 2) for k in range(1, 6)]   # schuift mee
+    hist += [(66 + k, [330.0 - 10 * k, 205.0, 470.0 - 10 * k, 275.0], 0.8, 2) for k in range(25)]
+    parts = j._off_clutter(SimpleNamespace(id=1, history=hist))
+    assert len(parts) == 1 and parts[0][0][0] > 60
+
+    # Midden in een spoor, met hoge score: een rijdende auto die langs een geparkeerde auto schuift blijft heel.
+    hist = [(f, [100.0 + 6 * f, 200.0, 300.0 + 6 * f, 280.0], 0.8, 2) for f in range(100)]
+    assert len(j._off_clutter(SimpleNamespace(id=2, history=hist))) == 1
+
+
+def test_reentry_after_hanging_in_the_street_counts_when_it_drives_on():
+    """Een kader dat na een vertrek in de straat bleef hangen en later met een binnenkomende auto tot voorbij het
+    midden van het kruispunt meerijdt: die binnenkomst is een nieuw voertuig."""
+    from verkeerstelling.kruispunt import Junction, Ride
+    lines = [CountLine("W", (100, 100), (100, 500)), CountLine("O", (900, 100), (900, 500)),
+             CountLine("Z", (300, 700), (700, 700))]
+    j = Junction(lines)
+    j.fps = 25.0
+    box = lambda x, y: [x - 40.0, y - 30.0, x + 40.0, y + 30.0]
+    hist = [(f, box(400.0 - 10 * f, 300.0), 0.8, 2) for f in range(40)]                    # rijdt over W weg
+    hist += [(f, box(0.0, 300.0), 0.15, 2) for f in range(40, 200)]                        # blijft in de straat hangen
+    stay = [(200 + k, box(0.0 + 10 * k, 300.0), 0.8, 2) for k in range(15)]                # schuift alleen terug
+    on = [(200 + k, box(0.0 + 10 * k, 300.0), 0.8, 2) for k in range(70)]                  # rijdt door tot voorbij het midden
+
+    def ride_of(h):
+        return Ride(ids=[1], history=h)
+
+    assert sum(m.origin == "W" for m in j.movements([ride_of(hist + stay)], now=1000)) == 0
+    j = Junction(lines); j.fps = 25.0
+    assert sum(m.origin == "W" for m in j.movements([ride_of(hist + on)], now=1000)) == 1
