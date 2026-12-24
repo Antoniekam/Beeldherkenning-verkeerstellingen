@@ -110,6 +110,16 @@ extra uitsnedes van vier voertuigen samen, en op een videokaart krijgt het grote
 in plaats van 4. Controle in de rekenomgeving (A15, 68 voertuigen): categorie, zekerheid en twijfel van elk
 voertuig exact gelijk; de categorie kostte 67 in plaats van 103 seconden.
 
-## Nog niet gemeten
+Gemeten op de pc met RTX 3090 Ti (720p-video, 504 tellingen): de categorie kost 29 in plaats van 62 seconden.
+Het totaal komt op 372 seconden voor 24:56 beeld: 4,1 keer zo snel als afspelen (zonder het laden van de modellen),
+dus een uur beeld in ruim 14 minuten. Alle 526 passages zijn in elk veld identiek, ook categorie, zekerheid en
+twijfel, en alle 1.531 bewaarde beelden zijn exact gelijk.
 
-De categorie in grotere porties op de videokaart.
+## Stand en wat nog open is
+
+- Beeld van 25 tot 30 beelden per seconde: het doel van vier keer afspelen is op de RTX 3090 Ti gehaald (één meting
+  op 720p; een paar procent verschil tussen runs is ruis van de pc).
+- De 1080p-testvideo heeft 38 beelden per seconde en komt op 3,0 keer. Per beeld is dat even snel; er zijn alleen
+  meer beelden per seconde video.
+- De videokaart is tijdens het tellen rond 40% bezet. Meer eruit halen vraagt meerdere beelden per keer door één
+  exemplaar van het model (het model moet daarvoor opnieuw worden omgezet); niet gedaan.
