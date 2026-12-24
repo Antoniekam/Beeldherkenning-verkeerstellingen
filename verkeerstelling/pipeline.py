@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import bisect
+import os
 import queue
+import sys
 import threading
 import time
 import types
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
 import cv2
@@ -37,6 +40,10 @@ LINE_BGR = [(77, 77, 255), (102, 204, 51), (255, 153, 51), (0, 170, 255), (255, 
 
 
 ZWAAR_SOORTEN = (VRACHT, TREKKER, OPLEGGER, VRACHT_AANHANGER, LZV)
+
+GPU_WORKERS = 2          # zoveel exemplaren van het model rekenen op een videokaart naast elkaar
+SWITCH_INTERVAL = 0.0005 # s; zo vaak wisselen de draden tijdens het verwerken van beurt (Python-standaard 0,005)
+
 
 class FrameReader:
     """Leest de video in een eigen draad vooruit, zodat het uitpakken van beelden en het rekenen van het model
@@ -96,11 +103,16 @@ class Analyser:
         ("fout", exc)                                              er ging iets mis in deze draad"""
 
     def __init__(self, reader: FrameReader, total: int, stride: int, fps: float, settings, lines, fixed,
-                 detector_for, day_model: str, ahead: int = 4):
+                 detector_for, day_model: str, ahead: int = 4, workers: int | None = None):
         self.reader, self.total, self.stride, self.fps = reader, total, stride, fps
         self.s, self.lines, self.fixed, self.detector_for, self.day_model = settings, lines, fixed, detector_for, day_model
         self.items: queue.Queue = queue.Queue(maxsize=ahead)
         self.stop = False
+        # Met een videokaart rekenen meerdere exemplaren van het model naast elkaar aan opeenvolgende beelden: de
+        # kaart is met één beeld tegelijk maar voor een deel bezet. `workers` None = zelf kiezen.
+        self.workers = workers
+        self.pool: ThreadPoolExecutor | None = None
+        self.free: dict[str, queue.Queue] = {}       # model -> vrije exemplaren
         self.thread = threading.Thread(target=self._guard, daemon=True)
         self.thread.start()
 
@@ -151,11 +163,45 @@ class Analyser:
                 # Het model ziet het hele beeld verkleind; een voertuig achter een reling of ver weg blijft dan te
                 # klein. Overdag kijkt het daarom ook op volle scherpte naar een venster rond elke tellijn.
                 windows = line_windows(self.lines, frame.shape) if s.line_zoom and not s.junction else []
-            det = self._detect(detector, frame, windows if not dark else (), ready)
+            det = self._submit(detector, model, frame, windows if not dark else (), ready)
             if not self._put(("beeld", idx, frame, det, dark, model, stride, checked)):
                 break
             idx += 1
         self._put(("einde", idx))
+
+    def _copies(self, detector, model: str) -> int:
+        if self.fixed is not None or not isinstance(detector, Detector):
+            return 1
+        if self.workers is None:
+            # Zelf kiezen: op de processor gebruikt één exemplaar al alle kernen; daar helpt naast elkaar rekenen niet.
+            env = os.environ.get("VERKEERSTELLING_REKENDRADEN", "")
+            if env.isdigit() and int(env) > 0:
+                self.workers = int(env)
+            else:
+                self.workers = GPU_WORKERS if detector.provider != "CPUExecutionProvider" else 1
+        return self.workers
+
+    def _submit(self, detector, model: str, frame, windows, ready):
+        """Geeft de uitkomst van het model, of een belofte daarvan als meerdere exemplaren naast elkaar rekenen."""
+        n = self._copies(detector, model)
+        if n <= 1:
+            return self._detect(detector, frame, windows, ready)
+        if model not in self.free:
+            self.free[model] = queue.Queue()
+            for k in range(n):
+                self.free[model].put(self.detector_for(model, k))
+        if self.pool is None:
+            self.pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="model")
+        free = self.free[model]
+
+        def job():
+            d = free.get()          # elk exemplaar rekent aan één beeld tegelijk
+            try:
+                return self._detect(d, frame, windows, ready)
+            finally:
+                free.put(d)
+
+        return self.pool.submit(job)
 
     @staticmethod
     def _detect(detector, frame, windows, ready):
@@ -165,11 +211,19 @@ class Analyser:
         return detector.detect(frame, windows, ready=ready)
 
     def get(self):
-        return self.items.get()
+        item = self.items.get()
+        if item[0] == "beeld" and isinstance(item[3], Future):
+            try:
+                item = item[:3] + (item[3].result(),) + item[4:]
+            except BaseException as exc:
+                return ("fout", exc)
+        return item
 
     def release(self):
         self.stop = True
         self.thread.join()
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
 
 
 def auto_stride(fps: float, night: bool = False) -> int:
@@ -477,9 +531,13 @@ def run(project: Project, on_progress=None, should_stop=None, detector: Detector
     teller en de lampenteller. `detectors` is een voorraad geladen modellen (naam -> Detector) die tussen
     video's gedeeld kan worden; met `detector` ligt het model vast en wordt er niet gewisseld."""
     readers: list = []
+    # De draden geven elkaar de beurt vaker dan standaard: anders wacht het model tot 5 ms op het volgen en tellen.
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(min(interval, SWITCH_INTERVAL))
     try:
         return _run(project, on_progress, should_stop, detector, max_frames, classifier, detectors, readers)
     finally:
+        sys.setswitchinterval(interval)
         for r in readers:       # ook na een fout of afbreken: leesdraad stoppen en de video loslaten
             r.release()
 
@@ -507,11 +565,13 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     detectors = {} if detectors is None else detectors
     model = s.model
 
-    def detector_for(name: str) -> Detector:
-        if name not in detectors:
+    def detector_for(name: str, copy: int = 0) -> Detector:
+        """Het geladen model; `copy` > 0 is een extra exemplaar om naast het eerste te rekenen."""
+        key = name if not copy else f"{name}#{copy}"
+        if key not in detectors:
             # Kruispunt: ook heel zwakke kaders, om vaste kaders (middeneiland) te leren; het volgen gebruikt ze niet.
-            detectors[name] = Detector(name, conf=min(s.confidence, 0.05 if s.junction else 0.1))
-        return detectors[name]
+            detectors[key] = Detector(name, conf=min(s.confidence, 0.05 if s.junction else 0.1))
+        return detectors[key]
 
     day_model = s.model
     if fixed is None and s.model in TOO_LIGHT_FOR_NIGHT and s.model != HARD_MODEL and project.lines:
