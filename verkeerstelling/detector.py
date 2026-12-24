@@ -160,6 +160,19 @@ def line_windows(lines, shape) -> list[tuple[int, int, int, int]]:
     return [tuple(o) for o in wins]
 
 
+INPUT_SIZE = 640         # de kant van het vierkant dat de modellen als invoer krijgen
+
+
+def letterbox(frame: np.ndarray, size: int = INPUT_SIZE):
+    """Zet een beeld klaar voor het model: verkleind in een grijs vierkant. Geeft het vierkant en de schaal terug."""
+    h, w = frame.shape[:2]
+    r = min(size / h, size / w)
+    resized = cv2.resize(frame, (int(round(w * r)), int(round(h * r))), interpolation=cv2.INTER_LINEAR)
+    canvas = np.full((size, size, 3), 114, dtype=np.uint8)
+    canvas[: resized.shape[0], : resized.shape[1]] = resized
+    return canvas, r
+
+
 class Detector:
     def __init__(self, model: str = "yolox_s", conf: float = 0.25, iou: float = 0.5,
                  keep_classes=COCO_RELEVANT, progress=None, night_boost: bool = True):
@@ -192,18 +205,14 @@ class Detector:
             strides.append(np.full((n * n, 1), s))
         return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
 
-    def _preprocess(self, frame: np.ndarray):
-        h, w = frame.shape[:2]
-        r = min(self.size / h, self.size / w)
-        resized = cv2.resize(frame, (int(round(w * r)), int(round(h * r))), interpolation=cv2.INTER_LINEAR)
-        canvas = np.full((self.size, self.size, 3), 114, dtype=np.uint8)
-        canvas[: resized.shape[0], : resized.shape[1]] = resized
+    def _preprocess(self, frame: np.ndarray, ready=None):
+        canvas, r = ready if ready is not None else letterbox(frame, self.size)
         blob = canvas.transpose(2, 0, 1)[None].astype(np.float16 if self.fp16 else np.float32)
         return blob, r
 
-    def _raw(self, frame: np.ndarray):
+    def _raw(self, frame: np.ndarray, ready=None):
         """Kaders, scores en klassen van één doorgang van het model, vóór het uitdunnen (NMS)."""
-        blob, r = self._preprocess(frame)
+        blob, r = self._preprocess(frame, ready)
         out = self.session.run(None, {self.input_name: blob})[0][0]
         grid, stride = self._grid
         # Alleen de plekken uitrekenen waar het model iets ziet: de score is objectkans x klassekans en kan dus
@@ -223,18 +232,22 @@ class Detector:
         xy, wh = xy[m], wh[m]
         return np.concatenate([xy - wh / 2, xy + wh / 2], 1) / r, scores[m], classes[m]
 
-    def detect(self, frame: np.ndarray, windows=()) -> Detections:
+    def detect(self, frame: np.ndarray, windows=(), ready=None) -> Detections:
         """Zoekt voertuigen in het beeld. `windows` zijn kijkvensters (x1, y1, x2, y2) waar het model nog een
-        keer op in ware grootte kijkt (zie `line_windows`); wat het daar vindt komt bij de rest."""
+        keer op in ware grootte kijkt (zie `line_windows`); wat het daar vindt komt bij de rest. `ready` is de
+        uitkomst van `letterbox` voor ditzelfde beeld, als een andere draad die al heeft klaargezet."""
+        if ready is not None and (frame.ndim == 2 or ready[0].shape[0] != self.size):
+            ready = None
         if frame.ndim == 2:  # zwart-witbeeld
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
         if self.night_boost and frame[::8, ::8].mean() < 55:
+            ready = None    # het beeld verandert hieronder, dus opnieuw klaarzetten
             # Donker beeld: contrast lokaal versterken, zodat voertuigen achter koplampen beter zichtbaar zijn.
             lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
             lab[:, :, 0] = self._clahe.apply(lab[:, :, 0])
             frame = cv2.cvtColor(lab, cv2.COLOR_LAB2BGR)
         h, w = frame.shape[:2]
-        boxes, scores, classes = self._raw(frame)
+        boxes, scores, classes = self._raw(frame) if ready is None else self._raw(frame, ready)
         for (x1, y1, x2, y2) in windows:
             b, sc, c = self._raw(frame[y1:y2, x1:x2])
             if not len(b):

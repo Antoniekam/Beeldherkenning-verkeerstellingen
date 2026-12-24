@@ -38,6 +38,7 @@ K = len(cat.FINE)
 # De twee modellen maken andere fouten; samen (kansen vermenigvuldigd, met dit gewicht voor het grote model)
 # is de uitkomst beter dan elk apart. Gemeten op camera's buiten de training, zie docs/klassen.md.
 GROOT = "clip_groot.onnx"
+GROOT_BATCH_GPU = 16     # zoveel uitsnedes tegelijk door het grote beeldmodel op een videokaart
 GROOT_GEWICHT = 0.4
 
 
@@ -119,8 +120,9 @@ class Classifier:
             if self.has_fine and with_classes:
                 f = res[1].astype(np.float32)
                 if groot and self.groot is not None:
-                    g = np.concatenate([self.groot.run(None, {"image": batch[j:j + 4]})[0]
-                                        for j in range(0, len(batch), 4)]).astype(np.float32)
+                    n = GROOT_BATCH_GPU if self.groot_snel else 4     # op de processor is groter niet sneller
+                    g = np.concatenate([self.groot.run(None, {"image": batch[j:j + n]})[0]
+                                        for j in range(0, len(batch), n)]).astype(np.float32)
                     oneens.append(f.argmax(1) != g.argmax(1))
                     f = (f + 1e-6) ** (1 - GROOT_GEWICHT) * (g + 1e-6) ** GROOT_GEWICHT
                     f /= f.sum(1, keepdims=True)

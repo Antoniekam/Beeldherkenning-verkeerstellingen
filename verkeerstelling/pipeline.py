@@ -5,6 +5,7 @@ import bisect
 import queue
 import threading
 import time
+import types
 from dataclasses import dataclass
 
 import cv2
@@ -15,7 +16,7 @@ from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, M
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .categories import COCO_VEHICLES
-from .detector import Detector, line_windows
+from .detector import Detector, letterbox, line_windows
 from .project import Project
 from .tracker import Tracker
 
@@ -39,10 +40,15 @@ ZWAAR_SOORTEN = (VRACHT, TREKKER, OPLEGGER, VRACHT_AANHANGER, LZV)
 
 class FrameReader:
     """Leest de video in een eigen draad vooruit, zodat het uitpakken van beelden en het rekenen van het model
-    tegelijk lopen. De beelden komen in dezelfde volgorde en ongewijzigd terug; de uitkomst blijft dus gelijk."""
+    tegelijk lopen. De beelden komen in dezelfde volgorde en ongewijzigd terug; de uitkomst blijft dus gelijk.
 
-    def __init__(self, cap, ahead: int = 6):
+    Met `prepare` zet deze draad elk beeld ook alvast klaar voor het model (verkleinen); `read_ready` geeft dat
+    mee. Zet `preparing` uit zolang het niet nodig is (in het donker wordt het beeld eerst bewerkt)."""
+
+    def __init__(self, cap, ahead: int = 6, prepare=None):
         self.cap = cap
+        self.prepare = prepare
+        self.preparing = prepare is not None
         self.frames: queue.Queue = queue.Queue(maxsize=ahead)
         self.stop = False
         self.thread = threading.Thread(target=self._work, daemon=True)
@@ -50,17 +56,23 @@ class FrameReader:
 
     def _work(self):
         while not self.stop:
-            item = self.cap.read()
+            ok, frame = self.cap.read()
+            ready = self.prepare(frame) if ok and self.preparing and frame.ndim == 3 else None
+            item = (ok, frame, ready)
             while not self.stop:
                 try:
                     self.frames.put(item, timeout=0.2)
                     break
                 except queue.Full:
                     pass
-            if not item[0]:
+            if not ok:
                 return
 
     def read(self):
+        return self.frames.get()[:2]
+
+    def read_ready(self):
+        """Als `read`, met als derde het klaargezette beeld (of None)."""
         return self.frames.get()
 
     def grab(self) -> bool:
@@ -70,6 +82,94 @@ class FrameReader:
         self.stop = True
         self.thread.join()
         self.cap.release()
+
+
+class Analyser:
+    """Laat het model in een eigen draad vooruit rekenen, zodat het volgen en tellen van het ene beeld en het
+    rekenen aan het volgende tegelijk lopen. Deze draad doet precies het voorste deel van de verwerking, in
+    dezelfde volgorde als voorheen: beelden overslaan volgens de stap, elke 50 analyses dag of nacht bepalen
+    en het model kiezen, en het model laten rekenen. De uitkomst komt per beeld in volgorde terug:
+
+        ("beeld", idx, frame, det, dark, model, stride, checked)   een geanalyseerd beeld
+        ("donker", idx, frame)                                     een overgeslagen beeld in het donker
+        ("einde", idx)                                             klaar; idx = aantal gelezen beelden
+        ("fout", exc)                                              er ging iets mis in deze draad"""
+
+    def __init__(self, reader: FrameReader, total: int, stride: int, fps: float, settings, lines, fixed,
+                 detector_for, day_model: str, ahead: int = 4):
+        self.reader, self.total, self.stride, self.fps = reader, total, stride, fps
+        self.s, self.lines, self.fixed, self.detector_for, self.day_model = settings, lines, fixed, detector_for, day_model
+        self.items: queue.Queue = queue.Queue(maxsize=ahead)
+        self.stop = False
+        self.thread = threading.Thread(target=self._guard, daemon=True)
+        self.thread.start()
+
+    def _put(self, item) -> bool:
+        while not self.stop:
+            try:
+                self.items.put(item, timeout=0.2)
+                return True
+            except queue.Full:
+                pass
+        return False
+
+    def _guard(self):
+        try:
+            self._work()
+        except BaseException as exc:      # doorgeven aan de hoofddraad, die anders eeuwig wacht
+            self._put(("fout", exc))
+
+    def _work(self):
+        s, reader = self.s, self.reader
+        stride, dark, model, detector, windows = self.stride, False, s.model, self.fixed, None
+        idx = 0
+        while idx < self.total and not self.stop:
+            if idx % stride:
+                if dark and not s.junction:
+                    # In het donker kijkt de lichtteller naar elk beeld: lampen passeren de lijn in één of twee beelden.
+                    ok, frame = reader.read()
+                    if not ok or not self._put(("donker", idx, frame)):
+                        break
+                elif not reader.grab():
+                    break
+                idx += 1
+                continue
+            ok, frame, ready = reader.read_ready()
+            if not ok:
+                break
+            checked = (idx // stride) % 50 == 0 or detector is None
+            if checked:
+                # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen, en het model wisselt mee.
+                dark = is_dark(frame, dark)
+                reader.preparing = reader.prepare is not None and not dark
+                model = night_model(s.model) if dark else self.day_model
+                detector = self.fixed or self.detector_for(model)
+                if not s.frame_stride:
+                    # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
+                    stride = auto_stride(self.fps, dark)
+            if windows is None:
+                # Het model ziet het hele beeld verkleind; een voertuig achter een reling of ver weg blijft dan te
+                # klein. Overdag kijkt het daarom ook op volle scherpte naar een venster rond elke tellijn.
+                windows = line_windows(self.lines, frame.shape) if s.line_zoom and not s.junction else []
+            det = self._detect(detector, frame, windows if not dark else (), ready)
+            if not self._put(("beeld", idx, frame, det, dark, model, stride, checked)):
+                break
+            idx += 1
+        self._put(("einde", idx))
+
+    @staticmethod
+    def _detect(detector, frame, windows, ready):
+        if not isinstance(detector, Detector) or type(detector.detect) is not types.MethodType:
+            # Een eigen detector (meetgereedschap, test) die mogelijk alleen het beeld aanneemt.
+            return detector.detect(frame, windows) if windows else detector.detect(frame)
+        return detector.detect(frame, windows, ready=ready)
+
+    def get(self):
+        return self.items.get()
+
+    def release(self):
+        self.stop = True
+        self.thread.join()
 
 
 def auto_stride(fps: float, night: bool = False) -> int:
@@ -147,14 +247,22 @@ def categorize(project: Project, classifier, on_progress=None):
     if fine is not None:
         # Stemmen: de kansen van de beeldlaag middelen over de uitsnedes van hetzelfde voertuig. Eén onscherp of
         # ongelukkig moment geeft dan niet de doorslag (gemeten, zie docs/klassen.md).
-        for i, e in enumerate(events):
-            extra = [cv2.imread(str(project.folder / x)) for x in e.crops_extra]
-            extra = [x for x in extra if x is not None]
-            if extra:
-                # Het grote model kijkt alleen naar de extra uitsnedes als het op een videokaart draait; op de
-                # processor zou dat per voertuig seconden kosten. De scherpste uitsnede krijgt het altijd.
-                _, fx = classifier.embed(extra, with_classes=True, groot=getattr(classifier, "groot_snel", False))
-                fine[i] = (fine[i] + fx.sum(0)) / (1 + len(extra))
+        # Het grote model kijkt alleen naar de extra uitsnedes als het op een videokaart draait; op de processor
+        # zou dat per voertuig seconden kosten. De scherpste uitsnede krijgt het altijd.
+        groot = getattr(classifier, "groot_snel", False)
+        for i in range(0, len(events), 4):
+            # De extra uitsnedes van enkele voertuigen samen in één keer door het model: scheelt tijd op een videokaart.
+            extras = [[x for x in (cv2.imread(str(project.folder / n)) for n in e.crops_extra) if x is not None]
+                      for e in events[i:i + 4]]
+            flat = [x for ex in extras for x in ex]
+            if not flat:
+                continue
+            _, fx = classifier.embed(flat, with_classes=True, groot=groot)
+            at = 0
+            for j, ex in enumerate(extras):
+                if ex:
+                    fine[i + j] = (fine[i + j] + fx[at:at + len(ex)].sum(0)) / (1 + len(ex))
+                    at += len(ex)
     names, probs = classifier.classify(emb, [e.votes for e in events], [e.speed for e in events], exclude, fine=fine)
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
@@ -486,45 +594,33 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
     net = None                        # vangnet voor daglicht (beweging over de tellijn die het model niet herkende)
-    windows = None                    # kijkvensters rond de tellijnen (zie detector.line_windows)
-    cap = FrameReader(cap)
+    cap = FrameReader(cap, prepare=letterbox)
+    ahead = Analyser(cap, total, stride, fps, s, project.lines, fixed, detector_for, day_model)
     if _readers is not None:
-        _readers.append(cap)
+        _readers += [ahead, cap]      # eerst de rekendraad stoppen, dan de leesdraad
     t0 = time.time()
     idx = 0
-    while idx < total:
+    while True:
         if should_stop and should_stop():
             break
-        if idx % stride:
-            if light is not None and counter.dark:
-                # In het donker kijkt de lichtteller naar elk beeld: lampen passeren de lijn in één of twee beelden.
-                ok, frame = cap.read()
-                if not ok:
-                    break
-                light.observe(idx, frame)
-            elif not cap.grab():
-                break
-            idx += 1
-            continue
-        ok, frame = cap.read()
-        if not ok:
+        item = ahead.get()
+        if item[0] == "fout":
+            raise item[1]
+        if item[0] == "einde":
+            idx = item[1]
             break
-        if (idx // stride) % 50 == 0 or detector is None:
-            # Donker beeld (nacht): de teller let dan op dubbele kaders door koplampen, en het model wisselt mee.
-            counter.dark = is_dark(frame, counter.dark)
-            model = night_model(s.model) if counter.dark else day_model
-            detector = fixed or detector_for(model)
+        if item[0] == "donker":
+            if light is not None:
+                light.observe(item[1], item[2])
+            idx = item[1] + 1
+            continue
+        _, idx, frame, det, dark, model, stride, checked = item
+        if checked:
+            counter.dark = dark
             if not blocks or blocks[-1][1:] != (counter.dark, model):
                 blocks.append((idx, counter.dark, model))
             if not s.frame_stride:
-                # Automatisch: overdag elk beeld, in het donker ongeveer 10 analyses per seconde (zie auto_stride).
-                stride = auto_stride(fps, counter.dark)
                 tracker.max_missed = max(8, int(1.5 * fps / stride))
-        if windows is None:
-            # Het model ziet het hele beeld verkleind; een voertuig achter een reling of ver weg blijft dan te
-            # klein. Overdag kijkt het daarom ook op volle scherpte naar een venster rond elke tellijn.
-            windows = line_windows(project.lines, frame.shape) if s.line_zoom and not s.junction else []
-        det = detector.detect(frame, windows) if windows and not counter.dark else detector.detect(frame)
         if counter.dark and not s.junction:
             if light is None:
                 light = nachtlicht.LightCounter(project.lines, fps, frame.shape)
@@ -571,6 +667,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), sum(e.counted for e in project.events),
                                  preview, model="" if fixed else model, dark=counter.dark))
         idx += 1
+    ahead.release()
     cap.release()
     for t in tracker.flush():
         close(t)
