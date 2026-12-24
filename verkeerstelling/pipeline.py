@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import bisect
+import os
 import queue
 import threading
 import time
@@ -396,6 +397,15 @@ def _moved(track) -> bool:
     return abs((a[0] + a[2]) / 2 - (b[0] + b[2]) / 2) + abs(a[3] - b[3]) > 0.4 * h
 
 
+def video_signature(video: str) -> list | None:
+    """Kenmerk van het videobestand (grootte en wijzigingstijd): verandert het bestand, dan verandert dit mee."""
+    try:
+        st = os.stat(video)
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
 def night_model(model: str) -> str:
     """Het model voor donkere stukken: minstens YOLOX-M; een zwaarder gekozen model blijft staan."""
     return NIGHT_MODEL if model in TOO_LIGHT_FOR_NIGHT else model
@@ -558,10 +568,17 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         # De voorbereiding (klok lezen, proef met beide modellen) duurt seconden tot minuten: voortgang melden.
         return (lambda a, b: on_progress(Progress(a, b, 0.0, 0, phase=phase))) if on_progress else None
 
-    clock, why = snelheid.klok_fps(project.video, should_stop=stopped, on_step=step("klok"))
-    if stopped():
-        cap.release()
-        return 0.0              # afgebroken tijdens de voorbereiding: het project blijft zoals het was
+    # De uitkomst van de voorbereiding hangt alleen af van het bestand en de instellingen; bij opnieuw verwerken
+    # van dezelfde video wordt hij hergebruikt. Pas na een hele voorbereiding komt hij in het project.
+    sig = video_signature(project.video)
+    memo = dict(project.voorwerk) if sig and project.voorwerk.get("bestand") == sig else {"bestand": sig}
+    if "klok" not in memo:
+        klok = snelheid.klok_fps(project.video, should_stop=stopped, on_step=step("klok"))
+        if stopped():
+            cap.release()
+            return 0.0              # afgebroken tijdens de voorbereiding: het project blijft zoals het was
+        memo["klok"] = list(klok)
+    clock, why = memo["klok"]
     project.tijd_fps = clock if clock and abs(clock / fps - 1) > 0.005 else None
     project.tijd_uitleg = why if clock else f"bestand: {fps:g} beelden per seconde ({why})"
     tfps = project.time_fps
@@ -579,14 +596,20 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     day_model = s.model
     if fixed is None and s.model in TOO_LIGHT_FOR_NIGHT and s.model != HARD_MODEL and project.lines:
         # Het snelle model mist in lastig beeld te veel; of dit zulk beeld is, meten beide modellen vooraf.
-        lastig = hard_share(project.video, project.lines, detector_for(s.model), detector_for(HARD_MODEL),
-                            should_stop=stopped, on_step=step("proef"))
-        if stopped():
-            cap.release()
-            return 0.0
-        project.lastig = lastig
+        key = [s.model, HARD_MODEL, HARD_SAMPLES, HARD_SEEN, HARD_FAST, HARD_REACH, min(s.confidence, 0.05 if s.junction else 0.1),
+               [[float(v) for v in (*l.p1, *l.p2)] for l in project.lines]]
+        if memo.get("lastig_bij") != key:
+            lastig = hard_share(project.video, project.lines, detector_for(s.model), detector_for(HARD_MODEL),
+                                should_stop=stopped, on_step=step("proef"))
+            if stopped():
+                cap.release()
+                return 0.0
+            memo["lastig"] = list(lastig)
+            memo["lastig_bij"] = key
+        project.lastig = tuple(memo["lastig"])
         if is_hard(*project.lastig):
             day_model = HARD_MODEL
+    project.voorwerk = memo
     blocks: list[tuple[int, bool, str]] = []     # (eerste beeld, donker?, model) van elk tijdsblok
     tracker = Tracker(high_thr=max(s.confidence, 0.3), max_missed=max(8, int(1.5 * fps / stride)))
     counter = Counter(project.lines, s.doubt_threshold, s.junction)

@@ -60,6 +60,7 @@ class Project:
     tijd_fps: float | None = None  # echte beelden per seconde volgens de cameraklok (None = niet gemeten)
     tijd_uitleg: str = ""
     lastig: tuple | None = None    # vooraf gemeten: (voertuigen die het snelle model mist, die het zwaardere model ziet)
+    voorwerk: dict = field(default_factory=dict)   # onthouden uitkomsten van de voorbereiding (zie pipeline.run)
 
     @property
     def time_fps(self) -> float:
@@ -94,6 +95,7 @@ class Project:
             "telkeuze": self.telkeuze.to_dict(),
             "ijking": self.ijking.to_dict() if self.ijking else None,
             "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg, "lastig": list(self.lastig) if self.lastig else None,
+            "voorwerk": self.voorwerk,
         }
         tmp = self.file.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -114,6 +116,7 @@ class Project:
             p.ijking = Ijking.from_dict(d["ijking"]) if d.get("ijking") else None
             p.tijd_fps, p.tijd_uitleg = d.get("tijd_fps"), d.get("tijd_uitleg", "")
             p.lastig = tuple(d["lastig"]) if d.get("lastig") else None
+            p.voorwerk = d.get("voorwerk") or {}
             for e in p.events:
                 # Telling uit versie 1.x: de oude categorienaam omzetten naar de huidige klasse.
                 e.category, e.category_auto = modern(e.category), modern(e.category_auto)

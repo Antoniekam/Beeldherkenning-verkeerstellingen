@@ -693,3 +693,20 @@ def test_voorbereiding_meldt_voortgang_en_is_af_te_breken(tmp_path):
     fases.clear()
     pipeline.run(p, on_progress=lambda pr: fases.append(pr.phase), detectors=det)
     assert fases[0] in ("klok", "proef") and "proef" in fases and "tellen" in fases and p.processed
+
+
+def test_voorbereiding_wordt_onthouden_per_videobestand(tmp_path):
+    """De uitkomst van de voorbereiding blijft bij het project en geldt alleen voor hetzelfde bestand."""
+    from verkeerstelling.pipeline import video_signature
+    from verkeerstelling.project import Project
+
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"x" * 100)
+    sig = video_signature(str(video))
+    p = Project(video=str(video))
+    p.voorwerk = {"bestand": sig, "klok": [30.02, "uitleg"], "lastig": [1, 20]}
+    p.save()
+    assert Project.for_video(str(video)).voorwerk == p.voorwerk
+    video.write_bytes(b"x" * 101)
+    assert video_signature(str(video)) != sig
+    assert video_signature(str(tmp_path / "weg.mp4")) is None
