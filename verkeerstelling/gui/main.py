@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -10,7 +11,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from PySide6.QtCore import QDateTime, QPointF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPalette, QPen, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
@@ -36,10 +37,28 @@ QWidget { font-size: 10.5pt; }
 QPushButton { padding: 7px 14px; }
 QPushButton#primary { background: #1f6feb; color: white; font-weight: bold; border-radius: 4px; padding: 10px 18px; }
 QPushButton#primary:disabled { background: #9db7de; }
-QPushButton#danger { color: #b00020; }
-QLabel#hint { color: #555; }
+QPushButton#danger { color: ROOD; }
+QLabel#hint { color: GRIJS; }
 QLabel#big { font-size: 15pt; font-weight: bold; }
 """
+# Kleuren voor tekst en vlakken, licht en donker. Windows in donkere modus geeft het programma een donkere
+# achtergrond met lichte tekst; een vaste lichte vlakkleur of donkere tekstkleur is daar niet te lezen.
+TINTEN = {"GROEN": ("#1a7f37", "#56d364"), "ORANJE": ("#9a6700", "#e3b341"), "ROOD": ("#b00020", "#ff7b72"),
+          "GRIJS": ("#555555", "#a8a8a8"), "VAAG": ("#999999", "#8a8a8a"), "TWIJFEL": ("#fff2cc", "#5a4810"),
+          "GEKOZEN": ("#cfe3ff", "#1f4f8f")}
+
+
+def donker() -> bool:
+    """Staat het programma in donkere modus (volgt Windows)?"""
+    return QApplication.palette().color(QPalette.Window).lightness() < 128
+
+
+def tint(naam: str) -> str:
+    return TINTEN[naam][donker()]
+
+
+def style() -> str:
+    return STYLE.replace("ROOD", tint("ROOD")).replace("GRIJS", tint("GRIJS"))
 
 
 def to_pixmap(frame: np.ndarray) -> QPixmap:
@@ -325,7 +344,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabEnabled(2, False)
         self.tabs.currentChanged.connect(self._tab_changed)
         self._tab_changed(0)
-        self.setStyleSheet(STYLE)
+        self.setStyleSheet(style())
         self.load_list()
 
     def _tab_changed(self, i):
@@ -388,12 +407,15 @@ class MainWindow(QMainWindow):
         self.video_list.blockSignals(True)
         current = self.project.video if self.project else None
         self.video_list.clear()
-        busy = getattr(self, "_busy", None) if self.worker and self.worker.isRunning() else None
+        running = bool(self.worker and self.worker.isRunning())
+        busy = getattr(self, "_busy", None) if running else None
+        waiting = {q.video for q in self.worker.projects if not q.processed} if running else set()
         for path, p in self.projects.items():
-            status = "Bezig met verwerken…" if path == busy else self.status_of(p)
+            status = ("Bezig met verwerken…" if path == busy else "Wacht op zijn beurt…" if path in waiting
+                      else self.status_of(p))
             it = QListWidgetItem(f"{Path(path).name}\n{status}")
             it.setData(Qt.UserRole, path)
-            it.setForeground(QColor("#1a7f37") if p.processed else QColor("#9a6700") if p.lines else QColor("#b00020"))
+            it.setForeground(QColor(tint("GROEN" if p.processed else "ORANJE" if p.lines else "ROOD")))
             self.video_list.addItem(it)
             if path == current:
                 self.video_list.setCurrentItem(it)
@@ -858,7 +880,7 @@ class MainWindow(QMainWindow):
         self.follow.pop(self.project.video, None)
         self.show_ijk_status()
         if fout:
-            self.ijk_status.setText(f"<span style='color:#b00020'>Geen snelheid: {fout}</span>")
+            self.ijk_status.setText(f"<span style='color:{tint('ROOD')}'>Geen snelheid: {fout}</span>")
         self.canvas.update()
         if self.project.lines or self.project.file.exists():
             self.project.save()
@@ -887,7 +909,7 @@ class MainWindow(QMainWindow):
                                     f"mag op de andere rijbaan liggen).")
             return
         self.ijk_status.setText(
-            f"<span style='color:#1a7f37'>Snelheid wordt gemeten</span> op {c.y_max - c.y_min:.0f} m weg "
+            f"<span style='color:{tint('GROEN')}'>Snelheid wordt gemeten</span> op {c.y_max - c.y_min:.0f} m weg "
             f"(±{nl(c.rel_fout * 196)}%). Klopt het gele raster met de weg (vakjes van 6 m lang, 3,5 m breed)? "
             f"Dan is de ijking goed.")
         self.ijk_status.setToolTip(
@@ -975,9 +997,9 @@ class MainWindow(QMainWindow):
         if not pts:
             ok = "Gecontroleerd met proefbeelden: geen verkeer langs de lijneinden." if pr else \
                  "Geen aandachtspunten. Klik eventueel op ‘Controleer met proefbeelden’."
-            self.checks.setText(f"<span style='color:#1a7f37'>✔ {ok}</span>")
+            self.checks.setText(f"<span style='color:{tint('GROEN')}'>✔ {ok}</span>")
             return
-        rows = "".join(f"<li style='color:{'#b00020' if q.ernst > 1 else '#9a6700'}'>{q.tekst}</li>" for q in pts)
+        rows = "".join(f"<li style='color:{tint('ROOD' if q.ernst > 1 else 'ORANJE')}'>{q.tekst}</li>" for q in pts)
         self.checks.setText(f"<b>Aandachtspunten</b><ul style='margin-left:-20px'>{rows}</ul>")
 
     def run_probe(self):
@@ -1073,7 +1095,11 @@ class MainWindow(QMainWindow):
         self.tabs.setCurrentIndex(1)
         self.video_list.setEnabled(False)
         self.run_title = ""
+        self._busy = None
         self.run_status.setText("Modellen laden…")
+        self.run_detail.setText("")          # niets laten staan van een vorige verwerking
+        self.preview.setPixmap(QPixmap())
+        self.bar.setMaximum(0)               # heen en weer lopende balk: bezig, duur onbekend
         self.bar.setValue(0)
         self.stop_btn.setEnabled(True)
         self.worker = Worker(projects)
@@ -1088,18 +1114,31 @@ class MainWindow(QMainWindow):
     def on_video_started(self, i, n, name):
         self.run_title = f"Video {i} van {n}: {name}" if n > 1 else name
         self._busy = self.worker.projects[i - 1].video if self.worker else None
+        self.run_status.setText(f"{self.run_title}: voorbereiden…")
+        self.run_detail.setText("")
+        self.preview.setPixmap(QPixmap())
         self.refresh_list()
 
     def stop_processing(self):
         if self.worker:
             self.worker.stop = True
             self.stop_btn.setEnabled(False)
+            self.run_detail.setText("Stoppen… Het programma maakt de stap af waar het mee bezig is.")
 
     def on_progress(self, pr):
         self.bar.setMaximum(max(1, pr.total))
         self.bar.setValue(pr.frame)
         if pr.phase == "categorie":
             self.run_status.setText(f"{self.run_title}: categorieën bepalen ({pr.frame} van {pr.total})")
+            return
+        if pr.phase in ("klok", "proef"):
+            # Voorbereiding per video. Bij een video op een netwerk- of cloudmap kan dit minuten duren.
+            wat = ("de klok in beeld lezen" if pr.phase == "klok"
+                   else f"het beeld beoordelen met twee modellen ({pr.frame} van {pr.total})")
+            self.run_status.setText(f"{self.run_title}: voorbereiden, {wat}")
+            if not self.worker.stop:
+                self.run_detail.setText("Het tellen begint hierna. Staat de video op een netwerk- of cloudmap "
+                                        "(Google Drive), dan kan deze stap enkele minuten duren.")
             return
         fps = self.worker.projects[0].fps if self.worker else 25.0
         left = (pr.total - pr.frame) / max(pr.fps, 1e-6)
@@ -1258,9 +1297,9 @@ class MainWindow(QMainWindow):
             if c == 1:
                 it.setToolTip(clock)
             if not e.counted:
-                it.setForeground(QColor("#999999"))
+                it.setForeground(QColor(tint("VAAG")))
             elif e.doubt and e.status == "auto":
-                it.setBackground(QColor("#fff2cc"))
+                it.setBackground(QColor(tint("TWIJFEL")))
             self.table.setItem(r, c, it)
 
     def update_status(self):
@@ -1290,7 +1329,7 @@ class MainWindow(QMainWindow):
         speed = f", {e.kmh:.0f} km/h (±{e.kmh_marge:.0f})" if e.kmh is not None else ""
         self.ev_info.setText(f"<b>Telling {e.id}</b>: {e.category}{auto}, stroom {e.stream}, {self.project.clock(e)}{speed}<br>{reason}")
         for b, c in zip(self.cat_buttons, CATEGORIES):
-            b.setStyleSheet("font-weight:bold; background:#cfe3ff;" if c == e.category and e.counted else "")
+            b.setStyleSheet(f"font-weight:bold; background:{tint('GEKOZEN')};" if c == e.category and e.counted else "")
 
     def _apply(self, e, r):
         self.project.save()
@@ -1372,7 +1411,12 @@ class MainWindow(QMainWindow):
         self.store_setup()
         if self.worker and self.worker.isRunning():
             self.worker.stop = True
-            self.worker.wait(5000)
+            if not self.worker.wait(15000):
+                # De verwerking zit vast in een stap die niet af te breken is (bijvoorbeeld lezen van een
+                # netwerkmap). Gewoon afsluiten zou Qt laten crashen op de nog lopende draad; alles wat klaar
+                # is staat al op schijf, dus het proces direct beëindigen.
+                self.player.close_video()
+                os._exit(0)
         self.player.close_video()
         super().closeEvent(e)
 

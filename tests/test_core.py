@@ -659,3 +659,37 @@ def test_static_box_is_learned_and_cut_out_of_a_track():
     hist += [(f, [300.0 + 8 * (f - 80), 210.0, 420.0 + 8 * (f - 80), 270.0], 0.8, 2) for f in range(80, 110)]
     parts = j._off_clutter(SimpleNamespace(id=1, history=hist))
     assert [len(p) for p in parts] == [30, 30]
+
+
+def test_voorbereiding_meldt_voortgang_en_is_af_te_breken(tmp_path):
+    """De voorbereiding per video (klok lezen, proef met twee modellen) kan op een netwerkmap minuten duren:
+    ze meldt voortgang, en stoppen in die fase laat het project zoals het was."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.detector import Detections
+    from verkeerstelling.project import Project
+
+    path = str(tmp_path / "prep.avi")
+    w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    for f in range(200):
+        w.write(np.full((48, 64, 3), 120, np.uint8))
+    w.release()
+
+    class Fake:
+        def detect(self, frame):
+            return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, int))
+
+    det = {"yolox_s": Fake(), "yolox_m": Fake()}
+    p = Project(video=path, lines=[CountLine("A", (0, 24), (64, 24))])
+    oud = Event(1, 1, 5, 0.5, "A (heen)", cat.PERSONENAUTO, cat.PERSONENAUTO, 0.9, False)
+    p.events = [oud]
+    fases = []
+    # Stoppen zodra de proef met twee modellen bezig is: er wordt dan niets geteld en niets gewist.
+    pipeline.run(p, on_progress=lambda pr: fases.append(pr.phase), should_stop=lambda: "proef" in fases, detectors=det)
+    assert "proef" in fases and "tellen" not in fases
+    assert p.events == [oud] and not p.processed
+    assert not (p.folder / "snapshots").exists()
+
+    fases.clear()
+    pipeline.run(p, on_progress=lambda pr: fases.append(pr.phase), detectors=det)
+    assert fases[0] in ("klok", "proef") and "proef" in fases and "tellen" in fases and p.processed

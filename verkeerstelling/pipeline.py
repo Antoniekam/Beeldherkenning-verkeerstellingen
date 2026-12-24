@@ -28,7 +28,7 @@ class Progress:
     fps: float            # verwerkte videoframes per seconde
     counted: int
     preview: np.ndarray | None = None
-    phase: str = "tellen"
+    phase: str = "tellen"  # "klok" en "proef": voorbereiding per video, "tellen", "categorie"
     model: str = ""       # het detectiemodel dat op dit moment rekent (wisselt mee met dag en nacht)
     dark: bool = False    # is het beeld op dit moment donker?
 
@@ -356,7 +356,8 @@ def missed_by_fast(fast, heavy, lines) -> tuple[int, int]:
     return miss, tot
 
 
-def hard_share(video: str, lines, fast: Detector, heavy: Detector, samples: int = HARD_SAMPLES) -> tuple[int, int]:
+def hard_share(video: str, lines, fast: Detector, heavy: Detector, samples: int = HARD_SAMPLES,
+               should_stop=None, on_step=None) -> tuple[int, int]:
     """Is dit lastig beeld voor het snelle model? Het model krijgt het hele beeld verkleind te zien; een voertuig
     achter een reling of vangrail, in overbelicht beeld of ver weg blijft dan te vaag (gemeten: 80% en 83% geteld
     waar het zwaardere model 98% haalt). Op gewoon beeld telt het snelle model juist beter (minder dubbel). Daarom
@@ -366,6 +367,11 @@ def hard_share(video: str, lines, fast: Detector, heavy: Detector, samples: int 
     total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) or 0
     miss = tot = 0
     for k in range(samples if total > samples else 0):
+        # Elke sprong leest een ander stuk van het bestand; op een netwerk- of cloudmap kan dat lang duren.
+        if should_stop and should_stop():
+            break
+        if on_step:
+            on_step(k, samples)
         cap.set(cv2.CAP_PROP_POS_FRAMES, int((k + 0.5) * total / samples))
         ok, frame = cap.read()
         if not ok or is_dark(frame):
@@ -506,7 +512,16 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     project.fps = fps
     # Tijd: hoeveel beelden per echte seconde volgens de klok in beeld. Wijkt dat meer dan 0,5% af van het
     # bestand, dan rekenen tijdstippen en snelheden met de klok.
-    clock, why = snelheid.klok_fps(project.video)
+    stopped = should_stop or (lambda: False)
+
+    def step(phase):
+        # De voorbereiding (klok lezen, proef met beide modellen) duurt seconden tot minuten: voortgang melden.
+        return (lambda a, b: on_progress(Progress(a, b, 0.0, 0, phase=phase))) if on_progress else None
+
+    clock, why = snelheid.klok_fps(project.video, should_stop=stopped, on_step=step("klok"))
+    if stopped():
+        cap.release()
+        return 0.0              # afgebroken tijdens de voorbereiding: het project blijft zoals het was
     project.tijd_fps = clock if clock and abs(clock / fps - 1) > 0.005 else None
     project.tijd_uitleg = why if clock else f"bestand: {fps:g} beelden per seconde ({why})"
     tfps = project.time_fps
@@ -524,7 +539,12 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     day_model = s.model
     if fixed is None and s.model in TOO_LIGHT_FOR_NIGHT and s.model != HARD_MODEL and project.lines:
         # Het snelle model mist in lastig beeld te veel; of dit zulk beeld is, meten beide modellen vooraf.
-        project.lastig = hard_share(project.video, project.lines, detector_for(s.model), detector_for(HARD_MODEL))
+        lastig = hard_share(project.video, project.lines, detector_for(s.model), detector_for(HARD_MODEL),
+                            should_stop=stopped, on_step=step("proef"))
+        if stopped():
+            cap.release()
+            return 0.0
+        project.lastig = lastig
         if is_hard(*project.lastig):
             day_model = HARD_MODEL
     blocks: list[tuple[int, bool, str]] = []     # (eerste beeld, donker?, model) van elk tijdsblok
