@@ -659,3 +659,20 @@ def test_static_box_is_learned_and_cut_out_of_a_track():
     hist += [(f, [300.0 + 8 * (f - 80), 210.0, 420.0 + 8 * (f - 80), 270.0], 0.8, 2) for f in range(80, 110)]
     parts = j._off_clutter(SimpleNamespace(id=1, history=hist))
     assert [len(p) for p in parts] == [30, 30]
+
+
+def test_voorbereiding_wordt_onthouden_per_videobestand(tmp_path):
+    """De uitkomst van de voorbereiding blijft bij het project en geldt alleen voor hetzelfde bestand."""
+    from verkeerstelling.pipeline import video_signature
+    from verkeerstelling.project import Project
+
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"x" * 100)
+    sig = video_signature(str(video))
+    p = Project(video=str(video))
+    p.voorwerk = {"bestand": sig, "klok": [30.02, "uitleg"], "lastig": [1, 20]}
+    p.save()
+    assert Project.for_video(str(video)).voorwerk == p.voorwerk
+    video.write_bytes(b"x" * 101)
+    assert video_signature(str(video)) != sig
+    assert video_signature(str(tmp_path / "weg.mp4")) is None
