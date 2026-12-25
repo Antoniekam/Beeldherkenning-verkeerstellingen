@@ -693,3 +693,40 @@ def test_voorbereiding_meldt_voortgang_en_is_af_te_breken(tmp_path):
     fases.clear()
     pipeline.run(p, on_progress=lambda pr: fases.append(pr.phase), detectors=det)
     assert fases[0] in ("klok", "proef") and "proef" in fases and "tellen" in fases and p.processed
+
+
+def test_begintijd_eerst_uit_de_bestandsnaam():
+    from datetime import datetime
+    from verkeerstelling.project import start_from_filename
+    f = start_from_filename
+    assert f("RecM0A_20261125_120002_120501_0_531E8300000000_4D82CA2.mp4") == (datetime(2026, 11, 25, 12, 0, 2), True)
+    assert f("opname 2026-11-25 12.00.02.mp4") == (datetime(2026, 11, 25, 12, 0, 2), True)
+    assert f("1125120024_hb.mp4", 2026) == (datetime(2026, 11, 25, 12, 0, 24), False)      # jaar staat niet in de naam
+    assert f("cam_1920x1080_test.mp4") == (None, False)
+
+
+def test_rijrichting_zeker_bij_een_gewone_passage_vroeg_in_een_lang_spoor():
+    """Een voertuig dat van de camera wegrijdt kruist de lijn vroeg en blijft daarna lang in de verte zichtbaar:
+    begin en eind van het spoor liggen dan allebei voorbij de lijn, maar de passage zelf is duidelijk."""
+    line = CountLine("A", (0, 100), (200, 100))
+    path = [(100, 140 - 8 * i) for i in range(8)] + [(100, 70 - 0.2 * i) for i in range(80)]
+    events = _drive([line], False, path)
+    assert len(events) == 1 and "rijrichting onzeker" not in events[0].reasons
+    terug = _drive([line], False, path[::-1])
+    assert len(terug) == 1 and "rijrichting onzeker" not in terug[0].reasons
+    assert events[0].stream != terug[0].stream
+
+
+def test_fotokoppeling_in_excel_is_een_volledig_pad(tmp_path):
+    import openpyxl
+    from verkeerstelling import export
+    p = _raw_project(tmp_path)
+    for e in p.events:
+        e.snapshot = "snapshots/t1.jpg"
+    out = export.export_excel(p, tmp_path / "elders" / "t.xlsx") if (tmp_path / "elders").mkdir() is None else None
+    wb = openpyxl.load_workbook(out)
+    link = wb["Tellingen"].cell(row=2, column=11).hyperlink.target
+    assert link.startswith("file:///") and link.endswith("cam1_telling/snapshots/t1.jpg")
+    ws = wb["Ruwe data"]
+    kol = [c.value for c in ws[1]].index("snapshot") + 1
+    assert ws.cell(row=2, column=kol).hyperlink.target == link

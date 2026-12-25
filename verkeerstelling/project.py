@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,23 +14,59 @@ from .counting import CountLine, Event
 from .snelheid import Ijking
 
 
-def parse_start_from_filename(name: str, year: int | None = None) -> datetime | None:
-    """Haalt datum en tijd uit bestandsnamen als '27-1109175557-148' of '0201083038_hb' (MMDDuummss)."""
-    m = re.search(r"(?<!\d)(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)", Path(name).stem)
+_VOL = re.compile(r"(?<!\d)(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})[-_ T.]?(\d{2})[-_.:h]?(\d{2})(?:[-_.:m]?(\d{2}))?(?!\d)")
+_KORT = re.compile(r"(?<!\d)(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?!\d)")
+
+
+def start_from_filename(name: str, year: int | None = None) -> tuple[datetime | None, bool]:
+    """Datum en tijd uit de bestandsnaam. Geeft (tijdstip, staat het jaar in de naam?) terug.
+
+    Met jaar: 'RecM0A_20261125_120002_120501_...' (ReoLink), '2026-11-25 12-00-02', '20261125_1200'.
+    Zonder jaar: '27-1109175557-148' of '0201083038_hb' (MMDDuummss); het jaar is dan geschat."""
+    stem = Path(name).stem
+    for m in _VOL.finditer(stem):
+        y, mo, d, h, mi = map(int, m.groups()[:5])
+        try:
+            return datetime(y, mo, d, h, mi, int(m.group(6) or 0)), True
+        except ValueError:
+            continue
+    m = _KORT.search(stem)
     if not m:
-        return None
+        return None, False
     mo, d, h, mi, s = map(int, m.groups())
     now = datetime.now()
     try:
         dt = datetime(year or now.year, mo, d, h, mi, s)
     except ValueError:
-        return None
+        return None, False
     if year is None and dt > now:          # het jaar staat niet in de naam: een datum in de toekomst is vorig jaar
         try:
             dt = dt.replace(year=dt.year - 1)
         except ValueError:                 # 29 februari
             pass
-    return dt
+    return dt, False
+
+
+def parse_start_from_filename(name: str, year: int | None = None) -> datetime | None:
+    return start_from_filename(name, year)[0]
+
+
+def find_start(video: str) -> tuple[datetime | None, str]:
+    """Begintijd van een opname en waar die vandaan komt. Eerst de bestandsnaam: die geeft het begin van de
+    opname zelf en is er ook als de klok in beeld niet te lezen is. Staat het jaar niet in de naam, dan komt
+    dat uit de klok in beeld als die dezelfde dag aangeeft. Zonder datum in de naam geldt de klok in beeld."""
+    dt, with_year = start_from_filename(video)
+    if dt is not None and with_year:
+        return dt, "bestandsnaam+jaar"
+    clock = klok.begintijd(video) if Path(video).exists() else None
+    if dt is None:
+        return clock, "klok" if clock else ""
+    if clock is not None and (clock.month, clock.day) == (dt.month, dt.day):
+        try:
+            return dt.replace(year=clock.year), "bestandsnaam+jaar"
+        except ValueError:
+            pass
+    return dt, "bestandsnaam"
 
 
 @dataclass
@@ -51,7 +88,7 @@ class Project:
     lines: list[CountLine] = field(default_factory=list)
     settings: Settings = field(default_factory=Settings)
     start: str = ""                # ISO-tijdstip van het begin van de opname
-    start_bron: str = ""           # waar de begintijd vandaan komt: "klok" (gelezen in beeld), "bestandsnaam" of ""
+    start_bron: str = ""           # bron van de begintijd: "bestandsnaam+jaar", "bestandsnaam" (jaar geschat), "klok", "hand" of ""
     fps: float = 25.0
     events: list[Event] = field(default_factory=list)
     processed: bool = False
@@ -93,9 +130,18 @@ class Project:
             "ijking": self.ijking.to_dict() if self.ijking else None,
             "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg, "lastig": list(self.lastig) if self.lastig else None,
         }
+        text = json.dumps(data, ensure_ascii=False, indent=1)
         tmp = self.file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.file)
+        # Op een cloud- of netwerkmap (Google Drive) houdt het synchronisatieprogramma het bestand soms even
+        # vast en mislukt het vervangen. Een paar keer opnieuw proberen, daarna rechtstreeks schrijven.
+        for poging in range(4):
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(self.file)
+                return
+            except OSError:
+                time.sleep(0.15 * (poging + 1))
+        self.file.write_text(text, encoding="utf-8")
 
     @classmethod
     def for_video(cls, video: str) -> "Project":
@@ -105,6 +151,18 @@ class Project:
             d = json.loads(p.file.read_text(encoding="utf-8"))
             p.start, p.fps, p.processed = d.get("start", ""), d.get("fps", 25.0), d.get("processed", False)
             p.start_bron = d.get("start_bron", "")
+            if p.start_bron in ("", "klok"):
+                # Telling uit een eerdere versie (klok ging voor, of niets gevonden): de bestandsnaam gaat nu voor.
+                # Een met de hand ingevulde begintijd blijft staan.
+                dt, with_year = start_from_filename(video)
+                if dt is not None and (with_year or not p.start):
+                    p.start, p.start_bron = dt.isoformat(), "bestandsnaam+jaar" if with_year else "bestandsnaam"
+                elif dt is not None and p.start:
+                    try:
+                        p.start = dt.replace(year=datetime.fromisoformat(p.start).year).isoformat()
+                        p.start_bron = "bestandsnaam+jaar"
+                    except ValueError:
+                        pass
             p.settings = Settings(**d.get("settings", {}))
             p.lines = [CountLine(l["name"], tuple(l["p1"]), tuple(l["p2"])) for l in d.get("lines", [])]
             p.events = [Event(**e) for e in d.get("events", [])]
@@ -115,11 +173,6 @@ class Project:
                 # Telling uit versie 1.x: de oude categorienaam omzetten naar de huidige klasse.
                 e.category, e.category_auto = modern(e.category), modern(e.category_auto)
         else:
-            # Eerst de klok in beeld lezen (met jaartal); lukt dat niet, dan de bestandsnaam (jaar geschat).
-            dt = klok.begintijd(video) if Path(video).exists() else None
-            p.start_bron = "klok" if dt else ""
-            if dt is None:
-                dt = parse_start_from_filename(video)
-                p.start_bron = "bestandsnaam" if dt else ""
+            dt, p.start_bron = find_start(video)
             p.start = dt.isoformat() if dt else ""
         return p

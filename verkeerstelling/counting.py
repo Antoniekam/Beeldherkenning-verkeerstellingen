@@ -369,7 +369,7 @@ class Counter:
         elif self.junction and len(crossings) >= 2 and first[1] != last[1]:
             stream = f"{first[1]} → {last[1]}"
         else:
-            direction, unsure = self._direction(track, first[1], first[2])
+            direction, unsure = self._direction(track, first[1], first[2], first[4])
             stream = f"{first[1]} ({'heen' if direction > 0 else 'terug'})"
             if unsure:
                 reasons.append("rijrichting onzeker")
@@ -577,14 +577,22 @@ class Counter:
         a, b = np.median(pts[:k], axis=0), np.median(pts[-k:], axis=0)
         return float(np.hypot(*(b - a)))
 
-    def _direction(self, track, line_name: str, recorded: int):
-        """Rijrichting uit de hele beweging van het voertuig: waar het begon en waar het eindigde ten opzichte
-        van de tellijn. Dat is betrouwbaarder dan het ene moment van kruisen, waar een kader kan verspringen
-        (bijvoorbeeld bij een deels afgedekte vrachtwagen). Geeft (richting, onzeker) terug."""
+    def _direction(self, track, line_name: str, recorded: int, at: int | None = None):
+        """Rijrichting uit de hele beweging van het voertuig: waar het was vóór en na het kruisen van de
+        tellijn. Dat is betrouwbaarder dan het ene moment van kruisen, waar een kader kan verspringen
+        (bijvoorbeeld bij een deels afgedekte vrachtwagen). `at` is de plek van het kruisen in het spoor.
+        Geeft (richting, onzeker) terug."""
         line = next((l for l in self.lines if l.name == line_name), None)
         pts = np.array([anchor(o[1]) for o in track.history])
         if line is None or len(pts) < 4:
             return recorded, False
+        if at is not None and 2 <= at <= len(pts) - 2:
+            # Het spoor lag vóór het kruisen aan de ene kant en erna aan de andere: een gewone passage. Begin en
+            # eind van het spoor zeggen dat niet altijd: een voertuig dat van de camera wegrijdt is na de lijn nog
+            # lang in de verte te zien, zodat ook het eerste derde van zijn spoor al voorbij de lijn ligt.
+            b0, b1 = line.side(np.median(pts[:at], axis=0)), line.side(np.median(pts[at:], axis=0))
+            if (b0 > 0) != (b1 > 0):
+                return (1 if b1 > 0 else -1), False
         k = max(1, len(pts) // 3)
         s0, s1 = line.side(np.median(pts[:k], axis=0)), line.side(np.median(pts[-k:], axis=0))
         if (s0 > 0) != (s1 > 0):

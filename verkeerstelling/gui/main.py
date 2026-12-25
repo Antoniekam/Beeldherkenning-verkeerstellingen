@@ -23,7 +23,7 @@ from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
-from ..project import Project
+from ..project import Project, start_from_filename
 from .leren import LerenTab
 
 
@@ -59,6 +59,18 @@ def tint(naam: str) -> str:
 
 def style() -> str:
     return STYLE.replace("ROOD", tint("ROOD")).replace("GRIJS", tint("GRIJS"))
+
+
+def log_error(exc_info=None) -> None:
+    """Schrijft een onverwachte fout naar fouten.log naast de modellenmap (%LOCALAPPDATA%\\Verkeerstelling), zodat
+    achteraf te zien is wat er misging. Het programma zelf heeft geen venster voor foutmeldingen."""
+    import traceback
+    try:
+        with open(models_dir().parent / "fouten.log", "a", encoding="utf-8") as f:
+            f.write(f"\n--- {datetime.now():%Y-%m-%d %H:%M:%S}\n")
+            f.write("".join(traceback.format_exception(*(exc_info or sys.exc_info()))))
+    except OSError:
+        pass
 
 
 def to_pixmap(frame: np.ndarray) -> QPixmap:
@@ -267,6 +279,8 @@ class ClipPlayer(QLabel):
         self.pos = 0
         self.box = None
         self.cross = 0
+        self.clip: list = []        # de beelden van het huidige fragment (JPEG), voor het herhalen
+        self.clip_full = False
 
     def open(self, video: str):
         self.close_video()
@@ -284,19 +298,40 @@ class ClipPlayer(QLabel):
         a = max(0, min(ev.frame_start, ev.frame) - int(0.3 * fps), ev.frame - int(2.5 * fps))
         b = min(max(ev.frame_end, ev.frame) + int(0.3 * fps), ev.frame + int(2.5 * fps))
         self.range, self.box, self.cross = (a, max(b, a + 2)), ev.box, ev.frame
-        self._seek()
+        self.clip, self.clip_full = [], False
+        self.pos = self.range[1]        # het eerste beeld springt naar het begin; zo reageert de lijst meteen
         self.timer.start(int(1000 / max(1.0, fps)))
 
     def _seek(self):
         self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.range[0])
         self.pos = self.range[0]
 
+    def _show(self, frame):
+        pm = to_pixmap(np.ascontiguousarray(frame))
+        self.setPixmap(pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
     def _tick(self):
+        if not self.isVisible():
+            return                  # een ander tabblad staat voor: niets afspelen
+        if self.clip_full:
+            # Herhalen uit het geheugen. Terugspringen in de video kost elke keer tijd (op een netwerk- of
+            # cloudmap veel) en hield het hele programma dan even op.
+            self.pos = self.pos + 1 if self.pos + 1 < len(self.clip) else 0
+            self._show(cv2.imdecode(self.clip[self.pos], cv2.IMREAD_COLOR))
+            return
         if self.pos >= self.range[1]:
+            if self.clip:
+                self.clip_full, self.pos = True, -1
+                return
             self._seek()
         ok, frame = self.cap.read()
         if not ok:
-            self._seek()
+            if self.clip:
+                self.clip_full, self.pos = True, -1
+            else:
+                self.timer.stop()   # de video is niet te lezen: niet blijven proberen
+                self.setPixmap(QPixmap())
+                self.setText("De video is niet te lezen")
             return
         self.pos += 1
         if self.box:
@@ -310,8 +345,10 @@ class ClipPlayer(QLabel):
             cw, ch = int(min(w, side * 1.6)), int(min(h, side))
             ax, ay = int(min(max(0, cx - cw // 2), w - cw)), int(min(max(0, cy - ch // 2), h - ch))
             frame = frame[ay:ay + ch, ax:ax + cw]
-        pm = to_pixmap(np.ascontiguousarray(frame))
-        self.setPixmap(pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        ok, jpg = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        if ok and len(self.clip) < 400:
+            self.clip.append(jpg)
+        self._show(frame)
 
 
 class MainWindow(QMainWindow):
@@ -454,7 +491,9 @@ class MainWindow(QMainWindow):
                         break
             self.projects[path] = p
             self.save_list()
-        if select:
+        if select and self.worker and self.worker.isRunning():
+            self.refresh_list()         # tijdens het verwerken alleen in de lijst zetten; instellen kan daarna
+        elif select:
             self.refresh_list()
             self.open_video(path)
 
@@ -495,11 +534,22 @@ class MainWindow(QMainWindow):
         self.refresh_list()
 
     def on_video_selected(self, item, _prev=None):
-        if item and not (self.worker and self.worker.isRunning()):
-            path = item.data(Qt.UserRole)
-            if not self.project or self.project.video != path:
-                self.store_setup()
-                self.open_video(path)
+        if not item:
+            return
+        path = item.data(Qt.UserRole)
+        if self.worker and self.worker.isRunning():
+            # Tijdens het verwerken: een video die al klaar is kun je nakijken, de rest toont de voortgang.
+            p = self.projects.get(path)
+            if p is not None and p.processed and path != getattr(self, "_busy", None):
+                if not self.project or self.project.video != path or not self.tabs.isTabEnabled(2):
+                    self.open_video(path)
+                self.tabs.setCurrentIndex(2)
+            else:
+                self.tabs.setCurrentIndex(1)
+            return
+        if not self.project or self.project.video != path:
+            self.store_setup()
+            self.open_video(path)
 
     # ---------------------------------------------------------------- 1. Instellen
     def _build_setup(self):
@@ -749,6 +799,7 @@ class MainWindow(QMainWindow):
             self.clock_img.setPixmap(QPixmap())
             self.clock_img.setText("geen klok gevonden")
         self.start_edit.setToolTip({"klok": "Gelezen uit de klok in beeld.",
+                                    "bestandsnaam+jaar": "Uit de bestandsnaam.",
                                     "bestandsnaam": "Uit de bestandsnaam; het jaar staat daar niet in en is geschat."}
                                    .get(p.start_bron, ""))
         self.frame_size = (frame.shape[1], frame.shape[0])
@@ -974,6 +1025,11 @@ class MainWindow(QMainWindow):
         if p is self.project and self._start_unknown:
             out.append(instelcheck.Punt(1, "Vul de begintijd van de opname in (vergelijk met de klok in beeld). "
                                            "Anders kloppen de tijden in Excel niet."))
+        naam, met_jaar = start_from_filename(p.video)
+        if p.start_bron == "hand" and naam is not None and met_jaar and p.start_dt() \
+                and abs((p.start_dt() - naam).total_seconds()) > 60:
+            out.append(instelcheck.Punt(1, f"De ingevulde begintijd ({p.start_dt():%d-%m-%Y %H:%M:%S}) wijkt af van de "
+                                           f"bestandsnaam ({naam:%d-%m-%Y %H:%M:%S}). Controleer welke klopt."))
         elif p.start_bron == "bestandsnaam":
             out.append(instelcheck.Punt(1, "De begintijd komt uit de bestandsnaam; het jaar staat daar niet in en is "
                                            "geschat. Vergelijk met de klok in beeld."))
@@ -1088,12 +1144,14 @@ class MainWindow(QMainWindow):
         for p in projects:
             p.processed = False
             p.save()
-        self.player.timer.stop()
+        # Een al verwerkte video die nu niet opnieuw wordt verwerkt, blijft na te kijken tijdens het verwerken.
+        review = bool(self.project and self.project.processed)
+        if not review:
+            self.player.timer.stop()
         self.tabs.setTabEnabled(1, True)
         self.tabs.setTabEnabled(0, False)
-        self.tabs.setTabEnabled(2, False)
+        self.tabs.setTabEnabled(2, review)
         self.tabs.setCurrentIndex(1)
-        self.video_list.setEnabled(False)
         self.run_title = ""
         self._busy = None
         self.run_status.setText("Modellen laden…")
@@ -1151,11 +1209,13 @@ class MainWindow(QMainWindow):
 
     def _after_run(self):
         self.tabs.setTabEnabled(0, True)
-        self.video_list.setEnabled(True)
         self.refresh_list()
 
     def on_done(self):
+        reviewing = self.tabs.currentIndex() == 2 and self.project is not None and self.project.processed
         self._after_run()
+        if reviewing:
+            return              # de gebruiker kijkt een andere video na: daar blijven
         target = self.project if (self.project and self.project.processed) else next(
             (p for p in self.worker.projects if p.processed), None)
         if target:
@@ -1206,7 +1266,9 @@ class MainWindow(QMainWindow):
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        # De breedte van de kolommen wordt na het vullen één keer bepaald (fill_table). Automatisch meeschalen
+        # rekent bij elke cel de hele tabel opnieuw door: bij 160 twijfelgevallen kostte elke klik seconden.
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemSelectionChanged.connect(self.on_select)
         split.addWidget(self.table)
@@ -1272,9 +1334,14 @@ class MainWindow(QMainWindow):
         mode = self.filter.currentData()
         self.visible_events = [e for e in self.project.events if self._matches(e, mode)]
         self.table.blockSignals(True)
+        self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(self.visible_events))
         for r, e in enumerate(self.visible_events):
             self._fill_row(r, e)
+        if not getattr(self, "_cols_sized", False) and self.visible_events:
+            self.table.resizeColumnsToContents()       # één keer; daarna houdt de gebruiker zijn eigen breedtes
+            self._cols_sized = True
+        self.table.setUpdatesEnabled(True)
         self.table.blockSignals(False)
         self.update_status()
         if self.visible_events:
@@ -1332,8 +1399,18 @@ class MainWindow(QMainWindow):
             b.setStyleSheet(f"font-weight:bold; background:{tint('GEKOZEN')};" if c == e.category and e.counted else "")
 
     def _apply(self, e, r):
-        self.project.save()
-        training.record(self.project, e)
+        # Opslaan of het bijhouden van de voorbeelden kan mislukken (bestand in gebruik, map niet bereikbaar).
+        # Dat mag het controleren niet stilzetten: de lijst gaat door en de melding staat onderaan.
+        fout = ""
+        try:
+            self.project.save()
+        except OSError as exc:
+            fout = f"Opslaan lukte niet ({exc}). De beoordeling staat nog wel in het scherm; probeer het zo opnieuw."
+        try:
+            training.record(self.project, e)
+        except Exception:
+            log_error()
+        self.statusBar().showMessage(fout, 15000) if fout else self.statusBar().clearMessage()
         if self.filter.currentData() == "todo":
             self.fill_table(keep_row=r)        # beoordeelde telling verdwijnt uit de lijst, volgende schuift op
         else:
@@ -1460,6 +1537,7 @@ def main():
         from .. import snelheidstest
         videos = [a for a in sys.argv[1:] if Path(a).is_file()]
         sys.exit(snelheidstest.write(videos[0] if videos else None))
+    sys.excepthook = lambda *info: log_error(info)      # fout in een knop of tabblad: vastleggen en doorgaan
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()
