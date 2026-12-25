@@ -407,14 +407,16 @@ paar tellen een andere over dezelfde arm binnen, dan springt het kader over. De 
 gooide daarna de rest van het spoor weg, dus ook de volledige rit van de tweede auto. Herstel (`HOP_KEEPS_REST`):
 volgt het spoor na de sprong een voertuig tot het over een andere arm wegrijdt, dan is dat een eigen rit. Camera 28
 blijft 107 en 121. Op de nieuwe stukken komen 5 tellingen bij (rbt 1, rbq 1, rbr 1, rbs 2); de vier die op beeld
-zijn nagekeken zijn echte auto's. Op drie oude dagstukken komen er 6 bij (rbd 1, rbg 3, rbf 2, alle ongemarkeerd):
-die op rbd is een echte auto uit O die eerder met een andere rit was samengevoegd, de andere vijf zijn nog niet op
-beeld nagekeken.
+zijn nagekeken zijn echte auto's. Op drie oude dagstukken komen er 6 bij, alle op beeld bekeken: rbd 1930, rbg 13020
+en rbf 6094 zijn echte auto's die eerder ontbraken, rbg 5582 waarschijnlijk ook, rbg 3988 is niet uit te maken en
+rbf 5178 (O → Z) is onterecht. Daarom krijgt een rit die met zo'n sprong begint de reden "spoor onderbroken", zodat
+hij bij het nakijken langskomt.
 
 | stuk | licht | voertuigen | gemist vóór / na herstel | juiste beweging | verkeerd | te veel |
 |---|---|---|---|---|---|---|
 | rbq | schemer | 37 | 1 / 0 | 35 (95%) | 2 | 4 (11%) |
 | rbt | dag | 56 | 1 / 0 | 56 | 0 gezien | 3 (5%) |
+| rbs | dag | 45 | 0 / 0 | 45 | 0 gezien | 8 (18%) |
 | rbr tot beeld 5200 | schemer | 39 | 0 / 0 | 38 | 1 | 5 (13%) |
 | rbr vanaf beeld 5200 | donker | ca. 15 | zie onder | | | |
 
@@ -422,5 +424,6 @@ beeld nagekeken.
 - rbr wordt halverwege donker (helderheid 53 → 35; onder 45 schakelt de app naar het nachtmodel). Met de volledige
   verwerking (`pipeline.run`, YOLOX-M in het donkere deel) ontbreken daar ongeveer 5 van de 9 auto's W → Z; met
   alleen het dagmodel 7. In het donker is de afslagtelling op deze rotonde dus niet bruikbaar.
-- rbs is nog niet voertuig voor voertuig nagekeken (alleen de twee nieuwe tellingen).
+- rbs: de 8 te veel zijn halve ritten Z → W die achter het eiland niet aan elkaar zijn gekoppeld (bestemming
+  geschat plus herkomst geschat), alle gemarkeerd.
 - Stukken en detecties: projectmap `testbeelden/rotonde-best/` (rbq t/m rbt, `bron.txt`).

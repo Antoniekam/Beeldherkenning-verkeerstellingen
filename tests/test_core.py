@@ -751,8 +751,10 @@ def test_box_hopping_onto_an_entering_car_keeps_that_cars_full_ride():
     hist += [(n + k, box(945.0 - 15 * k, 300.0), 0.8, 2) for k in range(30)]               # springt: over O terug
     x = hist[-1][1][0] + 40.0
     hist += [(n + 30 + k, box(x, 300.0 + 15 * k), 0.8, 2) for k in range(32)]              # en over Z weg
-    moves = {(m.origin, m.destination) for m in j.movements([Ride(ids=[1], history=hist)], now=1000)}
-    assert moves == {("W", "O"), ("O", "Z")}
+    found = j.movements([Ride(ids=[1], history=hist)], now=1000)
+    assert {(m.origin, m.destination) for m in found} == {("W", "O"), ("O", "Z")}
+    # De rit na de sprong is gemarkeerd om na te kijken, de eerste niet.
+    assert [bool(m.reasons) for m in sorted(found, key=lambda m: m.first[0])] == [False, True]
 
 
 def test_voorbereiding_meldt_voortgang_en_is_af_te_breken(tmp_path):
