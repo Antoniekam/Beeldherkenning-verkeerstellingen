@@ -26,6 +26,7 @@ PATRONEN = {
     "Autosnelweg / stroomweg: streep 3 m, tussenruimte 9 m": (3.0, 9.0),
     "Blokmarkering (in- en uitvoeging): blok 1 m, tussenruimte 3 m": (1.0, 3.0),
     "Weg buiten bebouwde kom (asstreep): streep 3 m, tussenruimte 3 m": (3.0, 3.0),
+    "Waarschuwingsstreep (voor kruispunt of bocht): streep 9 m, tussenruimte 3 m": (9.0, 3.0),
     "Binnen bebouwde kom: streep 1 m, tussenruimte 1 m": (1.0, 1.0),
 }
 
@@ -130,6 +131,8 @@ class IjkLijn:
 
     `lateraal`: afstand dwars op de weg tot de eerste ijklijn, in meters (eerste lijn 0).
     `streep`, `gat`: maat van de onderbroken markering in meters; streep 0 = doorgetrokken lijn.
+    gat < 0 = eigen afstand: de lijn loopt van p1 naar p2 langs de weg en is `streep` meter lang (zelf gemeten,
+    bijvoorbeeld op een luchtfoto of tussen twee lantaarnpalen).
     `punten`: gevonden streepbegin- en eindpunten [(index, 'b'|'e', x, y)], wordt door `zoek_strepen` gevuld."""
     p1: tuple
     p2: tuple
@@ -137,6 +140,10 @@ class IjkLijn:
     streep: float = 3.0
     gat: float = 9.0
     punten: list = field(default_factory=list)
+
+    @property
+    def eigen(self) -> bool:
+        return self.gat < 0 and self.streep > 0
 
 
 def zoek_strepen(gray: np.ndarray, lijn: IjkLijn, band: float | None = None) -> list:
@@ -268,6 +275,57 @@ def _nummer(t: np.ndarray, lens: np.ndarray | None = None, ratio: float | None =
     return [int(i - lo) if k else None for i, k in zip(ir, ok)]
 
 
+def tussenstrepen(gray: np.ndarray, lijn: IjkLijn) -> list:
+    """Voor een lijn met een eigen afstand die van het begin van een streepje naar het begin van een streepje
+    verderop is getrokken: het begin van de streepjes daartussen, als [(x, y)]. Die liggen op gelijke afstanden
+    langs de weg en leggen zo vast hoe de weg in de verte krimpt, nauwkeuriger dan de kantlijnen dat kunnen.
+    Leeg als de uiteinden niet op het begin van een streepje liggen of het patroon onduidelijk is."""
+    import cv2
+    H, W = gray.shape[:2]
+    p1, p2 = np.array(lijn.p1, float), np.array(lijn.p2, float)
+    L = float(np.linalg.norm(p2 - p1))
+    if L < 40:
+        return []
+    d = (p2 - p1) / L
+    nrm = np.array([-d[1], d[0]])
+    k = int(max(9, W / 80)) | 1
+    th = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    band = int(max(5, W / 160))
+    marge = int(max(8, L * 0.04))
+    ts = np.arange(-marge, int(L) + marge + 1)
+    prof = np.zeros(len(ts))
+    for j, t in enumerate(ts):
+        q = p1 + d * t
+        pts = np.round(q[None, :] + nrm[None, :] * np.arange(-band, band + 1)[:, None]).astype(int)
+        ok = (pts[:, 0] >= 0) & (pts[:, 0] < W) & (pts[:, 1] >= 0) & (pts[:, 1] < H)
+        if ok.any():
+            prof[j] = th[pts[ok, 1], pts[ok, 0]].max()
+    prof = np.convolve(prof, np.ones(3) / 3, mode="same")
+    hoog = float(np.percentile(prof, 90))
+    if hoog < 20:
+        return []
+    aan = prof > 0.5 * hoog
+    # stukjes 'aan': korte gaten dichten, korte vlekjes weg
+    stukken, start = [], None
+    for j, a in enumerate(np.append(aan, False)):
+        if a and start is None:
+            start = j
+        elif not a and start is not None:
+            if stukken and start - stukken[-1][1] < 4:
+                stukken[-1][1] = j
+            else:
+                stukken.append([start, j])
+            start = None
+    stukken = [(a, b) for a, b in stukken if b - a >= 5]
+    begins = [ts[a] for a, _ in stukken]
+    if len(begins) < 3 or min(abs(b) for b in begins) > marge or min(abs(b - L) for b in begins) > marge:
+        return []
+    binnen = [b for b in begins if marge < b < L - marge]
+    if not binnen or len(binnen) > 12:
+        return []
+    return [tuple(p1 + d * b) for b in binnen]
+
+
 def zoek_lijn(gray: np.ndarray, lijn: IjkLijn, band: float | None = None) -> list:
     """Punten op een doorgetrokken lijn: per stukje langs de getekende lijn het helderste punt dwars erop
     (top-hat), daarna een tweedegraads kromme erdoor. Geeft [(x, y)], leeg als er geen lijn te zien is."""
@@ -312,6 +370,8 @@ class Ijking:
     rest_px: float = 0.0         # gemiddelde restfout van de ijkpunten in beeldpunten
     controle: str = ""           # uitleg van de zelfcontrole (lengte van de streepjes, periode per lijn)
     rel_fout: float = 0.01       # geschatte relatieve fout van de schaal (1 = 100%), als standaardafwijking
+    wijze: str = "twee lijnen"   # "twee lijnen" (twee onderbroken lijnen), "drie lijnen" (één gemeten lijn en twee
+                                 # evenwijdige lijnen ernaast) of "horizon" (één gemeten lijn, camera recht aangenomen)
     lijnen: list = field(default_factory=list)   # de getekende ijklijnen, om te tonen en te bewaren
     camera: list | None = None   # plaats van de camera (x, y, hoogte) in meters, None = niet te bepalen
 
@@ -328,7 +388,7 @@ class Ijking:
 
     def to_dict(self):
         return {k: getattr(self, k) for k in ("H", "y_min", "y_max", "x_min", "x_max", "rest_px", "controle", "rel_fout",
-                                              "camera")} | {
+                                              "camera", "wijze")} | {
             "lijnen": [{"p1": list(l.p1), "p2": list(l.p2), "lateraal": l.lateraal, "streep": l.streep, "gat": l.gat,
                         "punten": l.punten} for l in self.lijnen]}
 
@@ -343,10 +403,21 @@ class Ijking:
 VERF_SPREIDING = 0.007  # standaardafwijking van de geschilderde periode per lijn (luchtfotometing)
 MAX_REST = 0.003       # gemiddelde restfout (deel van de beeldbreedte) waarboven een ijking wordt afgekeurd
 MAX_REL_FOUT = 0.03    # idem voor de geschatte schaalfout (3%)
+# Extra schaalfout (standaardafwijking) per manier van ijken; "twee lijnen" is de gemeten basis.
+FOUT_WIJZE = {"twee lijnen": 0.0, "drie lijnen": 0.02, "horizon": 0.04}
+FOUT_EIGEN = 0.02      # een zelf opgegeven afstand: aanklikken en opmeten
 
 
 def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
-    """Bepaalt de homografie uit twee of meer ijklijnen, waarvan minstens twee onderbroken.
+    """Bepaalt de homografie uit twee of meer ijklijnen.
+
+    Het nauwkeurigst zijn twee onderbroken lijnen. Op een gewone weg met alleen een middenstreep kan het ook met
+    één gemeten lijn (onderbroken, of een zelf opgegeven afstand langs de weg) en evenwijdige lijnen ernaast:
+    - twee of meer andere lijnen op verschillende dwarsafstand (bijvoorbeeld beide kantstrepen): de verhouding
+      van de dwarsafstanden legt de laatste vrijheid vast (hoe de schaal dwars over de weg verloopt);
+    - één andere lijn: dan neemt het programma aan dat de camera recht hangt (horizon horizontaal in beeld).
+      Hangt hij scheef, dan wijkt de snelheid af naarmate een voertuig verder naast de gemeten lijn rijdt;
+      de marge is daarom ruimer.
 
     Elke onderbroken lijn levert het midden van elk streepje (bekende afstand langs de weg, bekende
     dwarspositie); een doorgetrokken lijn levert alleen zijn dwarspositie (extra controle). De dwarsafstand
@@ -356,18 +427,34 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
     from scipy.optimize import least_squares
     if gray is not None:
         for l in lijnen:
-            if l.streep > 0 and not l.punten:
+            if l.streep > 0 and not l.eigen and not l.punten:
                 l.punten = zoek_strepen(gray, l)
-    dashed = [l for l in lijnen if l.streep > 0 and len(l.punten) >= 8]  # minstens vier streepjes (nummering controleerbaar)
-    if len(dashed) < 2:
-        # Met één onderbroken lijn ligt de schaal langs de weg alleen op die lijn zelf vast: er is een
-        # projectieve vervorming die die lijn ongemoeid laat en de andere rijstroken uitrekt of inkrimpt
-        # (nagerekend: ook met een cameramodel met onbekende brandpuntsafstand blijft één vrijheid over).
-        raise ValueError("Er zijn twee onderbroken lijnen met elk minstens vier gevonden streepjes nodig. De tweede mag "
-                         "op de andere rijbaan liggen; de dwarsafstand hoeft niet precies te kloppen.")
-    if len({round(l.lateraal, 2) for l in lijnen}) < 2:
+    eigen = [l for l in lijnen if l.eigen]
+    # minstens vier streepjes (nummering controleerbaar); met een eigen afstand of kantlijnen erbij volstaan er drie
+    dashed = [l for l in lijnen if l.streep > 0 and not l.eigen and len(l.punten) >= 8]
+    if not dashed and not eigen:
+        dashed = [l for l in lijnen if l.streep > 0 and not l.eigen and len(l.punten) >= 6][:1]
+    gemeten = dashed + eigen
+    if not gemeten:
+        raise ValueError("Er is geen onderbroken lijn met minstens drie gevonden streepjes. Teken de ijklijn precies "
+                         "over de streepjes, of kies 'Eigen afstand' en vul in hoe lang de lijn in het echt is.")
+    laterals = sorted({round(l.lateraal, 2) for l in lijnen})
+    if len(laterals) < 2:
         raise ValueError("Teken minstens twee evenwijdige lijnen met een verschillende dwarsafstand.")
+    # Met één gemeten lijn ligt de schaal langs de weg alleen op die lijn zelf vast: er blijft een projectieve
+    # vervorming over die die lijn ongemoeid laat en de andere rijstroken uitrekt of inkrimpt. Drie evenwijdige
+    # lijnen op bekende dwarsafstand leggen die vast; anders de aanname dat de horizon horizontaal in beeld ligt.
+    wijze = "twee lijnen" if len(gemeten) >= 2 else "drie lijnen" if len(laterals) >= 3 else "horizon"
     obs_img, obs_w = [], []
+    for l in eigen:
+        obs_img += [tuple(l.p1), tuple(l.p2)]
+        obs_w += [(l.lateraal, 0.0), (l.lateraal, l.streep)]
+        if gray is not None and not l.punten:
+            l.punten = [(i + 1, "t", x, y) for i, (x, y) in enumerate(tussenstrepen(gray, l))]
+        tussen = [(x, y) for _, k, x, y in l.punten if k == "t"]
+        for i, q in enumerate(tussen):
+            obs_img.append(q)
+            obs_w.append((l.lateraal, l.streep * (i + 1) / (len(tussen) + 1)))
     for l in dashed:
         per = l.streep + l.gat
         # Het midden van elk streepje: begin en eind schuiven door onscherpte allebei iets naar buiten, het
@@ -381,7 +468,7 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
     obs_img, obs_w = np.array(obs_img), np.array(obs_w)
     solid = []
     for l in lijnen:
-        if l.streep <= 0 or (l not in dashed):
+        if l not in gemeten:
             if gray is not None and not l.punten:
                 l.punten = [(-1, "l", x, y) for x, y in zoek_lijn(gray, l)]
             pts = [(x, y) for _, k, x, y in l.punten if k == "l"]
@@ -396,12 +483,16 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
     # loodrechte voetpunten op een doorgetrokken lijn).
     import cv2
     def corners():
-        l1 = dashed[0]
-        pts = [p for p in l1.punten if p[1] == "b"]
-        a, b = pts[0], pts[-1]
-        per = l1.streep + l1.gat
-        src = [(a[2], a[3]), (b[2], b[3])]
-        dst = [(l1.lateraal, a[0] * per), (l1.lateraal, b[0] * per)]
+        l1 = gemeten[0]
+        if l1.eigen:
+            src = [tuple(l1.p1), tuple(l1.p2)]
+            dst = [(l1.lateraal, 0.0), (l1.lateraal, l1.streep)]
+        else:
+            pts = [p for p in l1.punten if p[1] == "b"]
+            a, b = pts[0], pts[-1]
+            per = l1.streep + l1.gat
+            src = [(a[2], a[3]), (b[2], b[3])]
+            dst = [(l1.lateraal, a[0] * per), (l1.lateraal, b[0] * per)]
         other = next(l for l in lijnen if l is not l1 and abs(l.lateraal - l1.lateraal) > 0.01)
         q1, q2 = np.array(other.p1, float), np.array(other.p2, float)
         for (x, y), (_, wy) in zip(src[::-1], dst[::-1]):
@@ -413,6 +504,17 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
 
     H0 = corners()
     y_lo, y_hi = float(obs_w[:, 1].min()), float(obs_w[:, 1].max())
+    breed = float(gray.shape[1]) if gray is not None else float(max(1280.0, np.abs(obs_img).max()))
+    anker = None
+    if len(gemeten) == 1:
+        # Eén gemeten lijn: waar 'even ver langs de weg' op de andere lijnen ligt, is vrij (een scheve verschuiving
+        # die voor de snelheid niets uitmaakt). Vastleggen op het voetpunt in beeld, zoals de beginschatting.
+        l1 = gemeten[0]
+        other = next(l for l in lijnen if l is not l1 and abs(l.lateraal - l1.lateraal) > 0.01)
+        q1, q2 = np.array(other.p1, float), np.array(other.p2, float)
+        v = q2 - q1
+        f = np.dot(obs_img[0] - q1, v) / np.dot(v, v)
+        anker = (q1 + f * v, float(obs_w[0, 1]))
 
     def project(Hw, w):                         # wereld -> beeld
         h = np.c_[w, np.ones(len(w))] @ Hw.T
@@ -436,6 +538,13 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
                 d = e[1] - e[0]
                 n = np.array([-d[1], d[0]]) / (np.linalg.norm(d) + 1e-9)
                 r.append((q - e[0]) @ n)
+        if anker is not None:
+            Hi = np.linalg.inv(Hw)
+            a = Hi @ np.array([anker[0][0], anker[0][1], 1.0])
+            r.append([(a[1] / a[2] - anker[1]) * 20.0])            # meters -> ongeveer beeldpunten
+            if wijze == "horizon":
+                hor = Hi[2]                                         # de horizon in beeld: hor . (u, v, 1) = 0
+                r.append([hor[0] / (abs(hor[1]) + 1e-12) * breed])  # helling 0: horizontaal
         return np.concatenate(r)
 
     sol = least_squares(resid, Hw0.ravel()[:8], loss="soft_l1", f_scale=1.5)
@@ -449,7 +558,7 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
     # beide vrij gemeten met de uitkomst.
     cal = Ijking(H=Hm.tolist(), y_min=float(obs_w[:, 1].min()), y_max=float(obs_w[:, 1].max()),
                  x_min=float(min(l.lateraal for l in lijnen)), x_max=float(max(l.lateraal for l in lijnen)),
-                 rest_px=round(rest, 2), lijnen=lijnen)
+                 rest_px=round(rest, 2), lijnen=lijnen, wijze=wijze)
     checks, rels = [], []
     for l in dashed:
         pts = {(i, k): (x, y) for i, k, x, y in l.punten}
@@ -472,15 +581,25 @@ def ijk(lijnen: list[IjkLijn], gray: np.ndarray | None = None) -> Ijking:
     span_px = np.linalg.norm(np.ptp(obs_img, 0)) + 1e-9
     # Daarbovenop: de geschilderde maat zelf. Op luchtfoto's (PDOK, 8 cm) van 112 onderbroken lijnen op 18
     # autosnelwegen was de periode gemiddeld 12,01 m met een spreiding van ongeveer 0,7% per lijn.
-    rel = float(np.hypot(VERF_SPREIDING / np.sqrt(len(dashed)), max(rest / span_px * 2, max(rels) if rels else 0.0)))
+    rel = float(np.hypot(VERF_SPREIDING / np.sqrt(max(1, len(dashed))),
+                         max(rest / span_px * 2, max(rels) if rels else 0.0)))
+    # Eén gemeten lijn: ruimere marge (nagemeten tegen de ijking met twee onderbroken lijnen, zie
+    # tools/meten/snelheid/README.md). Een eigen afstand is zo goed als hij is opgemeten of aangeklikt.
+    rel = float(np.sqrt(rel ** 2 + FOUT_WIJZE[wijze] ** 2 + (FOUT_EIGEN ** 2 if eigen and not dashed else 0.0)))
     cal.rel_fout = round(float(rel), 4)
+    if eigen:
+        checks.append(f"eigen afstand {eigen[0].streep:g} m")
+    if wijze != "twee lijnen":
+        checks.append("één gemeten lijn met kantlijnen" if wijze == "drie lijnen"
+                      else "één gemeten lijn, camera recht aangenomen")
     cal.controle = "; ".join(checks)
     if gray is not None:
         cam = camera_plaats(Hm, gray.shape)
         if cam is not None:
             cal.camera = [round(float(v), 2) for v in cam]
             cal.controle += f"; camera ca. {cam[2]:.1f} m boven de weg".replace(".", ",")
-    if rest > MAX_REST * (gray.shape[1] if gray is not None else 1280) or rel > MAX_REL_FOUT:
+    grens = float(np.sqrt(MAX_REL_FOUT ** 2 + FOUT_WIJZE[wijze] ** 2 + (FOUT_EIGEN ** 2 if eigen and not dashed else 0.0)))
+    if rest > MAX_REST * (gray.shape[1] if gray is not None else 1280) or rel > grens:
         raise ValueError(f"De ijking klopt niet goed genoeg ({cal.controle}; restfout {rest:.1f} beeldpunten). Teken "
                          "de lijnen opnieuw, precies over de streepjes, of kies twee andere onderbroken lijnen.")
     return cal
@@ -561,6 +680,9 @@ MIN_METERS = 4.0
 # -3,1% (referentiemeting, zie tools/meten/snelheid). Dwars: tot een rijbaanbreedte naast de buitenste ijklijn;
 # een andere rijbaan of weg verderop ligt vaak niet in hetzelfde vlak.
 BUITEN_DWARS = 12.0
+# IJking met één gemeten lijn en de aanname dat de camera recht hangt: alleen de rijstrook aan weerszijden van die
+# lijn. Verderop loopt de fout op (A1, camera 10: 2,5% op 3,5 m, 10% op 14 m naast de lijn).
+BUITEN_DWARS_HORIZON = 4.5
 
 
 def meet(history: list, ijking: Ijking, fps: float, frame_lo: int | None = None, frame_hi: int | None = None,
@@ -573,6 +695,9 @@ def meet(history: list, ijking: Ijking, fps: float, frame_lo: int | None = None,
     span = ijking.y_max - ijking.y_min
     lo, hi = ijking.y_min - rand * span, ijking.y_max + rand * span
     xlo, xhi = ijking.x_min - BUITEN_DWARS, ijking.x_max + BUITEN_DWARS
+    if ijking.wijze == "horizon":
+        x0 = next((l.lateraal for l in ijking.lijnen if l.streep > 0), 0.0)
+        xlo, xhi = x0 - BUITEN_DWARS_HORIZON, x0 + BUITEN_DWARS_HORIZON
     fr, pts = [], []
     for f, b, *_ in history:
         if (frame_lo is not None and f < frame_lo) or (frame_hi is not None and f > frame_hi):

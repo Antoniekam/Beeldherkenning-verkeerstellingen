@@ -78,6 +78,14 @@ op de weg hoeft niet precies te kloppen, die heeft geen invloed op de snelheid. 
 streepjes, controleert de uitkomst (lengte van de streepjes, periode per lijn, restfout) en weigert een ijking die
 niet klopt. Het gele raster moet daarna 6 m langs en 3,5 m dwars op de weg liggen.
 
+**Gewone weg met alleen een middenstreep.** Teken de eerste ijklijn over de middenstreep en daarna de kantstreep
+links en rechts (kies "Doorgetrokken lijn of kantstreep" en vul de afstand tot de middenstreep in, de ene kant plus,
+de andere min). Met één kantstreep kan het ook: dan neemt het programma aan dat de camera recht hangt, is de marge
+groter en wordt alleen de rijstrook aan weerszijden van de middenstreep gemeten. Zijn er te weinig streepjes in
+beeld (minder dan drie), kies dan **Eigen afstand**: trek een lijn langs de weg tussen twee punten waarvan je de
+afstand weet, het liefst van het begin van een streepje tot het begin van een streepje verderop (streep plus
+tussenruimte is buiten de bebouwde kom meestal 12 m), of een afstand van een luchtfoto of kaart.
+
 - Elke telling krijgt een snelheid in km/h met een **95%-marge** (meetspreiding van het spoor en onzekerheid van de
   ijking samen). In Excel staat een blad "Snelheid" met per stroom en categorie het gemiddelde, V50, V85, maximum en
   een verdeling per 10 km/h; in "Tellingen" en de CSV staan snelheid en marge per voertuig.
@@ -87,6 +95,9 @@ niet klopt. Het gele raster moet daarna 6 m langs en 3,5 m dwars op de weg ligge
   terwijl de camera er 30 per seconde opnam (alle snelheden zouden 17% te laag zijn). Het programma meet dat zelf.
 - Gemeten tegen een onafhankelijke referentie (176 voertuigen, A1 en A15): gemiddeld −0,4% afwijking; per rijrichting
   tussen −1,4% en +0,5%. Zie `tools/meten/snelheid/`.
+- Gewone weg (camera 130, eigen afstand van 24 m over de middenstreep plus twee kantstrepen), 46 voertuigen tegen
+  dezelfde soort referentie: gemiddeld +3,1%, spreiding 2,3%, 96% binnen de opgegeven marge. Minder nauwkeurig dan
+  op de snelweg, en dat staat ook in de marge per voertuig.
 
 ## Het programma leert van je correcties
 

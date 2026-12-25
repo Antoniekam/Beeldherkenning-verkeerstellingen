@@ -71,7 +71,8 @@ def geometrie(lines: list[CountLine], w: int, h: int, junction: bool = False, ij
                             "Geef de armen een naam"))
     if ijklijnen == 1 and not geijkt:
         out.append(Punt(1, "Snelheid: er is één ijklijn getekend. Teken er nog één langs een tweede onderbroken "
-                           "streep, anders wordt er geen snelheid gemeten.",
+                        "streep, of langs een kantstreep (kies dan 'Doorgetrokken lijn'). Zonder tweede lijn wordt "
+                        "geen snelheid gemeten.",
                         "Teken nog één ijklijn voor de snelheid"))
     return out
 
