@@ -184,3 +184,36 @@ def test_twijfelgeval_toont_tellingen_vlakbij(venster):
     assert "al 1 voertuig geteld" in win.ev_info.text() and len(win.player.buren) == 1
     p.events[1].status = "verwijderd"                           # een weggehaalde telling is geen buur meer
     assert win._buren(p.events[0]) == []
+
+
+def test_galerij_keurt_een_scherm_vol_in_een_keer_goed(venster):
+    """Eerste ronde: foto's per soort. Wat niet is aangeklikt is goedgekeurd; de rest komt één voor één terug."""
+    win, p = venster
+    (p.folder / "snapshots").mkdir(parents=True, exist_ok=True)
+    p.events = []
+    for i in range(1, 13):
+        naam = f"snapshots/s{i}.jpg"
+        cv2.imwrite(str(p.folder / naam), np.full((120, 160, 3), 100, np.uint8))
+        soort = cat.BESTEL if i > 8 else cat.PERSONENAUTO
+        p.events.append(Event(i, i, 5 * i, 10.0 * i, "Lijn A (heen)", soort, soort, 0.5, True, ["lage zekerheid"],
+                              box=[100, 100, 160, 140], snapshot=naam))
+    p.events[0].reasons = ["rijrichting onzeker"]               # niet voor de galerij: dat zie je niet op een foto
+    p.events[1].time_s = p.events[2].time_s                     # twee tellingen tegelijk: mogelijk dubbel
+    win.load_review()
+    assert win.galerij.isVisible() and not win.review_split.isVisible()
+    assert {e.id for e in win.galerij_tellingen()} == set(range(4, 13))
+    assert "Personenauto" in win.galerij.vraag.text() and len(win.galerij.tegels) == 5
+    QTest.keyClick(win, Qt.Key_2)                                # sneltoetsen van de lijst doen hier niets
+    QTest.keyClick(win, Qt.Key_Space)                            # nog niets aangeklikt: je kunt niet verder
+    assert all(e.status == "auto" for e in p.events) and "Nog 5 aanklikken" in win.galerij.ok_knop.text()
+    for t in win.galerij.tegels:
+        QTest.mouseClick(t, Qt.LeftButton)                       # één klik = klopt
+    QTest.mouseClick(win.galerij.tegels[1], Qt.LeftButton)       # nog een klik: telling 5 klopt niet
+    assert win.galerij.tegels[1].fout and win.galerij.ok_knop.isEnabled()
+    QTest.keyClick(win, Qt.Key_Space)
+    assert [e.status for e in p.events[3:8]] == ["bevestigd", "auto", "bevestigd", "bevestigd", "bevestigd"]
+    assert "Bestelauto" in win.galerij.vraag.text()
+    win.galerij.verplicht.setChecked(False)                      # verplichte klik uit: niet aangeklikt = goed
+    win.galerij.volgende()
+    assert not win.galerij.isVisible() and win.review_split.isVisible()
+    assert [e.id for e in win.visible_events] == [1, 2, 3, 5]    # wat overblijft: één voor één

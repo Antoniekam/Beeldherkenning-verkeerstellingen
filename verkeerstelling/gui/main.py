@@ -27,7 +27,7 @@ from ..classifier import Classifier
 from ..detector import MODEL_LABELS, MODEL_UITLEG, Detector, models_dir
 from ..project import Project, camera_uit_naam, start_from_filename
 from . import stijl
-from .controle import ClipPlayer, ControleTabel, to_pixmap
+from .controle import ClipPlayer, ControleTabel, Galerij, to_pixmap
 from .leren import LerenTab
 from .telkeuze import TelkeuzeVenster
 from .onderdelen import (
@@ -519,7 +519,7 @@ class MainWindow(QMainWindow):
 
     def keyPressEvent(self, e):
         """Pijltjes werken in Controleren ook als de lijst zelf de focus niet heeft (bijvoorbeeld na een klik)."""
-        if self.tabs.currentIndex() == 2 and self.review_split.isVisible() and not e.modifiers() & ~Qt.KeypadModifier:
+        if self.tabs.currentIndex() == 2 and not self.klaar.isVisible() and not e.modifiers() & ~Qt.KeypadModifier:
             if e.key() in (Qt.Key_Down, Qt.Key_Right):
                 return self.volgende()
             if e.key() in (Qt.Key_Up, Qt.Key_Left):
@@ -597,6 +597,24 @@ class MainWindow(QMainWindow):
         menu.addAction("Map openen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(p.video).parent))))
         menu.addAction("Uit de lijst halen", self.remove_video)
         menu.exec(self.video_list.viewport().mapToGlobal(pos))
+
+    @staticmethod
+    def _instelling(naam: str, standaard):
+        """Een keuze van de gebruiker die tussen sessies bewaard blijft (instellingen.json naast de videolijst)."""
+        try:
+            return json.loads((MainWindow._list_file().parent / "instellingen.json").read_text(encoding="utf-8")).get(naam, standaard)
+        except (OSError, ValueError):
+            return standaard
+
+    @staticmethod
+    def _instelling_zet(naam: str, waarde):
+        f = MainWindow._list_file().parent / "instellingen.json"
+        try:
+            alles = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+            alles[naam] = waarde
+            f.write_text(json.dumps(alles), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
 
     @staticmethod
     def _list_file() -> Path:
@@ -1888,9 +1906,18 @@ class MainWindow(QMainWindow):
         kl.addStretch(3)
         self.klaar.hide()
         lay.addWidget(self.klaar, 1)
+        # Eerste ronde: een scherm vol foto's per soort. Wat klopt is in één toets goedgekeurd.
+        self.galerij = Galerij()
+        self.galerij.verplicht.setChecked(self._instelling("galerij_verplicht", True))
+        self.galerij.verplicht.toggled.connect(lambda aan: self._instelling_zet("galerij_verplicht", aan))
+        self.galerij.pagina_klaar.connect(self._galerij_goed)
+        self.galerij.afgerond.connect(self._galerij_af)
+        self.galerij.hide()
+        lay.addWidget(self.galerij, 1)
         return w
 
     def _toon_klaar(self, klaar: bool):
+        self.galerij.hide()
         self.review_split.setVisible(not klaar)
         self.klaar.setVisible(klaar)
         if not klaar:
@@ -1919,6 +1946,45 @@ class MainWindow(QMainWindow):
         # Valt er iets te controleren, dan begin je daar. Anders meteen alle tellingen.
         self._vul_filter("todo" if any(self._matches(e, "todo") for e in self.project.events) else "all")
         self.fill_table()
+        self.start_galerij()
+
+    GALERIJ_VANAF = 6                      # bij minder twijfelgevallen is één voor één net zo snel
+
+    def galerij_tellingen(self) -> list:
+        """Twijfelgevallen voor de galerij: alleen die waar de soort de vraag is en een foto genoeg zegt. Twijfel
+        over de rijrichting en tellingen met een andere telling vlakbij (mogelijk dubbel) gaan één voor één, met
+        het filmpje en de buren in beeld."""
+        return [e for e in self.project.events
+                if e.open_twijfel and e.snapshot and pipeline.WAY_HINT not in e.reasons and not self._buren(e)
+                and (self.project.folder / e.snapshot).exists()]
+
+    def start_galerij(self):
+        ev = self.galerij_tellingen() if self.project and self.filter.currentData() == "todo" else []
+        if len(ev) < self.GALERIJ_VANAF:
+            return
+        # Per soort, de soort die het meest voorkomt eerst: op een scherm vol dezelfde soort valt een afwijker op.
+        per: dict = {}
+        for e in ev:
+            per.setdefault(e.category, []).append(e)
+        self.review_split.hide()
+        self.klaar.hide()
+        self.galerij.show()
+        QApplication.processEvents()       # eerst de maat van het vlak, dan pas de tegels verdelen
+        self.galerij.zet(sorted(per.items(), key=lambda kv: -len(kv[1])), self.project.folder)
+        self.setFocus()
+
+    def _galerij_goed(self, goed: list):
+        for e in goed:
+            self._keur(e)
+        try:
+            self.project.save()
+        except OSError:
+            log_error()
+        self.update_status()
+
+    def _galerij_af(self):
+        self.galerij.hide()
+        self.fill_table()                  # wat overblijft komt één voor één
 
     def _vul_filter(self, kies: str):
         """Alleen keuzes die in deze video iets opleveren."""
@@ -2065,6 +2131,8 @@ class MainWindow(QMainWindow):
         self._vul_filter(self.filter.currentData() or "all")
 
     def current(self):
+        if self.galerij.isVisible():       # in de galerij is er geen 'gekozen telling'; de sneltoetsen doen daar niets
+            return None, None
         r = self.table.currentRow()
         return (r, self.visible_events[r]) if 0 <= r < len(self.visible_events) else (None, None)
 
@@ -2189,6 +2257,8 @@ class MainWindow(QMainWindow):
         self._apply(e, r)
 
     def confirm(self):
+        if self.galerij.isVisible() and self.tabs.currentIndex() == 2:
+            return self.galerij.volgende()
         r, e = self.current()
         if e is None or self.tabs.currentIndex() != 2:
             return
@@ -2206,6 +2276,11 @@ class MainWindow(QMainWindow):
         self._apply(e, r)
 
     def volgende(self):
+        if self.galerij.isVisible() and self.tabs.currentIndex() == 2:
+            return self.galerij.volgende()
+        self._volgende()
+
+    def _volgende(self):
         """Pijl omlaag of rechts. In 'Te controleren' is verdergaan hetzelfde als goedkeuren; in de andere lijsten
         blader je alleen, anders zou bladeren door alle tellingen ze ongezien goedkeuren."""
         r, e = self.current()

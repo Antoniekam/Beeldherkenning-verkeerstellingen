@@ -8,11 +8,13 @@ from __future__ import annotations
 import cv2
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QTableWidget
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtWidgets import (
+    QGridLayout, QHBoxLayout, QPushButton, QStyle, QStyledItemDelegate, QTableWidget, QVBoxLayout, QWidget,
+)
 
 from . import stijl
-from .onderdelen import BeeldVlak
+from .onderdelen import BeeldVlak, Schakelaar, tekstlabel
 
 
 def _bgr(kleur: str) -> tuple:
@@ -283,3 +285,181 @@ class ClipPlayer(BeeldVlak):
             p.setBrush(QColor(stijl.GROEN if goed else stijl.ROOD))
             p.drawEllipse(rond)
             p.drawPixmap(rond.adjusted(9, 9, -9, -9).toRect(), stijl.tekening("vink" if goed else "min", "#ffffff", 26))
+
+
+class Tegel(QWidget):
+    """Eén telling in de galerij: de foto van het moment van tellen. Eén klik = klopt (groen), nog een klik of de
+    rechtermuisknop = klopt niet (rood)."""
+    gewijzigd = Signal()
+
+    def __init__(self, telling, beeld: QPixmap):
+        super().__init__()
+        self.telling, self.beeld = telling, beeld
+        self.oordeel = ""                  # "", "goed" of "fout"
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumSize(120, 100)
+        self.setToolTip("Klik: klopt. Nog een keer klikken of rechtsklikken: klopt niet (andere soort, geen voertuig "
+                        "of dubbel).")
+
+    @property
+    def fout(self) -> bool:
+        return self.oordeel == "fout"
+
+    def mousePressEvent(self, e):
+        self.oordeel = "fout" if e.button() == Qt.RightButton or self.oordeel == "goed" else "goed"
+        self.update()
+        self.gewijzigd.emit()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        vak = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+        pad = QPainterPath()
+        pad.addRoundedRect(vak, 10, 10)
+        p.fillPath(pad, QColor(stijl.BEELD))
+        if not self.beeld.isNull():
+            s = min(vak.width() / self.beeld.width(), vak.height() / self.beeld.height())
+            w, h = self.beeld.width() * s, self.beeld.height() * s
+            p.setClipPath(pad)
+            p.drawPixmap(QRectF(vak.center().x() - w / 2, vak.center().y() - h / 2, w, h), self.beeld, QRectF(self.beeld.rect()))
+            p.setClipping(False)
+        if self.oordeel == "goed":
+            p.setPen(QPen(QColor("#30a14e"), 4))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(vak, 10, 10)
+            rond = QRectF(vak.right() - 38, vak.top() + 8, 30, 30)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#30a14e"))
+            p.drawEllipse(rond)
+            p.drawPixmap(rond.adjusted(6, 6, -6, -6).toRect(), stijl.tekening("vink", "#ffffff", 18))
+        if self.fout:
+            p.fillPath(pad, QColor(196, 35, 28, 70))
+            p.setPen(QPen(QColor(stijl.ROOD), 4))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(vak, 10, 10)
+            rond = QRectF(vak.right() - 38, vak.top() + 8, 30, 30)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(stijl.ROOD))
+            p.drawEllipse(rond)
+            p.setPen(QPen(QColor("#ffffff"), 3, Qt.SolidLine, Qt.RoundCap))
+            k = rond.adjusted(9, 9, -9, -9)
+            p.drawLine(k.topLeft(), k.bottomRight())
+            p.drawLine(k.topRight(), k.bottomLeft())
+
+
+class Galerij(QWidget):
+    """Eerste ronde van het controleren: per voertuigsoort een scherm vol foto's. Alles wat klopt keur je in één
+    keer goed; wat niet klopt klik je aan en komt daarna één voor één terug. Foto's in plaats van filmpjes: die
+    staan er meteen, ook als de video op een netwerkmap staat."""
+    pagina_klaar = Signal(list)            # de tellingen van deze pagina die kloppen
+    afgerond = Signal()
+    TEGEL = (190, 165)                     # kleinste maat van een tegel
+
+    def __init__(self):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(10)
+        kop = QHBoxLayout()
+        tekst = QVBoxLayout()
+        tekst.setSpacing(2)
+        self.vraag = tekstlabel("", "kop")
+        self.sub = tekstlabel("", "uitleg")
+        tekst.addWidget(self.vraag)
+        tekst.addWidget(self.sub)
+        kop.addLayout(tekst, 1)
+        # Standaard klik je elke foto aan: dat dwingt je om echt te kijken. Wie dat niet wil, zet het uit; dan
+        # geldt alles wat je niet aanklikt als goed.
+        self.verplicht = Schakelaar("Elke foto aanklikken")
+        self.verplicht.setChecked(True)
+        self.verplicht.setToolTip("Aan: je klikt elke foto aan als goed (één klik) of fout (twee keer klikken of "
+                                  "rechtsklikken); pas dan kun je verder.\nUit: je klikt alleen de fouten aan, de rest "
+                                  "geldt als goed. Sneller, maar je kijkt minder goed.")
+        self.verplicht.toggled.connect(lambda _: self._tekst())
+        kop.addWidget(self.verplicht, 0, Qt.AlignVCenter)
+        self.stuk_knop = QPushButton("Eén voor één nakijken")
+        self.stuk_knop.setToolTip("Sla de galerij over en bekijk elke telling apart, met het filmpje erbij.")
+        self.stuk_knop.clicked.connect(self.afgerond.emit)
+        kop.addWidget(self.stuk_knop, 0, Qt.AlignVCenter)
+        self.ok_knop = QPushButton()
+        self.ok_knop.setObjectName("primary")
+        self.ok_knop.setToolTip("Sneltoets: spatie, Enter of pijl omlaag.")
+        self.ok_knop.clicked.connect(self.volgende)
+        kop.addWidget(self.ok_knop, 0, Qt.AlignVCenter)
+        lay.addLayout(kop)
+        self.vlak = QWidget()
+        self.rooster = QGridLayout(self.vlak)
+        self.rooster.setContentsMargins(0, 0, 0, 0)
+        self.rooster.setSpacing(6)
+        lay.addWidget(self.vlak, 1)
+        self.groepen: list = []            # (soort, [tellingen]) die nog niet getoond zijn
+        self.tegels: list[Tegel] = []
+        self.map = None
+        self.gedaan = self.totaal = 0
+
+    def zet(self, groepen: list, map_):
+        """`groepen`: (soort, tellingen) in de volgorde waarin ze langskomen; `map_`: de map van de telling."""
+        self.groepen = [(soort, list(ev)) for soort, ev in groepen if ev]
+        self.map = map_
+        self.gedaan, self.totaal = 0, sum(len(ev) for _, ev in self.groepen)
+        self._toon()
+
+    def per_pagina(self) -> int:
+        b, h = max(self.vlak.width(), 400), max(self.vlak.height(), 300)
+        return max(2, b // self.TEGEL[0]) * max(1, h // self.TEGEL[1])
+
+    def _toon(self):
+        for t in self.tegels:
+            t.setParent(None)
+            t.deleteLater()
+        self.tegels = []
+        if not self.groepen:
+            return
+        soort, ev = self.groepen[0]
+        kolommen = max(2, max(self.vlak.width(), 400) // self.TEGEL[0])
+        for i, e in enumerate(ev[:self.per_pagina()]):
+            t = Tegel(e, QPixmap(str(self.map / e.snapshot)) if e.snapshot else QPixmap())
+            t.gewijzigd.connect(self._tekst)
+            self.rooster.addWidget(t, i // kolommen, i % kolommen)
+            self.tegels.append(t)
+        for k in range(kolommen):
+            self.rooster.setColumnStretch(k, 1)
+        self.vraag.setText(f"Is dit allemaal: {soort}?")
+        self._tekst()
+
+    def _tekst(self):
+        fout = sum(t.fout for t in self.tegels)
+        n = len(self.tegels)
+        open_ = sum(not t.oordeel for t in self.tegels) if self.verplicht.isChecked() else 0
+        wat = ("Eén klik = klopt, twee keer klikken = klopt niet." if self.verplicht.isChecked()
+               else "Klik alleen aan wat niet klopt.")
+        self.sub.setText(f"{wat} {self.gedaan} van {self.totaal} gehad.")
+        self.ok_knop.setEnabled(not open_)
+        self.ok_knop.setText(f"Nog {open_} aanklikken" if open_ else "Alles klopt, volgende" if not fout else
+                             f"{n - fout} {'klopt' if n - fout == 1 else 'kloppen'}, {fout} straks apart")
+
+    def volgende(self):
+        """Keurt de niet aangeklikte tegels goed en toont de volgende pagina."""
+        if not self.tegels or not self.ok_knop.isEnabled():
+            return
+        goed = [t.telling for t in self.tegels if not t.fout]
+        soort, ev = self.groepen[0]
+        rest = ev[len(self.tegels):]
+        self.gedaan += len(self.tegels)
+        self.groepen = ([(soort, rest)] if rest else []) + self.groepen[1:]
+        self.pagina_klaar.emit(goed)
+        if self.groepen:
+            self._toon()
+        else:
+            for t in self.tegels:
+                t.setParent(None)
+                t.deleteLater()
+            self.tegels = []
+            self.afgerond.emit()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.tegels and len(self.tegels) != min(self.per_pagina(), len(self.groepen[0][1])) \
+                and not any(t.oordeel for t in self.tegels):
+            self._toon()                   # een groter of kleiner venster: meer of minder tegels per scherm
