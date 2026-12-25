@@ -12,7 +12,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 
 from verkeerstelling import categories as cat  # noqa: E402
-from verkeerstelling.counting import CountLine, Event  # noqa: E402
+from verkeerstelling.counting import BESIDE, CountLine, Event  # noqa: E402
 from verkeerstelling.project import Project  # noqa: E402
 
 
@@ -217,6 +217,48 @@ def test_galerij_keurt_een_scherm_vol_in_een_keer_goed(venster):
     win.galerij.volgende()
     assert not win.galerij.isVisible() and win.review_split.isVisible()
     assert [e.id for e in win.visible_events] == [1, 2, 3, 5]    # wat overblijft: één voor één
+
+
+def test_galerij_met_weinig_fotos_vult_het_scherm(venster):
+    """Na een vol scherm houden de kolommen van dat scherm geen ruimte bezet: één foto staat dan groot in beeld."""
+    win, p = venster
+    (p.folder / "snapshots").mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(p.folder / "snapshots/s.jpg"), np.full((160, 160, 3), 100, np.uint8))
+    p.events = [Event(i, i, 5 * i, 10.0 * i, "Lijn A (heen)", soort, soort, 0.5, True, ["lage zekerheid"],
+                      box=[100, 100, 160, 140], snapshot="snapshots/s.jpg")
+                for i, soort in enumerate([cat.PERSONENAUTO] * 6 + [cat.BESTEL], 1)]
+    win.resize(1500, 900)
+    win.load_review()
+    assert len(win.galerij.tegels) == 6
+    win.galerij.verplicht.setChecked(False)
+    win.galerij.volgende()
+    QTest.qWait(20)                                              # de indeling krijgt pas na een ronde zijn maat
+    assert len(win.galerij.tegels) == 1 and win.galerij.tegels[0].width() > 0.9 * win.galerij.vlak.width()
+
+
+def test_voortgang_telt_langs_de_lijn_niet_mee(venster):
+    """Wat naast de tellijn reed, hoef je niet na te kijken en telt dus ook niet als gecontroleerd."""
+    win, p = venster
+    p.events[1].status = BESIDE
+    win.update_status()
+    assert win.review_sub.text().startswith("0 van 2 gecontroleerd")
+    win._vul_filter("all")
+    win.fill_table()
+    assert win.table.item(1, 0).text() == "–"                    # geen vinkje: niemand heeft ernaar gekeken
+    win.table.selectRow(1)
+    assert "naast de tellijn" in win.ev_info.text()
+
+
+def test_stroom_is_leesbaar_in_alle_tellingen(venster):
+    win, p = venster
+    p.events[1].stream = "Lijn A (terug)"
+    p.events[0].status, p.events[0].category = "gecorrigeerd", cat.BESTEL
+    win.resize(1536, 864)
+    win._vul_filter("all")
+    win.fill_table()
+    QTest.qWait(20)
+    nodig = win.table.fontMetrics().horizontalAdvance("Lijn A (terug)")
+    assert not win.table.isColumnHidden(2) and win.table.columnWidth(2) > nodig
 
 
 def test_twee_tegelijk_vanuit_het_venster(venster, tmp_path, monkeypatch):
