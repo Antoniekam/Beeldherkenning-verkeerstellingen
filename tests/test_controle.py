@@ -176,6 +176,7 @@ def test_twijfelgeval_toont_tellingen_vlakbij(venster):
     """Is het voertuig van een twijfelgeval al geteld? De tellingen vlak ervoor en erna staan in beeld en in de tekst."""
     win, p = venster
     p.events[0].time_s, p.events[1].time_s, p.events[1].doubt = 1.0, 2.0, False
+    p.events[2].time_s, p.events[3].time_s = 30.0, 40.0
     win.fill_table()
     win.table.selectRow(0)
     assert [b.id for b, _ in win._buren(p.events[0])] == [2]
