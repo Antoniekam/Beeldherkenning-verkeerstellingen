@@ -315,14 +315,16 @@ class Tegel(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
         vak = QRectF(self.rect()).adjusted(3, 3, -3, -3)
+        if not self.beeld.isNull():        # de rand ligt om de foto zelf, zonder zwarte balken ernaast
+            s = min(vak.width() / self.beeld.width(), vak.height() / self.beeld.height())
+            w, h = self.beeld.width() * s, self.beeld.height() * s
+            vak = QRectF(vak.center().x() - w / 2, vak.center().y() - h / 2, w, h)
         pad = QPainterPath()
         pad.addRoundedRect(vak, 10, 10)
         p.fillPath(pad, QColor(stijl.BEELD))
         if not self.beeld.isNull():
-            s = min(vak.width() / self.beeld.width(), vak.height() / self.beeld.height())
-            w, h = self.beeld.width() * s, self.beeld.height() * s
             p.setClipPath(pad)
-            p.drawPixmap(QRectF(vak.center().x() - w / 2, vak.center().y() - h / 2, w, h), self.beeld, QRectF(self.beeld.rect()))
+            p.drawPixmap(vak, self.beeld, QRectF(self.beeld.rect()))
             p.setClipping(False)
         if self.oordeel == "goed":
             p.setPen(QPen(QColor("#30a14e"), 4))
@@ -397,6 +399,7 @@ class Galerij(QWidget):
         self.tegels: list[Tegel] = []
         self.map = None
         self.gedaan = self.totaal = 0
+        self.kolommen = 0
 
     def zet(self, groepen: list, map_):
         """`groepen`: (soort, tellingen) in de volgorde waarin ze langskomen; `map_`: de map van de telling."""
@@ -409,6 +412,11 @@ class Galerij(QWidget):
         b, h = max(self.vlak.width(), 400), max(self.vlak.height(), 300)
         return max(2, b // self.TEGEL[0]) * max(1, h // self.TEGEL[1])
 
+    def _kolommen(self, n: int) -> int:
+        """Het aantal kolommen waarbij `n` foto's zo groot mogelijk in beeld staan."""
+        b, h = max(self.vlak.width(), 400), max(self.vlak.height(), 300)
+        return max(range(1, max(2, b // self.TEGEL[0]) + 1), key=lambda k: min(b / k, h / -(-n // k)))
+
     def _toon(self):
         for t in self.tegels:
             t.setParent(None)
@@ -417,14 +425,16 @@ class Galerij(QWidget):
         if not self.groepen:
             return
         soort, ev = self.groepen[0]
-        kolommen = max(2, max(self.vlak.width(), 400) // self.TEGEL[0])
-        for i, e in enumerate(ev[:self.per_pagina()]):
+        self.layout().activate()           # de maat van het vlak moet kloppen voordat de foto's verdeeld worden
+        ev = ev[:self.per_pagina()]
+        kolommen = self.kolommen = self._kolommen(len(ev))
+        for i, e in enumerate(ev):
             t = Tegel(e, QPixmap(str(self.map / e.snapshot)) if e.snapshot else QPixmap())
             t.gewijzigd.connect(self._tekst)
             self.rooster.addWidget(t, i // kolommen, i % kolommen)
             self.tegels.append(t)
-        for k in range(kolommen):
-            self.rooster.setColumnStretch(k, 1)
+        for k in range(max(kolommen, self.rooster.columnCount())):
+            self.rooster.setColumnStretch(k, int(k < kolommen))    # kolommen van een vorig scherm nemen geen ruimte in
         self.vraag.setText(f"Is dit allemaal: {soort}?")
         self._tekst()
 
@@ -460,6 +470,9 @@ class Galerij(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        if self.tegels and len(self.tegels) != min(self.per_pagina(), len(self.groepen[0][1])) \
-                and not any(t.oordeel for t in self.tegels):
-            self._toon()                   # een groter of kleiner venster: meer of minder tegels per scherm
+        if not self.tegels or any(t.oordeel for t in self.tegels):
+            return
+        self.layout().activate()
+        n = min(self.per_pagina(), len(self.groepen[0][1]))
+        if n != len(self.tegels) or self._kolommen(n) != self.kolommen:
+            self._toon()                   # een groter of kleiner venster: meer, minder of anders verdeelde tegels

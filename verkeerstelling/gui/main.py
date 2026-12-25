@@ -1977,7 +1977,7 @@ class MainWindow(QMainWindow):
         if not klaar:
             self.table.setFocus()
             return
-        n = sum(1 for e in self.project.events if e.doubt and e.status != "auto")
+        n = sum(1 for e in self.project.events if e.doubt and e.status not in ("auto", BESIDE))
         self.klaar_terug.setVisible(bool(self.visible_events))
         self.klaar_sub.setText(f"{n} {'twijfelgeval' if n == 1 else 'twijfelgevallen'} nagekeken. Je kunt nu exporteren."
                                if n else "Er waren geen twijfelgevallen. Je kunt nu exporteren.")
@@ -2089,7 +2089,9 @@ class MainWindow(QMainWindow):
         self.table.blockSignals(False)
         # Kolommen die in deze lijst niets zeggen weglaten: geen snelheid gemeten, of overal dezelfde status.
         self.table.setColumnHidden(5, all(e.kmh is None for e in self.project.events))
-        self.table.setColumnHidden(6, mode == "todo")
+        # De status staat ook als teken in de eerste kolom; de tekst alleen waar hij iets toevoegt (waarom iets niet
+        # meetelt). Anders blijft er voor de stroom geen leesbare ruimte over.
+        self.table.setColumnHidden(6, mode != "buiten")
         self.table.setColumnHidden(2, len({e.stream for e in self.project.events}) < 2)
         if getattr(self, "_cols_sized", None) != self.project.video and self.visible_events:
             self.table.resizeColumnsToContents()       # één keer per video; daarna houdt de gebruiker zijn eigen breedtes
@@ -2129,13 +2131,14 @@ class MainWindow(QMainWindow):
     def _fill_row(self, r, e):
         clock = self.project.clock(e)
         kmh = f"{e.kmh:.0f}" if e.kmh is not None else ""
-        # Eerste kolom: in één oogopslag of een telling nog open staat (stip), nagekeken is (vinkje) of weg is (kruis).
-        teken = "✕" if e.status == "verwijderd" else "✓" if e.status != "auto" else "●" if e.open_twijfel else ""
+        # Eerste kolom: in één oogopslag of een telling nog open staat (stip), nagekeken is (vinkje), weg is (kruis) of
+        # naast de tellijn reed (streepje).
+        teken = "✕" if e.status == "verwijderd" else "–" if e.status == BESIDE else "✓" if e.status != "auto" else "●" if e.open_twijfel else ""
         vals = [teken, clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, self.status_tekst(e)]
         nagekeken = e.status in ("bevestigd", "gecorrigeerd")
         for c, v in enumerate(vals):
             it = QTableWidgetItem(v)
-            it.setToolTip(clock if c == 1 else f"Nummer {e.id}" if c == 0 else v)
+            it.setToolTip(clock if c == 1 else ", ".join(filter(None, [f"Nummer {e.id}", vals[6].lower()])) if c == 0 else v)
             if c == 0:
                 it.setTextAlignment(Qt.AlignCenter)
                 it.setForeground(QColor(stijl.ROOD if teken == "✕" else stijl.GROEN if teken == "✓" else stijl.ORANJE))
@@ -2162,7 +2165,7 @@ class MainWindow(QMainWindow):
         self.review_status.setText(f"{valid} geteld" + (f" in de eerste {self.project.proef_s / 60:.0f} minuten (proef)"
                                                         if self.project.proef_s else ""))
         buiten = sum(1 for e in ev if e.buiten)
-        twijfel = sum(1 for e in ev if e.doubt and not e.buiten)
+        twijfel = sum(1 for e in ev if e.doubt and not e.buiten and e.status != BESIDE)
         self.voortgang.setVisible(twijfel > 0)
         self.voortgang.setRange(0, max(1, twijfel))
         self.voortgang.setValue(twijfel - todo)
@@ -2226,6 +2229,8 @@ class MainWindow(QMainWindow):
                 reden += (f"<br><b>Let op:</b> vlak hierbij {'is' if n == 1 else 'zijn'} al {n} "
                           f"{'voertuig' if n == 1 else 'voertuigen'} geteld (blauw kader). Is dit hetzelfde voertuig? "
                           "Druk dan op X.")
+        elif e.status == BESIDE:
+            reden = "<br>Reed net naast de tellijn, telt niet mee"
         elif e.status == "verwijderd":
             reden = f"<br><span style='color:{stijl.ROOD}'>✕ Weggehaald, telt niet mee</span>"
         elif e.status != "auto":
