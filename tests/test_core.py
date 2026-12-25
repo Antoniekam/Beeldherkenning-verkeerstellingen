@@ -1,3 +1,7 @@
+import sys
+import time
+
+import pytest
 import numpy as np
 
 from verkeerstelling import categories as cat
@@ -764,3 +768,80 @@ def test_fotokoppeling_in_excel_is_een_volledig_pad(tmp_path):
     ws = wb["Ruwe data"]
     kol = [c.value for c in ws[1]].index("snapshot") + 1
     assert ws.cell(row=2, column=kol).hyperlink.target == link
+
+
+def _nep_proces(tmp_path, gedrag: str):
+    """Een nagemaakt verwerkproces: schrijft voortgang zoals tegelijk.child, zonder modellen."""
+    script = tmp_path / "nep.py"
+    script.write_text(f'''
+import json, sys, time
+from pathlib import Path
+video = Path(sys.argv[1]); folder = video.parent / (video.stem + "_telling")
+teller = folder / "pogingen.txt"
+n = int(teller.read_text()) + 1 if teller.exists() else 1
+teller.write_text(str(n))
+gedrag = {gedrag!r}
+if gedrag == "faalt eerst" and video.stem == "b" and n == 1:
+    sys.exit(3)
+if gedrag == "faalt altijd" and video.stem == "b":
+    print("geen geheugen"); sys.exit(3)
+for k in range(1000 if gedrag == "lang" else 3):
+    (folder / "verwerken.json").write_text(json.dumps(dict(frame=k, total=3, fps=1.0, counted=k, phase="tellen", apparaat="nep")))
+    if (folder / "verwerken.stop").exists():
+        break
+    time.sleep(0.05)
+d = json.loads((folder / "telling.json").read_text()); d["processed"] = True
+(folder / "telling.json").write_text(json.dumps(d))
+(folder / "verwerken.json").write_text(json.dumps(dict(klaar=True, apparaat="nep")))
+''', encoding="utf-8")
+    return lambda video: [sys.executable, str(script), video]
+
+
+def test_twee_videos_tegelijk_in_eigen_processen(tmp_path, monkeypatch):
+    """Elk project komt bijgewerkt terug, er lopen er nooit meer dan twee tegelijk en er blijft geen hulpbestand achter."""
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"{n}.mp4")) for n in "abc"]
+    running, peak, seen = set(), [0], []
+
+    def start(i, p):
+        running.add(i)
+        peak[0] = max(peak[0], len(running))
+
+    device = tegelijk.run_many(projects, on_progress=lambda i, pr: seen.append((i, pr.frame)), on_start=start,
+                               on_done=lambda i, p: running.discard(i), make_command=_nep_proces(tmp_path, "goed"))
+    assert device == "nep" and all(p.processed for p in projects) and peak[0] == 2
+    assert {i for i, _ in seen} == {0, 1, 2}
+    assert not [f.name for p in projects for f in p.folder.glob("verwerken*")]
+
+
+def test_tegelijk_herkansing_en_foutmelding(tmp_path, monkeypatch):
+    """Een video die naast een andere mislukt, krijgt één herkansing alleen; mislukt die ook, dan volgt de melding."""
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"{n}.mp4")) for n in "ab"]
+    tegelijk.run_many(projects, make_command=_nep_proces(tmp_path, "faalt eerst"))
+    assert all(p.processed for p in projects)
+    assert (projects[1].folder / "pogingen.txt").read_text() == "2"
+
+    projects = [Project(video=str(tmp_path / "x" / f"{n}.mp4")) for n in "ab"]
+    with pytest.raises(RuntimeError, match="b.mp4: geen geheugen"):
+        tegelijk.run_many(projects, make_command=_nep_proces(tmp_path, "faalt altijd"))
+    assert projects[0].processed and not projects[1].processed
+
+
+def test_tegelijk_stoppen(tmp_path, monkeypatch):
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"{n}.mp4")) for n in "abc"]
+    seen = []
+    t = time.time()
+    tegelijk.run_many(projects, on_progress=lambda i, pr: seen.append(i), should_stop=lambda: len(seen) > 4,
+                      make_command=_nep_proces(tmp_path, "lang"))
+    assert time.time() - t < 20 and not projects[2].processed      # de derde is niet meer gestart

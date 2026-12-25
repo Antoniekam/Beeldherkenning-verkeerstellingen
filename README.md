@@ -27,6 +27,8 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    "Proef: eerste 5 minuten" verwerk je eerst een kort stuk; onder Exporteren maak je daar een **controlevideo**
    van (kaders, soort en een oplopende teller in beeld) om met de hand mee te tellen en te zien of er niets gemist
    wordt. Tijdens het verwerken kun je al verwerkte video's nakijken.
+   Met een videokaart staat onder "Verwerk alle" de schakelaar **Twee tegelijk**: twee video's naast elkaar,
+   de lijst is dan ongeveer 18% eerder klaar en de telling blijft gelijk. Staat standaard uit.
 4. **Controleren.** De lijst toont de twijfelgevallen.
    - *Eerste ronde, galerij.* Twijfel over de soort komt eerst als foto's naast elkaar, per soort ("Is dit allemaal:
      Personenauto?"). Eén klik = klopt, nog een klik of rechtsklik = klopt niet. Je kunt pas verder als elke foto is

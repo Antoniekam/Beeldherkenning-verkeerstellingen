@@ -217,3 +217,37 @@ def test_galerij_keurt_een_scherm_vol_in_een_keer_goed(venster):
     win.galerij.volgende()
     assert not win.galerij.isVisible() and win.review_split.isVisible()
     assert [e.id for e in win.visible_events] == [1, 2, 3, 5]    # wat overblijft: één voor één
+
+
+def test_twee_tegelijk_vanuit_het_venster(venster, tmp_path, monkeypatch):
+    """Met de schakelaar aan lopen twee video's naast elkaar in eigen processen en komt elk verwerkt terug."""
+    import sys
+    from verkeerstelling.gui import main
+    from test_core import _nep_proces
+    win, p = venster
+    echt = main.tegelijk.run_many
+    nep = _nep_proces(tmp_path, "goed")
+    monkeypatch.setattr(main.tegelijk, "POLL", 0.02)
+    monkeypatch.setattr(main.tegelijk, "gpu_available", lambda: True)
+    monkeypatch.setattr(main.tegelijk, "run_many", lambda *a, **k: echt(*a, make_command=nep, **k))
+    monkeypatch.setattr(win, "_controleer", lambda todo, verder: verder())
+    monkeypatch.setattr(win, "confirm_start", lambda todo: True)
+    for naam in ("b", "c"):
+        v = str(tmp_path / f"{naam}.avi")
+        w = cv2.VideoWriter(v, cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+        for _ in range(10):
+            w.write(np.full((240, 320, 3), 90, np.uint8))
+        w.release()
+        Project(video=v, lines=[CountLine("Lijn A", (20, 120), (300, 120))]).save()
+        win.add_video(v)
+    win.refresh_list()
+    assert not win.tegelijk.isHidden() and not win.tegelijk.isChecked()        # te kiezen, staat standaard uit
+    win.tegelijk.setChecked(True)
+    win.start_all()
+    assert win.worker.naast_elkaar
+    for _ in range(400):
+        QTest.qWait(25)
+        if not win.bezig():
+            break
+    assert not win.bezig()
+    assert all(q.processed for q in win.projects.values())
