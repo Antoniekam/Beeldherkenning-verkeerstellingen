@@ -405,9 +405,11 @@ van het stuk al op de rotonde waren tellen niet mee.
 Deze meting vond een nieuwe oorzaak van MISSEN, ook overdag: rijdt een auto over een arm weg en komt er binnen een
 paar tellen een andere over dezelfde arm binnen, dan springt het kader over. De regel "sprong over dezelfde arm"
 gooide daarna de rest van het spoor weg, dus ook de volledige rit van de tweede auto. Herstel (`HOP_KEEPS_REST`):
-volgt het spoor na de sprong een voertuig tot het over een andere arm wegrijdt, dan is dat een eigen rit. Op de 14
-oude stukken verandert daardoor niets; op de nieuwe stukken komen 5 tellingen bij (rbt 1, rbq 1, rbr 1, rbs 2), de
-vier die op beeld zijn nagekeken zijn echte auto's.
+volgt het spoor na de sprong een voertuig tot het over een andere arm wegrijdt, dan is dat een eigen rit. Camera 28
+blijft 107 en 121. Op de nieuwe stukken komen 5 tellingen bij (rbt 1, rbq 1, rbr 1, rbs 2); de vier die op beeld
+zijn nagekeken zijn echte auto's. Op drie oude dagstukken komen er 6 bij (rbd 1, rbg 3, rbf 2, alle ongemarkeerd):
+die op rbd is een echte auto uit O die eerder met een andere rit was samengevoegd, de andere vijf zijn nog niet op
+beeld nagekeken.
 
 | stuk | licht | voertuigen | gemist vóór / na herstel | juiste beweging | verkeerd | te veel |
 |---|---|---|---|---|---|---|
