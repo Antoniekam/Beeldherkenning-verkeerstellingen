@@ -49,7 +49,8 @@ detectiemodel, dat daar tekortschiet:
   auto die op de lijn achter een bestelbus schuilging. In de video wordt hij rood, vlak voor en vlak na de lijn. De
   lijnbus die twee keer telde, draagt zichtbaar twee nummers. Het derde rode kader is een auto die onder "Voetganger"
   telde.
-- **Snelweg A1, 70 seconden** (`c10b`, 126 tellingen). Twee rode kaders; het ene dat is nagekeken, hoort bij een
-  vrachtwagen die al telde.
+- **Snelweg A1, 70 seconden** (`c10b`, 126 tellingen). Twee rode kaders, allebei bekeken. Eén (16 s) is
+  waarschijnlijk een echt gemiste auto, die op de lijn vrijwel helemaal achter een vrachtwagen schuilgaat; het andere (8 s)
+  hoort bij een vrachtwagen die al telde.
 
 De afstand waarbinnen "vlak voor de lijn" geldt (`KWIJT`) is op deze twee stukken gekozen, dus dit is geen blinde meting.
