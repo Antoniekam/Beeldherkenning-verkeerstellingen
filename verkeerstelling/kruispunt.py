@@ -643,6 +643,11 @@ class Junction:
                 a, b = kept[-1][-1], g[0]
                 if a[1] == b[1] and not self.inward(a[1], a[2]):
                     if self.inward(b[1], b[2]) and b[0] - a[0] <= self.HOP_S * self.fps:
+                        if self.HOP_KEEPS_REST and any(c[1] != b[1] and not self.inward(c[1], c[2]) for c in g[1:]):
+                            # Het kader sprong op een voertuig dat net over deze arm binnenkwam en volgde dat tot
+                            # het over een andere arm wegreed: dat is een eigen, volledige rit.
+                            kept.append(g)
+                            continue
                         break
                     if len(g) == 1 and not self.inward(b[1], b[2]):
                         continue        # bleef op de lijn hangen en kruiste hem nog eens naar buiten: zelfde vertrek
@@ -861,6 +866,7 @@ class Junction:
                 return True
         return False
 
+    HOP_KEEPS_REST = True   # na een sprong over dezelfde arm telt wat het spoor later nog volgt wel mee
     OVERLAP_FITS = True   # overlappende halve ritten koppelen als het vertrek verder op de route ligt
     TWIN_S = 1.0          # binnen deze tijd over dezelfde lijn, kaders op elkaar: twee kaders op één voertuig
 

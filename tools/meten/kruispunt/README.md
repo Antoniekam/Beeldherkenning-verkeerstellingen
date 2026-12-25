@@ -380,3 +380,45 @@ beweging, geen handtelling per voertuig.
 
 Alle stukken van Best zijn nu gebruikt; een volgende blinde meting vraagt nieuwe beelden.
 
+
+### Minder te veel tellen (25 december)
+
+Drie herstellen in `kruispunt.py`, gemeten op 14 gebruikte stukken (camera 28 blijft 107 en 121; elke weggevallen
+telling is op beeld nagekeken en was een echte dubbele):
+
+- `_twin`: een tweede kader op hetzelfde voertuig (fietser als persoon én als fiets, auto met een extra kader) dat
+  binnen een seconde op dezelfde plek over dezelfde armlijn gaat, is geen eigen halve rit.
+- Overlappende halve ritten worden gekoppeld als het vertrek verder op de route ligt (`_fits`), en van een
+  binnenkomst die op een vast ding blijft liggen telt het moment van stilvallen (`_still_since`).
+- Afgevallen: ritten strikt op volgorde van tijd afhandelen (loste één fout op en maakte een andere).
+
+Uitkomst: rbo 61 → 58 (43 van 45 juist, 5 te veel, was 41 en 8), rbp 90 → 88, rbk 36 → 33 (ideaal), rbm 51 → 49
+(twee fietsers die dubbel telden), rbg 167 → 165, rbj 76 → 75.
+
+### Negende blinde meting: vier nieuwe stukken (rbq, rbr, rbs, rbt)
+
+Nooit eerder gebruikt, van andere bronbestanden van camera 120: rbq 27/11 07:58 (schemer, ochtend), rbr 28/11
+16:50 (schemer die overgaat in donker), rbs 26/11 10:30 en rbt 27/11 13:30 (dag). Nagekeken met tijd-plakken per
+armlijn en beeldbladen op de onduidelijke plekken; tweewielers en voetgangers en voertuigen die bij begin of eind
+van het stuk al op de rotonde waren tellen niet mee.
+
+Deze meting vond een nieuwe oorzaak van MISSEN, ook overdag: rijdt een auto over een arm weg en komt er binnen een
+paar tellen een andere over dezelfde arm binnen, dan springt het kader over. De regel "sprong over dezelfde arm"
+gooide daarna de rest van het spoor weg, dus ook de volledige rit van de tweede auto. Herstel (`HOP_KEEPS_REST`):
+volgt het spoor na de sprong een voertuig tot het over een andere arm wegrijdt, dan is dat een eigen rit. Op de 14
+oude stukken verandert daardoor niets; op de nieuwe stukken komen 5 tellingen bij (rbt 1, rbq 1, rbr 1, rbs 2), de
+vier die op beeld zijn nagekeken zijn echte auto's.
+
+| stuk | licht | voertuigen | gemist vóór / na herstel | juiste beweging | verkeerd | te veel |
+|---|---|---|---|---|---|---|
+| rbq | schemer | 37 | 1 / 0 | 35 (95%) | 2 | 4 (11%) |
+| rbt | dag | 56 | 1 / 0 | 56 | 0 gezien | 3 (5%) |
+| rbr tot beeld 5200 | schemer | 39 | 0 / 0 | 38 | 1 | 5 (13%) |
+| rbr vanaf beeld 5200 | donker | ca. 15 | zie onder | | | |
+
+- Alle fouten en dubbelen op rbq, rbt en het schemerdeel van rbr staan bij gemarkeerde bewegingen.
+- rbr wordt halverwege donker (helderheid 53 → 35; onder 45 schakelt de app naar het nachtmodel). Met de volledige
+  verwerking (`pipeline.run`, YOLOX-M in het donkere deel) ontbreken daar ongeveer 5 van de 9 auto's W → Z; met
+  alleen het dagmodel 7. In het donker is de afslagtelling op deze rotonde dus niet bruikbaar.
+- rbs is nog niet voertuig voor voertuig nagekeken (alleen de twee nieuwe tellingen).
+- Stukken en detecties: projectmap `testbeelden/rotonde-best/` (rbq t/m rbt, `bron.txt`).

@@ -666,3 +666,21 @@ def test_still_tail_of_a_track_starts_where_the_box_stopped_moving():
     part += [(f, box(400.0, 300.0), 0.2, 2) for f in range(30, 130)]
     assert 28 <= Junction._still_since(part) <= 30
     assert Junction._still_since(part[:30]) >= 27
+
+
+def test_box_hopping_onto_an_entering_car_keeps_that_cars_full_ride():
+    """Een auto rijdt over O weg; het kader springt op een auto die vlak daarna over O binnenkomt en volgt die tot
+    hij over Z wegrijdt. Dat tweede voertuig is een eigen, volledige rit en mag niet verdwijnen."""
+    from verkeerstelling.kruispunt import Junction, Ride
+    lines = [CountLine("W", (100, 100), (100, 500)), CountLine("O", (900, 100), (900, 500)),
+             CountLine("Z", (300, 700), (700, 700))]
+    j = Junction(lines)
+    j.fps = 25.0
+    box = lambda x, y: [x - 40.0, y - 30.0, x + 40.0, y + 30.0]
+    hist = [(f, box(60.0 + 15 * f, 300.0), 0.8, 2) for f in range(60)]                     # W op, O af
+    n = len(hist)
+    hist += [(n + k, box(945.0 - 15 * k, 300.0), 0.8, 2) for k in range(30)]               # springt: over O terug
+    x = hist[-1][1][0] + 40.0
+    hist += [(n + 30 + k, box(x, 300.0 + 15 * k), 0.8, 2) for k in range(32)]              # en over Z weg
+    moves = {(m.origin, m.destination) for m in j.movements([Ride(ids=[1], history=hist)], now=1000)}
+    assert moves == {("W", "O"), ("O", "Z")}

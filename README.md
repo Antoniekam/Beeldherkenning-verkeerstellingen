@@ -105,14 +105,16 @@ halve ritten of schat de herkomst of bestemming, en markeert dat. Daarom is de w
 
 1. Verwerk de video en open het controlescherm. Loop daar alle bewegingen na met de reden "herkomst geschat",
    "bestemming geschat", "spoor onderbroken" of "gekeerd op het kruispunt": bevestig, verbeter of verwijder ze.
-2. Overdag is dat 15 tot 25% van de bewegingen. In zes metingen overdag op ongebruikte stukken (rotonde Best) werd
-   geen voertuig gemist en waren de ongemarkeerde bewegingen juist; zonder nakijken telde de tool 6 tot 20% te veel.
-3. In de schemer of het donker (koplampen aan) is de afslagtelling op een rotonde niet betrouwbaar zonder alles
-   na te kijken. Op twee ongebruikte stukken van 5 minuten rond 08:00 in november werd na een herstel geen auto
-   meer gemist, maar telde de tool 15 tot 20% te veel en kregen enkele auto's een verkeerde beweging, waarvan een
-   paar zonder markering. Ruim de helft van de bewegingen was gemarkeerd. Kijk zulke opnamen helemaal na, of tel
-   de rotonde bij daglicht.
-4. De tellingen per arm (hoeveel erin en eruit) zijn ook in de schemer wel bruikbaar: op de zuid- en oostarm had
+2. Overdag is dat 15 tot 25% van de bewegingen. In metingen overdag op ongebruikte stukken (rotonde Best) waren de
+   ongemarkeerde bewegingen juist en telde de tool zonder nakijken 5 tot 20% te veel. Eén auto werd gemist doordat
+   het kader oversprong van een wegrijdende auto; dat is hersteld.
+3. In de schemer (koplampen aan, nog licht genoeg om de auto's te zien) is nakijken van alle gemarkeerde
+   bewegingen nodig. Op ongebruikte stukken van 5 minuten werd na de herstellen geen auto gemist, had 95% de juiste
+   beweging en telde de tool 11 tot 13% te veel; de fouten stonden bij gemarkeerde bewegingen. De helft tot twee
+   derde van de bewegingen is dan gemarkeerd.
+4. In het donker is de afslagtelling op een rotonde niet bruikbaar: in anderhalve minuut donker beeld ontbrak
+   ongeveer een derde van de auto's, ook met het nachtmodel. Tel een rotonde bij daglicht of schemer.
+5. De tellingen per arm (hoeveel erin en eruit) zijn ook in de schemer wel bruikbaar: op de zuid- en oostarm had
    elke passage een telling.
 
 De metingen staan in `tools/meten/kruispunt/`.
