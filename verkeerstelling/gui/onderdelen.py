@@ -466,6 +466,19 @@ def vraag(ouder, kop: str, tekst: str, ja: str, nee: str = "Annuleren", gevaar: 
     return d.clickedButton() is k
 
 
+def keuze(ouder, kop: str, tekst: str, knoppen: list, nee: str = "Annuleren") -> int | None:
+    """Vraag met meer dan één antwoord. Geeft het nummer van de gekozen knop (de eerste is de aangeraden), of None
+    bij annuleren of Escape."""
+    d = _dialoog(ouder, kop, tekst)
+    ks = [d.addButton(t, QMessageBox.AcceptRole) for t in knoppen]
+    n = d.addButton(nee, QMessageBox.RejectRole)
+    _naam(ks[0], "primary")
+    d.setDefaultButton(ks[0])
+    d.setEscapeButton(n)
+    d.exec()
+    return ks.index(d.clickedButton()) if d.clickedButton() in ks else None
+
+
 def melding(ouder, kop: str, tekst: str = "", knop: str = "", actie=None):
     """Korte melding, met eventueel één knop om er meteen iets mee te doen."""
     d = _dialoog(ouder, kop, tekst)

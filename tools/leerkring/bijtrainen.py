@@ -11,6 +11,8 @@ Wat er gebeurt:
 3. Met de echte Classifier van het programma wordt gemeten op de blinde camera's en de controlestukken, voor de
    nieuwe versie en voor de versie die nu in gebruik is.
 4. In <bibliotheek>/modellen/<versie>/ komt de modelkaart: waarmee getraind, de meting per klasse, het advies.
+   De bibliotheek mag op een gedeelde schijf staan; de versie krijgt de naam van deze pc en is daarna voor alle
+   pc's te kiezen. Tussenuitkomsten blijven op deze pc.
    De nieuwe versie wordt alleen in gebruik genomen met --neem-over en een positief advies, of later met de knop
    in het programma.
 
@@ -93,15 +95,14 @@ def staart(v, x):
 
 
 class Tussen:
-    """De uitkomst van de bevroren blokken per uitsnede, bewaard op schijf (<bibliotheek>/cache). Een volgende
-    trainronde rekent alleen de nieuwe uitsnedes uit."""
+    """De uitkomst van de bevroren blokken per uitsnede, bewaard op deze pc (bibliotheek.werkmap, niet in de
+    gedeelde bibliotheek: het zijn gigabytes). Een volgende trainronde rekent alleen de nieuwe uitsnedes uit."""
 
     def __init__(self, naam: str, bib: B.Bibliotheek, v, dev):
         self.naam, self.bib, self.v, self.dev = naam, bib, v, dev
         _, self.nb, self.vorm, self.spiegel = MODELLEN[naam]
         self.per = (2 if self.spiegel else 1,) + self.vorm
-        d = bib.root / "cache"
-        d.mkdir(exist_ok=True)
+        d = B.werkmap(bib.root)
         self.f, self.lijst = d / f"{naam}.f16", d / f"{naam}.json"
         self.ids = json.loads(self.lijst.read_text()) if self.lijst.exists() and self.f.exists() else []
         stuk = int(np.prod(self.per)) * 2
@@ -297,9 +298,9 @@ def main():
     bib = B.Bibliotheek(a.bibliotheek)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     log("bibliotheek:", bib.root, "| rekent op:", torch.cuda.get_device_name(0) if dev == "cuda" else "processor (traag)")
-    werk = bib.root / "cache"
-    werk.mkdir(exist_ok=True)
-    versie = a.versie or datetime.now().strftime("m%Y%m%d-%H%M")
+    werk = B.werkmap(bib.root)                 # op deze pc; in de gedeelde map komt alleen het resultaat
+    # De naam van de pc in de versie: twee pc's die tegelijk trainen maken zo nooit dezelfde map.
+    versie = a.versie or f"{datetime.now():m%Y%m%d-%H%M}-{bib.pc}"
     uit = bib.root / "modellen" / versie
     uit.mkdir(parents=True, exist_ok=True)
     tr = bib.voorbeelden((B.TRAINING,))
@@ -331,7 +332,7 @@ def main():
     for _, k in tr:
         per[cat.FINE[k]] = per.get(cat.FINE[k], 0) + 1
     kaart = {
-        "versie": versie, "gemaakt": B.nu(), "toelichting": a.toelichting,
+        "versie": versie, "gemaakt": B.nu(), "pc": bib.pc, "door": B.gebruiker(), "toelichting": a.toelichting,
         "training": {"aantal": n, "cameras": len({it["camera"] for it, _ in tr}),
                      "labels_tot": max((bib.labels[it["id"]]["wanneer"] for it, _ in tr), default=""),
                      "per_klasse": {c: per[c] for c in cat.FINE if c in per},
@@ -342,7 +343,7 @@ def main():
         "advies": adv, "advies_redenen": redenen,
     }
     bib.schrijf_kaart(kaart)
-    shutil.copy2(bib.root / "labels.csv", uit / "labels.csv")
+    bib.schrijf_labels(uit / "labels.csv")
     log("\n" + B.kaart_tekst(kaart))
     if a.neem_over and adv == "overnemen":
         bib.neem_over(versie, "automatisch na positief advies: " + redenen[0])
