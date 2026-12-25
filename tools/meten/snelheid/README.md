@@ -54,6 +54,36 @@ Wat is geprobeerd en afgevallen:
 
 Open: A1 wegrijdend heeft een grotere spreiding (2,5%) dan de andere richtingen; de marge vangt 80%.
 
+## Gewone weg: één gemeten lijn (25 december 2026)
+
+Op een weg met alleen een middenstreep zijn er geen twee onderbroken lijnen. Met één gemeten lijn blijft er één
+vrijheid over (hoe de schaal dwars over de weg verloopt). Die wordt vastgelegd door:
+
+- **drie lijnen**: de gemeten lijn plus twee evenwijdige lijnen op verschillende dwarsafstand (kantstrepen). Alleen
+  de verhouding van de dwarsafstanden telt.
+- **horizon**: één andere lijn en de aanname dat de camera recht hangt. Alleen meten tot 4,5 m naast de gemeten lijn.
+
+De gemeten lijn is een onderbroken lijn (nu ook met drie streepjes, en het patroon 9-3) of een **eigen afstand**:
+twee aangeklikte punten langs de weg met een opgegeven lengte. Ligt die lijn van streepbegin tot streepbegin, dan
+worden de streepbegins ertussen gevonden (`tussenstrepen`) en als gelijke stappen meegenomen.
+
+Tegen de ijking met twee onderbroken lijnen (één lijn weggelaten, snelheid langs de weg per dwarspositie):
+
+| Stuk | drie lijnen | horizon, één rijstrook ernaast | horizon, 14 m ernaast |
+|---|---|---|---|
+| A15 (`dcc_b`) | −2,1 tot +1,1% | −0,6 tot +1,1% | n.v.t. |
+| A1 (`c10b`) | −0,4 tot +0,5% | −2,4 tot +2,9% | −10 tot +9% |
+
+De derde lijn is daarbij uit de referentie afgeleid met 1,5 beeldpunt ruis. Met een eigen afstand tussen het eerste
+en laatste streepbegin in plaats van de gevonden streepjes: tot 3,9% (drie lijnen).
+
+Camera 130 (`hb_spits_1125_1636.mp4`, 5 minuten, 50 km/h-weg voor een rotonde, drie streepjes 9-3 in beeld): eigen
+afstand 24 m over de middenstreep plus beide kantstrepen op ±3 m. 92 van 93 tellingen kregen een snelheid (V50 50,
+V85 58 km/h). Tegen de referentie (`referentie.py`, tijd tussen de dwarslijnen door de twee uiteinden, 46 voertuigen):
+gemiddeld +3,1%, sd 2,3%, 96% binnen de marge (rijstrook rechts +2,7%, links +5,5% bij 7 voertuigen). Met alleen de
+linker kantstreep (horizon): +2,8%, sd 2,7%, 98% binnen de marge. De weg buigt daar en de streepuiteinden zijn
+onscherp; de marge (ongeveer ±7% en ±9%) dekt dat.
+
 ## Zelf nadoen
 
 ```

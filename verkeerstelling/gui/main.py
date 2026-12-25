@@ -99,8 +99,14 @@ UITLEG = {
             "<b>3.</b> Teken een tweede ijklijn over een streep ernaast en vul in hoe ver die van de eerste ligt. Een "
             "rijstrook op de snelweg is 3,5 meter breed; dat staat er daarom al.<br><br>"
             "Daarna verschijnt een geel raster van 6 bij 3,5 meter. Ligt dat netjes op de weg, dan klopt de ijking."
-            "<br><br>Er zijn twee lijnen met strepen nodig. Op een weg met alleen een middenstreep kan de snelheid "
-            "nu nog niet gemeten worden; het tellen werkt daar gewoon."),
+            "<br><br><b>Gewone weg met alleen een middenstreep.</b> Teken de eerste ijklijn over de middenstreep. "
+            "Teken daarna de kantstreep links en de kantstreep rechts, elk met 'Doorgetrokken lijn', en vul de "
+            "afstand tot de middenstreep in (de ene kant plus, de andere min; een rijstrook is ongeveer 3 meter). "
+            "Is er maar één andere lijn, dan kan het ook; de marge is dan groter.<br><br>"
+            "<b>Te weinig of geen streepjes.</b> Kies 'Eigen afstand'. Trek de lijn langs de weg tussen twee punten "
+            "waarvan je de afstand weet en vul die in. Het handigst: van het begin van een streepje tot het begin "
+            "van een streepje verderop (streep plus tussenruimte is buiten de bebouwde kom meestal 12 meter). Een "
+            "afstand van een luchtfoto of kaart kan ook. Teken er daarna één of twee kantstrepen bij."),
     "tijd": ("Begintijd", "Het tijdstip waarop de opname begint. Alle tijden in Excel rekenen vanaf hier.<br><br>Staat "
              "er een klok in beeld, dan wordt de begintijd daaruit gelezen."),
     "opties": ("Meer opties", "<b>Tellen per</b> is de tijd per rij in Excel.<br><br><b>Model</b>: Snel is genoeg voor de "
@@ -928,8 +934,9 @@ class MainWindow(QMainWindow):
         self.ijk_patroon = keuzelijst()
         for name, (a, b) in snelheid.PATRONEN.items():
             self.ijk_patroon.addItem(name, (a, b))
-        self.ijk_patroon.addItem("Doorgetrokken lijn (alleen dwarsafstand)", (0.0, 0.0))
+        self.ijk_patroon.addItem("Doorgetrokken lijn of kantstreep (alleen dwarsafstand)", (0.0, 0.0))
         self.ijk_patroon.addItem("Eigen maat…", None)
+        self.ijk_patroon.addItem("Eigen afstand: ik weet hoe lang de lijn is…", "eigen")
         self.ijk_patroon.setToolTip("Maat van de onderbroken streep waarlangs je de ijklijn tekent.")
         sl.addLayout(met_info(self.ijk_patroon, *UITLEG["ijk"]))
         rowi = QHBoxLayout()
@@ -1325,7 +1332,17 @@ class MainWindow(QMainWindow):
         if not self.project:
             return
         pat = self.ijk_patroon.currentData()
-        if pat is None:
+        if pat == "eigen":
+            lang, ok = QInputDialog.getDouble(
+                self, "Eigen afstand", "Hoe lang is de lijn die je net tekende in het echt, in meter?\n\n"
+                "Tip: trek hem van het begin van een streepje tot het begin van een streepje verderop.\n"
+                "Streep plus tussenruimte is buiten de bebouwde kom meestal 12 meter, dus twee verder = 24.\n"
+                "Of meet de afstand op een luchtfoto of kaart, bijvoorbeeld tussen twee lantaarnpalen.",
+                24.0, 2, 500, 1)
+            if not ok:
+                return
+            pat = (lang, -1.0)
+        elif pat is None:
             st, ok = QInputDialog.getDouble(self, "Eigen maat", "Lengte van een streep, in meter", 3.0, 0.1, 50, 2)
             if not ok:
                 return
@@ -1337,20 +1354,24 @@ class MainWindow(QMainWindow):
         lat = 0.0
         if lijnen:
             lat, ok = QInputDialog.getDouble(
-                self, "Tweede ijklijn", "Afstand tot de eerste ijklijn, in meter.\nEen rijstrook op de snelweg is 3,5 meter.\n"
-                "Ligt hij aan de andere kant, typ dan een min ervoor.",
+                self, "Volgende ijklijn", "Afstand tot de eerste ijklijn, in meter.\nEen rijstrook is op de snelweg 3,5 meter "
+                "breed, op een gewone weg ongeveer 3 meter.\nLigt hij aan de andere kant, typ dan een min ervoor.",
                 3.5 * len(lijnen), -60, 60, 2)
             if not ok:
                 return
         lijn = snelheid.IjkLijn(a, b, lat, pat[0], pat[1])
         if lijn.streep <= 0:
             lijn.punten = [(-1, "l", x, y) for x, y in snelheid.zoek_lijn(self._background(), lijn)]
+        elif lijn.eigen:
+            lijn.punten = [(i + 1, "t", x, y) for i, (x, y) in enumerate(snelheid.tussenstrepen(self._background(), lijn))]
         else:
             lijn.punten = snelheid.zoek_strepen(self._background(), lijn)
-            if len(lijn.punten) < 8:
+            if len(lijn.punten) < 6:
                 self._ijk_tekst(f"<span style='color:{stijl.ROOD}'>Geen streepjes gevonden</span>", "Geen streepjes gevonden",
-                                "Er zijn minstens vier streepjes nodig. Teken precies over de onderbroken streep, en zo "
-                                "lang mogelijk: van dichtbij tot ver in beeld.")
+                                "Er zijn minstens drie streepjes nodig. Teken precies over de onderbroken streep, en zo "
+                                "lang mogelijk: van dichtbij tot ver in beeld.<br><br>Zijn er te weinig streepjes in beeld, "
+                                "kies dan bovenaan 'Eigen afstand': trek een lijn van het begin van een streepje tot het "
+                                "begin van een streepje verderop en vul in hoeveel meter dat is.")
                 return
         lijnen.append(lijn)
         self.project.ijking = None
@@ -1395,11 +1416,18 @@ class MainWindow(QMainWindow):
         if c is None:
             self._ijk_tekst(f"{min(n, 2)} van 2 ijklijnen getekend" if n else "Teken twee ijklijnen langs de weg.")
             return
+        wijze = getattr(c, "wijze", "twee lijnen")
+        naast = ("verder dan ongeveer 4,5 meter naast de gemeten lijn" if wijze == "horizon"
+                 else "verder dan ongeveer 12 meter naast de buitenste ijklijn")
+        tip = ""
+        if wijze == "horizon":
+            tip = ("<br><br><b>Nauwkeuriger maken:</b> teken ook de streep aan de andere kant van de weg als ijklijn "
+                   "(kies 'Doorgetrokken lijn'). Nu neemt het programma aan dat de camera recht hangt.")
         self._ijk_tekst(
             f"<span style='color:{stijl.GROEN}'>✓ Snelheid wordt gemeten</span>", "Snelheid wordt gemeten",
             f"Op {c.y_max - c.y_min:.0f} meter weg, met een marge van {nl(c.rel_fout * 196)}%. Klopt het gele raster met "
             f"de weg, dan is de ijking goed.<br><br>Controle: {c.controle}. Restfout {nl(c.rest_px)} beeldpunt. Buiten dit "
-            f"stuk, en verder dan ongeveer 12 meter naast de buitenste ijklijn, wordt geen snelheid gemeten.")
+            f"stuk, en {naast}, wordt geen snelheid gemeten.{tip}")
 
     # ---------------------------------------------------------------- Hulp bij het instellen
     def update_hint(self):

@@ -293,3 +293,20 @@ def test_twee_tegelijk_vanuit_het_venster(venster, tmp_path, monkeypatch):
             break
     assert not win.bezig()
     assert all(q.processed for q in win.projects.values())
+
+
+def test_snelheid_ijken_met_eigen_afstand(venster, monkeypatch):
+    """Gewone weg zonder bruikbare streepjes: een lijn met een bekende lengte en een kantlijn geven een ijking."""
+    from verkeerstelling.gui import main
+    win, p = venster
+    antwoorden = iter([(24.0, True), (3.0, True)])
+    monkeypatch.setattr(main.QInputDialog, "getDouble", lambda *a, **k: next(antwoorden))
+    win.ijk_patroon.setCurrentIndex(win.ijk_patroon.findData("eigen"))
+    win.add_ijk((150, 220), (165, 120))
+    assert p.ijking is None and win.canvas.ijklijnen[0].eigen
+    win.ijk_patroon.setCurrentIndex(win.ijk_patroon.findText("Doorgetrokken", Qt.MatchStartsWith))
+    assert win.ijk_patroon.currentData() == (0.0, 0.0)
+    win.add_ijk((260, 220), (200, 120))
+    assert p.ijking is not None and p.ijking.wijze == "horizon"
+    w = p.ijking.naar_wereld([(150, 220), (165, 120)])
+    assert abs(abs(w[1, 1] - w[0, 1]) - 24) < 0.5

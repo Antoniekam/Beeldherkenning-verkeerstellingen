@@ -10,9 +10,12 @@ lat, ia, ib = float(lat), int(ia), int(ib)
 r = pickle.load(open(run, 'rb')); cal = S.Ijking.from_dict(json.load(open(ijkf)))
 bg = cv2.GaussianBlur(cv2.imread(bgf, 0).astype(np.float32), (5, 5), 0)
 lijn = next(l for l in cal.lijnen if abs(l.lateraal - lat) < .01)
-P = {(i, k): (x, y) for i, k, x, y in lijn.punten}
-dist = (ib - ia) * (lijn.streep + lijn.gat)
-pa, pb = np.array(P[(ia, 'b')]), np.array(P[(ib, 'b')])
+if lijn.eigen:     # eigen afstand: de uiteinden van de lijn zelf (IDX_A en IDX_B doen dan niet mee)
+    dist, pa, pb = lijn.streep, np.array(lijn.p1, float), np.array(lijn.p2, float)
+else:
+    P = {(i, k): (x, y) for i, k, x, y in lijn.punten}
+    dist = (ib - ia) * (lijn.streep + lijn.gat)
+    pa, pb = np.array(P[(ia, 'b')]), np.array(P[(ib, 'b')])
 ya, yb = cal.naar_wereld([pa, pb])[:, 1]
 cap = cv2.VideoCapture(video); fps = r['tfps']
 cache = {}

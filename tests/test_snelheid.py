@@ -56,17 +56,70 @@ def test_ijking_op_streepjes_geeft_de_echte_maat():
         assert abs(abs(w[1, 1] - w[0, 1]) - 60) < 0.6
 
 
-def test_een_onderbroken_lijn_is_te_weinig_en_dwarsafstand_doet_er_niet_toe():
+def test_dwarsafstand_doet_er_niet_toe_bij_twee_onderbroken_lijnen():
     img = road_image()
     a, b = to_img([(0, -1), (0, 100)])
-    c, d = to_img([(7, 2), (7, 100)])
-    with pytest.raises(ValueError):
-        S.ijk([S.IjkLijn(tuple(a), tuple(b), 0.0), S.IjkLijn(tuple(c), tuple(d), 7.0, 0.0, 0.0)], img)
     # twee onderbroken lijnen met een verkeerd opgegeven dwarsafstand (5 m in plaats van 3,5): langs de weg klopt het
     e, f = to_img([(3.5, -1), (3.5, 100)])
     cal = S.ijk([S.IjkLijn(tuple(a), tuple(b), 0.0), S.IjkLijn(tuple(e), tuple(f), 5.0)], img)
+    assert cal.wijze == "twee lijnen"
     w = cal.naar_wereld(to_img([(1.75, 10), (1.75, 70)]))
     assert abs(abs(w[1, 1] - w[0, 1]) - 60) < 0.6
+
+
+def _langs(cal, x, y0=10, y1=70):
+    w = cal.naar_wereld(to_img([(x, y0), (x, y1)]))
+    return abs(w[1, 1] - w[0, 1])
+
+
+def test_gewone_weg_een_middenstreep_met_kantlijnen():
+    """Eén onderbroken lijn is genoeg als er evenwijdige lijnen bij getekend zijn."""
+    img = road_image()
+    a, b = to_img([(0, -1), (0, 100)])
+    kant = lambda x: S.IjkLijn(*map(tuple, to_img([(x, 2), (x, 100)])), x, 0.0, 0.0)
+    # met één andere lijn: de camera wordt recht aangenomen (hier is hij dat), marge ruimer, alleen de strook ernaast
+    cal = S.ijk([S.IjkLijn(tuple(a), tuple(b), 0.0), kant(7.0)], img)
+    assert cal.wijze == "horizon" and 0.04 < cal.rel_fout < 0.06
+    assert abs(_langs(cal, 1.75) - 60) < 0.9 and abs(_langs(cal, -1.75) - 60) < 0.9
+    # met twee andere lijnen ligt alles vast, ook als de camera scheef zou hangen
+    cal = S.ijk([S.IjkLijn(tuple(a), tuple(b), 0.0), kant(7.0), kant(-3.0)], img)
+    assert cal.wijze == "drie lijnen" and cal.rel_fout < 0.03
+    for x in (-1.75, 1.75, 5.0):
+        assert abs(_langs(cal, x) - 60) < 0.9
+    with pytest.raises(ValueError):                 # alleen kantlijnen: geen maat langs de weg
+        S.ijk([kant(7.0), kant(-3.0)], img)
+
+
+def test_eigen_afstand_langs_de_weg():
+    """Geen bruikbare streepjes: een lijn waarvan je de lengte weet, plus kantlijnen."""
+    img = road_image()
+    kant = lambda x: S.IjkLijn(*map(tuple, to_img([(x, 2), (x, 100)])), x, 0.0, 0.0)
+    # van het begin van een streepje tot het begin van drie streepjes verder: 36 m; de begins ertussen tellen mee
+    p, q = to_img([(0, 12), (0, 48)])
+    eig = S.IjkLijn(tuple(p), tuple(q), 0.0, 36.0, -1.0)
+    cal = S.ijk([eig, kant(7.0), kant(-3.0)], img)
+    assert eig.eigen and len([1 for k in eig.punten if k[1] == "t"]) == 2
+    assert "eigen afstand 36 m" in cal.controle and cal.wijze == "drie lijnen"
+    for x in (-1.75, 1.75):
+        assert abs(_langs(cal, x, 12, 48) - 36) < 0.6
+    # tussen twee willekeurige punten (geen streepjes op de lijn): alleen de uiteinden en de kantlijnen
+    p, q = to_img([(-1.5, 5), (-1.5, 45)])
+    los = S.IjkLijn(tuple(p), tuple(q), -1.5, 40.0, -1.0)
+    cal = S.ijk([los, kant(7.0), kant(-3.0)], img)
+    assert not los.punten and abs(_langs(cal, 1.75, 5, 45) - 40) < 1.0
+    # bewaren en teruglezen
+    terug = S.Ijking.from_dict(cal.to_dict())
+    assert terug.wijze == "drie lijnen" and terug.lijnen[0].eigen
+
+
+def test_recht_aangenomen_camera_meet_alleen_naast_de_lijn():
+    cal = S.Ijking(H=np.linalg.inv(H_WORLD_TO_IMG).tolist(), y_min=0, y_max=60, x_min=0, x_max=7, rel_fout=0.04,
+                   wijze="horizon", lijnen=[S.IjkLijn((0, 0), (1, 1), 0.0), S.IjkLijn((0, 0), (1, 1), 7.0, 0.0, 0.0)])
+    def spoor(x):
+        return [(f, np.array([cx - 30, by - 40, cx + 30, by]), 0.9, 2)
+                for f in range(90) for (cx, by), in [to_img([(x, 2 + 25 * f / 30)])]]
+    assert S.meet(spoor(1.75), cal, 30.0) is not None
+    assert S.meet(spoor(8.0), cal, 30.0) is None
 
 
 def test_snelheid_van_een_spoor():
