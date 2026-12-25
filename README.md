@@ -13,14 +13,15 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
 
 ## Gebruiken
 
-1. **Video's toevoegen.** Klik links op "Video's toevoegen…" en kies een of meer bestanden.
+1. **Video's toevoegen.** Klik op "Video toevoegen" of sleep bestanden het venster in.
 2. **Instellen.** Sleep met de muis een tellijn over de weg. De pijl geeft de richting "heen" aan; de andere kant
-   heet "terug". Bij een kruispunt teken je een lijn op elke arm en vink je "Kruispunt" aan: een stroom is dan
-   "lijn A → lijn B". Controleer het begintijdstip van de opname (wordt uit de bestandsnaam gehaald als dat kan).
+   heet "terug". Versleep een uiteinde om de lijn bij te stellen. Bij een kruispunt teken je een lijn op elke arm en
+   zet je "Kruispunt of rotonde" aan: een stroom is dan "lijn A → lijn B". Controleer het begintijdstip van de opname
+   (wordt uit de bestandsnaam gehaald als dat kan).
    Video's van dezelfde camera (zelfde nummer vooraan in de bestandsnaam) nemen de tellijnen vanzelf over; met
    "Tellijnen overnemen van…" kan dat ook handmatig.
-3. **Verwerken.** "Verwerk deze video" of "Verwerk alle klaarstaande video's". Je ziet de voortgang, de snelheid
-   en de resterende tijd.
+3. **Verwerken.** Klik op "Verwerk video", of links op "Verwerk alle" als er meer klaarstaan. Het programma
+   kijkt eerst in een paar beelden of er verkeer langs de lijn heen rijdt en waarschuwt dan.
 4. **Controleren.** De lijst toont eerst alleen de twijfelgevallen. Bij elke telling speelt het stukje video in
    een lus. Toets de letter of het cijfer op de knop voor de categorie, Enter als het klopt, Delete als het geen voertuig of een
    dubbeltelling is. De lijst springt vanzelf naar de volgende.
@@ -39,6 +40,16 @@ Met **Wat telt mee?…** tel je alleen één strook, een bepaalde route of bepaa
 het beeld uit. Het is een filter op de uitkomst: de video hoeft niet opnieuw en je kunt altijd terug. Uitleg:
 [docs/telkeuze.md](docs/telkeuze.md). Een voertuig dat precies op de tellijn achter een ander schuilgaat, telt mee met
 een twijfelvlag: [docs/telvlak.md](docs/telvlak.md).
+
+## Uiterlijk en bediening
+
+Op elk scherm staat alleen wat je voor die stap nodig hebt. Uitleg zit achter het ronde i-knopje, instellingen die je
+zelden gebruikt achter "Meer opties" en "Snelheid meten". Houd je bij nieuwe schermen aan die opzet: gebruik `InfoKnop`,
+`UitklapKop`, `vraag` en `melding` uit `verkeerstelling/gui/onderdelen.py` in plaats van uitleg op het scherm.
+
+Kleuren, lettertype en opmaak staan op één plek: `verkeerstelling/gui/stijl.py`; de eigen knoppen en schakelaars in
+`verkeerstelling/gui/onderdelen.py`. Het lettertype is Inter (SIL Open Font License 1.1, tekst in
+`verkeerstelling/gui/middelen/Inter-LICENSE.txt`). De iconen worden door het programma zelf getekend.
 
 ## Snelheid per voertuig
 

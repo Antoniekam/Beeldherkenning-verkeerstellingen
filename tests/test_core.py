@@ -710,3 +710,20 @@ def test_voorbereiding_wordt_onthouden_per_videobestand(tmp_path):
     video.write_bytes(b"x" * 101)
     assert video_signature(str(video)) != sig
     assert video_signature(str(tmp_path / "weg.mp4")) is None
+
+
+def test_excel_verbergt_lege_soorten_en_koppelt_fotos(tmp_path):
+    """Soorten die niet voorkwamen staan verborgen, en de foto's openen ook als het bestand elders wordt opgeslagen."""
+    from openpyxl import load_workbook
+    from openpyxl.utils import get_column_letter
+    from verkeerstelling import export
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "weg 1.mp4"), start="2026-01-05T08:00:00")
+    p.events = [Event(1, 1, 5, 0.5, "Lijn A (heen)", "Bestelauto", "Bestelauto", 0.9, False, snapshot="snapshots/a.jpg")]
+    export.export_excel(p, tmp_path / "uit.xlsx")
+    wb = load_workbook(tmp_path / "uit.xlsx")
+    ws = wb["Samenvatting"]
+    zichtbaar = [ws.cell(row=7, column=c).value for c in range(1, 21) if not ws.column_dimensions[get_column_letter(c)].hidden]
+    assert zichtbaar == ["Stroom", "Totaal", "Bestelauto"]
+    doel = wb["Tellingen"]["K2"].hyperlink.target
+    assert doel == f"{p.folder.name}/snapshots/a.jpg".replace(" ", "%20")

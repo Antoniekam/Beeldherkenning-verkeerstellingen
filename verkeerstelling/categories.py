@@ -57,6 +57,9 @@ DESCRIPTIONS = {
 # Sneltoetsen in het controlescherm, in de volgorde van CATEGORIES.
 SHORTCUTS = ["V", "F", "K", "B", "M", "D", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "L", "O"]
 
+# Deze staan in het controlescherm altijd klaar; de andere klassen zitten achter "Meer voertuigsoorten".
+VEELGEBRUIKT = [PERSONENAUTO, BESTEL, VRACHT, OPLEGGER, BUS, MOTOR, FIETS, BROMFIETS, VOETGANGER]
+
 # Groep waarin een klasse valt. Verwarring binnen een groep is minder erg dan tussen groepen.
 GROUPS = ["Langzaam verkeer", "Tweewielers met motor", "Licht", "Vracht", "Bus", "Overig"]
 GROUP = {
