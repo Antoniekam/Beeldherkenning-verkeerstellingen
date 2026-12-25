@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from . import nachtlicht, snelheid, telkeuze, telvlak, vangnet
+from . import controlevideo, nachtlicht, snelheid, telkeuze, telvlak, vangnet
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
@@ -759,6 +759,16 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
                 for i, l in enumerate(project.lines):
                     p1, p2 = (int(l.p1[0]), int(l.p1[1])), (int(l.p2[0]), int(l.p2[1]))
                     cv2.line(preview, p1, p2, LINE_BGR[i % len(LINE_BGR)], max(3, frame.shape[1] // 400), cv2.LINE_AA)
+                # De stand per stroom in beeld, zodat je tijdens het verwerken kunt meekijken en meetellen.
+                stand: dict = {}
+                for e in project.events:
+                    if e.counted:
+                        stand[e.stream] = stand.get(e.stream, 0) + 1
+                kv = preview.shape[1] / 1280
+                if kv > 1.3:               # op groot beeld is de tekst anders niet te lezen
+                    klein = cv2.resize(preview, None, fx=1 / kv, fy=1 / kv, interpolation=cv2.INTER_AREA)
+                    preview = klein
+                controlevideo.teken_teller(preview, dict(sorted(stand.items())), sum(stand.values()))
             on_progress(Progress(idx, total, idx / max(1e-6, time.time() - t0), sum(e.counted for e in project.events),
                                  preview, model="" if fixed else model, dark=counter.dark))
         idx += 1

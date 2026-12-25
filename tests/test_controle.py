@@ -93,3 +93,80 @@ def test_richting_twee_keer_omdraaien_herstelt():
     kruis = Event(2, 2, 5, 0.5, "Noord → Oost", cat.FIETS, cat.FIETS, 0.9, False)
     kruis.keer_om()
     assert kruis.stream == "Noord → Oost"
+
+
+def _video(pad, n=40):
+    w = cv2.VideoWriter(str(pad), cv2.VideoWriter_fourcc(*"MJPG"), 10, (320, 240))
+    for _ in range(n):
+        w.write(np.full((240, 320, 3), 90, np.uint8))
+    w.release()
+    return str(pad)
+
+
+def test_controlevideo_heeft_alle_beelden_en_een_teller(tmp_path):
+    from verkeerstelling import controlevideo
+    video = _video(tmp_path / "weg.avi")
+    p = Project(video=video, lines=[CountLine("Lijn A", (20, 120), (300, 120))])
+    p.events = [Event(1, 1, 10, 1.0, "Lijn A (heen)", cat.BUS, cat.BUS, 0.9, False, box=[100, 100, 160, 140]),
+                Event(2, 2, 20, 2.0, "Lijn A (terug)", cat.FIETS, cat.FIETS, 0.9, False, box=[100, 100, 160, 140],
+                      status="verwijderd")]
+    stappen = []
+    uit = controlevideo.maak(p, tmp_path / "controle.mp4", lambda f, n: stappen.append((f, n)))
+    cap = cv2.VideoCapture(str(uit))
+    assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 40 and stappen[0] == (0, 40)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, 10)
+    ok, beeld = cap.read()
+    cap.release()
+    assert ok and beeld[100:140, 98:103].mean() > 120          # het gele kader op het moment van tellen
+    p.proef_s = 2.0                                              # proefrun: alleen het verwerkte deel
+    uit = controlevideo.maak(p, tmp_path / "proef.mp4")
+    cap = cv2.VideoCapture(str(uit))
+    assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 20
+    cap.release()
+    assert controlevideo.maak(p, tmp_path / "weg.mp4", should_stop=lambda: True) is None
+    assert not (tmp_path / "weg.mp4").exists()
+
+
+def test_videos_van_hetzelfde_standpunt_delen_de_tellijnen(venster, tmp_path, monkeypatch):
+    from verkeerstelling.gui import main
+    win, _ = venster
+    gevraagd = []
+    monkeypatch.setattr(main, "vraag", lambda *a, **k: gevraagd.append(a[1]) or True)
+    a, b, c = (_video(tmp_path / f"opname{k}.avi") for k in "abc")
+    win.add_videos([a, b, c])
+    assert len(gevraagd) == 1 and "3 video's" in gevraagd[0]
+    assert win.project.video == a
+    win.locatie_edit.setText("Dorpsstraat")
+    win.camera_edit.setText("130")
+    win.add_line((20, 100), (300, 100))
+    win.store_setup()
+    for v in (b, c):
+        q = win.projects[v]
+        assert [l.name for l in q.lines] == ["Lijn A"] and (q.locatie, q.camera) == ("Dorpsstraat", "130")
+    # Een latere video van dezelfde camera krijgt de lijnen zonder vragen.
+    d = _video(tmp_path / "130-1125120024-1.avi")
+    win.add_videos([d])
+    assert len(gevraagd) == 1 and win.projects[d].lines and win.projects[d].camera == "130"
+
+
+def test_slepen_van_videos_naar_het_venster(venster, tmp_path):
+    from PySide6.QtCore import QMimeData, QPoint, QUrl
+    from PySide6.QtGui import QDropEvent
+    win, _ = venster
+    v = _video(tmp_path / "gesleept.avi")
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(v), QUrl.fromLocalFile(str(tmp_path / "notitie.txt"))])
+    win.dropEvent(QDropEvent(QPoint(10, 10), Qt.CopyAction, data, Qt.LeftButton, Qt.NoModifier))
+    assert v in win.projects and len(win.projects) == 2
+
+
+def test_locatie_en_camera_in_de_ruwe_data(tmp_path):
+    from verkeerstelling import export
+    p = Project(video=str(tmp_path / "v.mp4"), locatie="Dorpsstraat", camera="130")
+    e = Event(1, 1, 5, 0.5, "Lijn A (heen)", cat.BUS, cat.BUS, 0.9, False)
+    e.keer_om()
+    p.events = [e]
+    rij = dict(zip(export.RAW_COLUMNS, export.raw_rows(p)[0]))
+    assert (rij["locatie"], rij["camera"]) == ("Dorpsstraat", "130")
+    assert rij["stroom"] == "Lijn A (terug)" and rij["richting"] == "terug" and rij["stroom_automatisch"] == "Lijn A (heen)"
+    assert Project.for_video(p.video).camera == "" and (p.save() or Project.for_video(p.video).camera == "130")

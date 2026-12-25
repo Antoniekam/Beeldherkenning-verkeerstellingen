@@ -16,16 +16,16 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDateTimeEdit, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar, QProgressDialog,
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import bibliotheek, export, instelcheck, klok, pipeline, snelheid, telkeuze, training
+from .. import bibliotheek, controlevideo, export, instelcheck, klok, pipeline, snelheid, telkeuze, training
 from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS, VEELGEBRUIKT
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
-from ..detector import MODEL_LABELS, Detector, models_dir
-from ..project import Project, start_from_filename
+from ..detector import MODEL_LABELS, MODEL_UITLEG, Detector, models_dir
+from ..project import Project, camera_uit_naam, start_from_filename
 from . import stijl
 from .controle import ClipPlayer, ControleTabel, to_pixmap
 from .leren import LerenTab
@@ -64,15 +64,24 @@ def log_error(exc_info=None) -> None:
 
 
 LINE_COLORS = stijl.LIJNKLEUREN
+PROEF_S = 300.0                            # lengte van een proefrun, in seconden
 KEUZE_TIP = ("Tel alleen bepaalde stroken, routes of voertuigen, of sluit een stuk van het beeld uit. Het is een "
              "filter op de uitkomst: de video hoeft niet opnieuw en je kunt altijd terug.")
 VIDEO_EXT = {".mp4", ".m4v", ".avi", ".mov", ".mkv", ".ts"}
 
 # Uitleg achter de info-knoppen. Op het scherm zelf staat alleen de korte versie.
 UITLEG = {
-    "tellijn": ("Een goede tellijn", "Trek de lijn van berm tot berm, liefst midden in beeld. Daar zijn voertuigen "
-                "het best te zien.<br><br>De pijl wijst de richting ‘heen’ aan. De andere kant op telt als ‘terug’. "
-                "Klopt de pijl niet, kies dan Omdraaien.<br><br>Versleep een uiteinde om de lijn bij te stellen."),
+    "tellijn": ("Een goede tellijn", "De plek van de tellijn bepaalt hoe goed er geteld wordt.<br><br>"
+                "<b>Dwars over de weg</b>, van berm tot berm en aan beide kanten een stukje verder dan de rijbaan. "
+                "Zo rijdt niemand langs het uiteinde.<br><br>"
+                "<b>Midden in beeld en dichtbij</b>, waar de voertuigen groot en helemaal te zien zijn. Niet tegen de "
+                "rand van het beeld: daar is een voertuig nog maar half in beeld en is de rijrichting onzeker.<br><br>"
+                "<b>Niet achter een obstakel</b>: geen boom, mast, reling of geparkeerde auto op de lijn.<br><br>"
+                "<b>Niet waar verkeer stilstaat</b>, zoals vlak voor een stopstreep of oversteek.<br><br>"
+                "De pijl wijst de richting ‘heen’ aan. De andere kant op telt als ‘terug’. Klopt de pijl niet, kies "
+                "dan Omdraaien. Versleep een uiteinde om de lijn bij te stellen.<br><br>Het programma kijkt vóór het "
+                "verwerken zelf op proefbeelden of er verkeer langs de uiteinden rijdt. Wil je maar één strook of "
+                "richting tellen, trek de lijn dan toch over de hele weg en kies daarna Wat telt mee?"),
     "kruispunt": ("Kruispunt of rotonde", "Teken op elke arm één lijn, dwars over alle rijstroken en een stukje van "
                   "het midden af. Geef hem de naam van de arm, zoals Noord of de straatnaam.<br><br>Wie via Noord "
                   "oprijdt en via Oost verlaat, telt als ‘Noord → Oost’. Raakt een voertuig even uit beeld, dan "
@@ -80,14 +89,23 @@ UITLEG = {
                   "twijfelgevallen.<br><br>In Excel komt er een tabblad Afslagbewegingen bij."),
     "snelweg": ("Autosnelweg", "Voor wegen met alleen snelverkeer. Een tweewieler telt dan altijd als motor, nooit "
                 "als fiets of brommer."),
-    "ijk": ("Snelheid meten", "Teken een ijklijn precies over een onderbroken streep op de weg, van dichtbij tot zo "
-            "ver mogelijk in beeld. Doe hetzelfde op een tweede lijn ernaast. De streepjes worden zelf gevonden."
-            "<br><br>Daarna verschijnt een geel raster van 6 bij 3,5 meter. Ligt dat netjes op de weg, dan klopt de "
-            "ijking."),
+    "ijk": ("Snelheid meten", "Om snelheid te meten moet het programma weten hoeveel meter een beeldpunt is. Dat "
+            "leert het van de strepen op de weg, want die hebben een vaste maat.<br><br>"
+            "<b>1.</b> Kies het soort streep. De maat wordt dan vanzelf ingevuld: op een autosnelweg is een streep 3 "
+            "meter lang met 9 meter ertussen, op andere wegen gelden andere vaste maten. Wijkt jouw weg af, kies dan "
+            "Eigen maat en vul in wat je buiten of op een luchtfoto hebt gemeten.<br><br>"
+            "<b>2.</b> Teken een ijklijn precies over een onderbroken streep, van dichtbij tot zo ver mogelijk in "
+            "beeld. De streepjes worden zelf gevonden.<br><br>"
+            "<b>3.</b> Teken een tweede ijklijn over een streep ernaast en vul in hoe ver die van de eerste ligt. Een "
+            "rijstrook op de snelweg is 3,5 meter breed; dat staat er daarom al.<br><br>"
+            "Daarna verschijnt een geel raster van 6 bij 3,5 meter. Ligt dat netjes op de weg, dan klopt de ijking."
+            "<br><br>Er zijn twee lijnen met strepen nodig. Op een weg met alleen een middenstreep kan de snelheid "
+            "nu nog niet gemeten worden; het tellen werkt daar gewoon."),
     "tijd": ("Begintijd", "Het tijdstip waarop de opname begint. Alle tijden in Excel rekenen vanaf hier.<br><br>Staat "
              "er een klok in beeld, dan wordt de begintijd daaruit gelezen."),
-    "opties": ("Meer opties", "<b>Tellen per</b> is de tijd per rij in Excel.<br><br><b>Model</b>: snel is genoeg voor de "
-               "meeste beelden. Een zwaarder model ziet kleine en verre voertuigen beter, maar rekent langer.<br><br><b>Analyse</b>: automatisch bekijkt overdag elk beeld en in het donker "
+    "opties": ("Meer opties", "<b>Tellen per</b> is de tijd per rij in Excel.<br><br><b>Model</b>: Snel is genoeg voor de "
+               "meeste beelden en schakelt zelf over als het beeld donker of lastig is. Onder de keuzelijst staat "
+               "voor welk beeld elk model bedoeld is.<br><br><b>Analyse</b>: automatisch bekijkt overdag elk beeld en in het donker "
                "ongeveer tien per seconde. Beelden overslaan gaat sneller, maar kan voertuigen missen.<br><br>"
                "<b>Twijfel</b>: is het programma minder zeker dan dit, dan vraagt het jou om mee te kijken."),
     "toetsen": ("Zo controleer je snel", "In beeld zie je de tellijn, het voertuig in een geel kader, de stroom en een "
@@ -375,9 +393,10 @@ class Worker(QThread):
     done = Signal()
     failed = Signal(str)
 
-    def __init__(self, projects: list[Project]):
+    def __init__(self, projects: list[Project], proef_s: float = 0.0):
         super().__init__()
         self.projects = projects
+        self.proef_s = proef_s             # > 0: alleen de eerste zoveel seconden verwerken (proefrun)
         self.stop = False
         self.device = ""
 
@@ -398,7 +417,9 @@ class Worker(QThread):
                     detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
                 self.device = detectors[s.model].device_label
                 self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
-                pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors)
+                grens = int(self.proef_s * (p.fps or 25.0)) if self.proef_s else None
+                pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors,
+                             max_frames=grens)
                 if classifier is not None and not self.stop:
                     try:
                         # Twijfelgevallen en een kleine steekproef klaarzetten om na te kijken (tabblad 4. Leren).
@@ -595,7 +616,8 @@ class MainWindow(QMainWindow):
         if p.processed:
             todo = sum(1 for e in p.events if e.open_twijfel)
             n = sum(1 for e in p.events if e.counted)
-            return f"{n} geteld, {todo} te controleren" if todo else f"{n} geteld, alles gecontroleerd"
+            proef = f"Proef {p.proef_s / 60:.0f} min: " if p.proef_s else ""
+            return f"{proef}{n} geteld, {todo} te controleren" if todo else f"{proef}{n} geteld, alles gecontroleerd"
         return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
 
     def refresh_list(self):
@@ -606,7 +628,8 @@ class MainWindow(QMainWindow):
         busy = getattr(self, "_busy", None) if running else None
         waiting = {q.video for q in self.worker.projects if not q.processed} if running else set()
         for path, p in self.projects.items():
-            status = ("Bezig met verwerken…" if path == busy else "Wacht op zijn beurt…" if path in waiting
+            status = (getattr(self, "_busy_tekst", "") or "Bezig met verwerken…" if path == busy
+                      else "Wacht op zijn beurt…" if path in waiting
                       else self.status_of(p))
             it = QListWidgetItem(f"{Path(path).name}\n{status}")
             it.setData(Qt.UserRole, path)
@@ -633,6 +656,11 @@ class MainWindow(QMainWindow):
             cap = cv2.VideoCapture(path)
             ok = cap.isOpened() and cap.get(cv2.CAP_PROP_FRAME_COUNT) > 0
             fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+            beeld = None
+            if ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(fps))
+                gelezen, beeld = cap.read()
+                beeld = beeld if gelezen else None
             cap.release()
             if not ok:
                 melding(self, "Deze video gaat niet open", f"{Path(path).name} is beschadigd of heeft een indeling die "
@@ -640,12 +668,14 @@ class MainWindow(QMainWindow):
                 return
             p = Project.for_video(path)
             p.fps = fps
-            cam = self._camera(path)
+            if not p.camera:
+                p.camera = camera_uit_naam(path) or (klok.camera(beeld) if beeld is not None else "")
+            cam = p.camera
             if not p.lines and not p.processed and cam:
                 # Zelfde camera als een andere video in de lijst: die video volgen. De tellijnen en instellingen
                 # worden overgenomen, ook als ze daar pas later worden getekend of aangepast.
                 for other in self.projects.values():
-                    if self._camera(other.video) == cam and (other.lines or other.video not in self.follow):
+                    if other.camera == cam and (other.lines or other.video not in self.follow):
                         self.follow[path] = self.follow.get(other.video, other.video)
                         if other.lines:
                             self.copy_setup(other, p)
@@ -664,6 +694,8 @@ class MainWindow(QMainWindow):
         dst.settings = type(src.settings)(**src.settings.__dict__)
         dst.telkeuze = telkeuze.Telkeuze.from_dict(src.telkeuze.to_dict())
         dst.ijking = snelheid.Ijking.from_dict(src.ijking.to_dict()) if src.ijking else None
+        # Zelfde camerastandpunt, dus ook dezelfde locatie en camera, tenzij daar al iets anders is ingevuld.
+        dst.locatie, dst.camera = dst.locatie or src.locatie, dst.camera or src.camera
 
     def sync_followers(self):
         """Geeft de tellijnen en instellingen van de huidige video door aan de video's die hem volgen."""
@@ -808,11 +840,14 @@ class MainWindow(QMainWindow):
         gl.addWidget(self.line_row)
         self.setup_shortcuts.append(QShortcut(QKeySequence(Qt.Key_Delete), w, activated=self.delete_line))
         self.junction = Schakelaar("Kruispunt of rotonde")
+        self.junction.setToolTip("Aan: je tekent op elke arm een lijn en het programma telt van arm naar arm.")
         self.junction.toggled.connect(self.on_junction)
         gl.addLayout(met_info(self.junction, *UITLEG["kruispunt"]))
         self.motorway = Schakelaar("Autosnelweg")
+        self.motorway.setToolTip("Aan: een tweewieler telt altijd als motor, nooit als fiets of brommer.")
         gl.addLayout(met_info(self.motorway, *UITLEG["snelweg"]))
         self.keuze_btn = QPushButton("Wat telt mee?")
+        self.keuze_btn.setToolTip(KEUZE_TIP)
         self.keuze_btn.clicked.connect(self.kies_wat_telt)
         gl.addLayout(met_info(self.keuze_btn, "Wat telt mee?", KEUZE_TIP))
         right.addWidget(g)
@@ -827,6 +862,16 @@ class MainWindow(QMainWindow):
         self.clock_img = QLabel()
         self.clock_img.setToolTip("De klok uit de video, om de begintijd mee te vergelijken.")
         f.addRow("Klok in beeld", self.clock_img)
+        self.locatie_edit = QLineEdit()
+        self.locatie_edit.setPlaceholderText("Bijvoorbeeld Dorpsstraat – Kerklaan")
+        self.locatie_edit.setToolTip("Naam van het kruispunt of wegvak. Komt als kolom in Excel en in het bestand met "
+                                     "alle video's, zodat je per locatie kunt optellen.")
+        f.addRow("Locatie", self.locatie_edit)
+        self.camera_edit = QLineEdit()
+        self.camera_edit.setPlaceholderText("Bijvoorbeeld 130 of Noord")
+        self.camera_edit.setToolTip("Naam of nummer van de camera. Wordt voorgesteld uit de tekst in beeld of de "
+                                    "bestandsnaam. Video's met dezelfde camera krijgen vanzelf dezelfde tellijnen.")
+        f.addRow("Camera", self.camera_edit)
         right.addWidget(g2)
 
         # Alles wat vanzelf al goed staat, zit dichtgeklapt.
@@ -845,10 +890,13 @@ class MainWindow(QMainWindow):
         rowi = QHBoxLayout()
         rowi.setSpacing(6)
         self.ijk_btn = QPushButton("IJklijn tekenen")
+        self.ijk_btn.setToolTip("Sleep daarna in het beeld een lijn over een onderbroken streep op de weg.")
+        self.start_edit.setToolTip("Het tijdstip waarop de opname begint.")
         self.ijk_btn.setCheckable(True)
         self.ijk_btn.toggled.connect(self.toggle_ijk)
         self.ijk_btn.toggled.connect(lambda _: self.update_hint())
         self.ijk_wis = QPushButton("Wissen")
+        self.ijk_wis.setToolTip("Haalt de ijklijnen weg; er wordt dan geen snelheid gemeten.")
         self.ijk_wis.clicked.connect(self.clear_ijk)
         rowi.addWidget(self.ijk_btn, 1)
         rowi.addWidget(self.ijk_wis)
@@ -874,17 +922,26 @@ class MainWindow(QMainWindow):
         for m in (5, 15, 30, 60):
             self.interval.addItem(f"{m} minuten", m)
         self.interval.setCurrentIndex(1)
+        self.interval.setToolTip("De tijd per rij in Excel. De ruwe data houdt altijd elke passage apart.")
         f3.addRow("Tellen per", self.interval)
         self.model = keuzelijst()
         for key, label in MODEL_LABELS.items():
             self.model.addItem(label, key)
+            self.model.setItemData(self.model.count() - 1, MODEL_UITLEG[key], Qt.ToolTipRole)
         f3.addRow("Model", self.model)
+        self.model_uitleg = tekstlabel("", "hint")
+        self.model_uitleg.setWordWrap(True)
+        self.model.currentIndexChanged.connect(self._toon_model)
+        f3.addRow(self.model_uitleg)
+        self._toon_model()
         self.stride = keuzelijst()
         self.stride.addItem("Automatisch (aanbevolen)", 0)
         self.stride.addItem("Elk beeld", 1)
         self.stride.addItem("Elk 2e beeld (kan missen)", 2)
         self.stride.addItem("Elk 3e beeld", 3)
         self.stride.addItem("Elk 5e beeld (mist het meest)", 5)
+        self.stride.setToolTip("Hoeveel beelden het programma bekijkt. Automatisch bekijkt overdag elk beeld en in het "
+                               "donker ongeveer tien per seconde. Overslaan gaat sneller, maar mist voertuigen.")
         f3.addRow("Analyse", self.stride)
         self.doubt = QSlider(Qt.Horizontal)
         self.doubt.setRange(30, 90)
@@ -896,6 +953,8 @@ class MainWindow(QMainWindow):
         dr.setSpacing(12)
         dr.addWidget(self.doubt)
         dr.addWidget(self.doubt_label)
+        self.doubt.setToolTip("Is het programma minder zeker van de soort dan dit, dan zet het de telling bij de "
+                              "twijfelgevallen. Hoger = meer nakijken, minder fouten.")
         f3.addRow("Twijfel", dr)
         self.probe_btn = QPushButton("Controleer de tellijn nu")
         self.probe_btn.setToolTip("Dit gebeurt ook vanzelf vlak voor het verwerken.")
@@ -916,15 +975,27 @@ class MainWindow(QMainWindow):
         self.start_btn.setObjectName("primary")
         self.start_btn.setEnabled(False)
         self.start_btn.clicked.connect(self.start_processing)
-        knop = QHBoxLayout()
+        self.start_btn.setToolTip("Telt de hele video. Daarna kijk je de twijfelgevallen na.")
+        self.proef_btn = QPushButton("Proef: eerste 5 minuten")
+        self.proef_btn.setEnabled(False)
+        self.proef_btn.setToolTip("Verwerkt alleen de eerste 5 minuten. Daarna zie je de uitkomst en kun je een "
+                                  "controlevideo maken met de teller in beeld, om zelf mee te tellen voordat je de hele "
+                                  "video verwerkt.")
+        self.proef_btn.clicked.connect(lambda: self.start_processing(proef=True))
+        knop = QVBoxLayout()
         knop.setContentsMargins(0, 0, 12, 0)
+        knop.setSpacing(6)
         knop.addWidget(self.start_btn)
+        knop.addWidget(self.proef_btn)
         sv.addLayout(knop)
         lay.addWidget(side, 0)
         self._toon_leeg(True)
         self._toon_lijnen()
         self.update_hint()
         return w
+
+    def _toon_model(self):
+        self.model_uitleg.setText(MODEL_UITLEG.get(self.model.currentData(), ""))
 
     def _toon_leeg(self, leeg: bool):
         """Zonder video alleen de uitnodiging tonen; de instellingen zeggen dan nog niets."""
@@ -955,14 +1026,29 @@ class MainWindow(QMainWindow):
         self.canvas.toon_openen(Path(paths[0]).stem if len(paths) == 1 else f"{len(paths)} video's")
         QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
         try:
+            nieuw = [str(Path(q)) for q in paths if str(Path(q)) not in self.projects]
             for path in paths:
                 self.add_video(path, select=False)
+            self._zelfde_standpunt([q for q in nieuw if q in self.projects])
             self.refresh_list()
             eerste = str(Path(paths[0]))
             if eerste in self.projects:
                 self.open_video(eerste)
         finally:
             self.canvas.toon_openen("")
+
+    def _zelfde_standpunt(self, nieuw: list[str]):
+        """Meerdere video's tegelijk toegevoegd zonder dat de camera te herkennen is: één keer vragen of ze op
+        hetzelfde standpunt staan. Dan teken je de tellijnen bij de eerste en krijgen de andere ze vanzelf."""
+        los = [q for q in nieuw if q not in self.follow and not self.projects[q].lines and not self.projects[q].processed
+               and q not in self.follow.values()]
+        if len(los) < 2:
+            return
+        if vraag(self, f"Staan deze {len(los)} video's op hetzelfde standpunt?",
+                 "Dan teken je de tellijnen één keer, bij de eerste video. De andere krijgen dezelfde lijnen en "
+                 "instellingen. Je kunt ze per video nog aanpassen.", "Ja, zelfde lijnen", "Nee, elk apart"):
+            for q in los[1:]:
+                self.follow[q] = los[0]
 
     def copy_from_menu(self):
         if not self.project:
@@ -987,6 +1073,7 @@ class MainWindow(QMainWindow):
         s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
         s.motorway = self.motorway.isChecked()
         s.doubt_threshold = self.doubt.value() / 100
+        p.locatie, p.camera = self.locatie_edit.text().strip(), self.camera_edit.text().strip()
         if not self._start_unknown:
             p.start = self.start_edit.dateTime().toPython().isoformat()
         if p.lines or p.file.exists():
@@ -1028,6 +1115,10 @@ class MainWindow(QMainWindow):
         self.stride.setCurrentIndex(max(0, self.stride.findData(p.settings.frame_stride)))
         self.interval.setCurrentIndex(max(0, self.interval.findData(p.settings.interval_min)))
         self.doubt.setValue(int(p.settings.doubt_threshold * 100))
+        if not p.camera:
+            p.camera = camera_uit_naam(path) or klok.camera(frame)      # voorstel; de gebruiker kan het aanpassen
+        self.locatie_edit.setText(p.locatie)
+        self.camera_edit.setText(p.camera)
         self._start_unknown = not p.start
         dt = p.start_dt() or datetime.now().replace(microsecond=0)
         self.start_edit.blockSignals(True)
@@ -1075,7 +1166,9 @@ class MainWindow(QMainWindow):
             self.line_list.setCurrentRow(kies)
         self.line_list.blockSignals(False)
         self.start_btn.setEnabled(bool(self.project.lines))
-        self.start_btn.setText("Opnieuw verwerken" if self.project.processed else "Verwerk video")
+        self.proef_btn.setEnabled(bool(self.project.lines))
+        klaar = self.project.processed and not self.project.proef_s
+        self.start_btn.setText("Opnieuw verwerken" if klaar else "Verwerk hele video" if self.project.processed else "Verwerk video")
         self.canvas.langs = self._langs(self.project)
         self.copy_btn.setVisible(not self.project.lines and any(p.lines for p in self.projects.values() if p is not self.project))
         self._lijn_gekozen()
@@ -1455,16 +1548,16 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.preview, 1)
         return w
 
-    def start_processing(self):
+    def start_processing(self, proef: bool = False):
         p = self.project
         if self.bezig() or not p or not p.lines:
             return
-        if p.processed and any(e.status not in ("auto", BESIDE) for e in p.events):
+        if p.processed and not p.proef_s and any(e.status not in ("auto", BESIDE) for e in p.events):
             if not vraag(self, "Opnieuw verwerken?", "Je hebt tellingen van deze video gecontroleerd. Die controles gaan verloren.",
                          "Opnieuw verwerken", gevaar=True):
                 return
         self.store_setup()
-        self._controleer([p], lambda: self.confirm_start([p]) and self._start([p]))
+        self._controleer([p], lambda: self.confirm_start([p]) and self._start([p], PROEF_S if proef else 0.0))
 
     def start_all(self):
         if self.bezig():
@@ -1474,9 +1567,10 @@ class MainWindow(QMainWindow):
         if todo:
             self._controleer(todo, lambda: self.confirm_start(todo) and self._start(todo))
 
-    def _start(self, projects: list[Project]):
+    def _start(self, projects: list[Project], proef_s: float = 0.0):
         for p in projects:
             p.processed = False
+            p.proef_s = proef_s
             p.save()
         # Een al verwerkte video die nu niet opnieuw wordt verwerkt, blijft na te kijken tijdens het verwerken.
         review = bool(self.project and self.project.processed)
@@ -1500,7 +1594,7 @@ class MainWindow(QMainWindow):
         self.bar.setRange(0, 0)
         self.stop_btn.setEnabled(True)
         self.preview.setFocus()                        # niet op Stoppen: een spatie zou het verwerken afbreken
-        self.worker = Worker(projects)
+        self.worker = Worker(projects, proef_s)
         self.worker.progress.connect(self.on_progress)
         self.worker.videoStarted.connect(self.on_video_started)
         self.worker.videoDone.connect(lambda _: self.refresh_list())
@@ -1516,6 +1610,7 @@ class MainWindow(QMainWindow):
         self.run_info.hide()
         self.bar.setRange(0, 0)
         self._busy = self.worker.projects[i - 1].video if self.worker else None
+        self._busy_tekst = ""
         self.refresh_list()
 
     def stop_processing(self):
@@ -1543,6 +1638,12 @@ class MainWindow(QMainWindow):
             return                         # nog geen snelheid bekend, dus ook geen resterende tijd
         self.bar.setRange(0, max(1, pr.total))
         self.bar.setValue(pr.frame)
+        # Ook in de lijst links, zodat de voortgang te zien is terwijl je een andere video nakijkt.
+        deel = int(100 * pr.frame / max(1, pr.total))
+        tekst = "Soorten bepalen…" if pr.phase == "categorie" else f"Bezig: {deel}%, {pr.counted} geteld"
+        if tekst != getattr(self, "_busy_tekst", ""):
+            self._busy_tekst = tekst
+            self._lijst_status(getattr(self, "_busy", None), tekst)
         if pr.phase == "categorie":
             self.run_status.setText("Voertuigsoorten bepalen")
             self.run_detail.setText(f"{self._run_naam}{pr.frame} van {pr.total}")
@@ -1558,6 +1659,12 @@ class MainWindow(QMainWindow):
         self.run_info.show()
         if pr.preview is not None:
             self.preview.toon(to_pixmap(pr.preview))
+
+    def _lijst_status(self, video, tekst: str):
+        for i in range(self.video_list.count()):
+            it = self.video_list.item(i)
+            if it.data(Qt.UserRole) == video:
+                it.setText(f"{Path(video).name}\n{tekst}")
 
     def _after_run(self):
         self.worker.wait()                 # de draad is klaar met rekenen; na dit punt mag alles weer
@@ -1619,6 +1726,9 @@ class MainWindow(QMainWindow):
                 ("Alle video's in één bestand…", self.do_export_all, "De passages van alle verwerkte video's in de lijst.")):
             self.export_all = menu.addAction(text, fn)
             self.export_all.setToolTip(tip)
+        cv = menu.addAction("Controlevideo met teller…", self.do_controlevideo)
+        cv.setToolTip("De opname met tellijnen, kaders, voertuigsoort en een oplopende teller erin. Speel hem af en "
+                      "tel zelf mee om te zien of er niets gemist is.")
         self.export_btn.setMenu(menu)
         keuze = QPushButton("Wat telt mee?")
         keuze.setToolTip(KEUZE_TIP)
@@ -1927,7 +2037,8 @@ class MainWindow(QMainWindow):
         valid = sum(1 for e in ev if e.counted)
         todo = sum(1 for e in ev if e.open_twijfel)
         beside = sum(1 for e in ev if e.status == BESIDE)
-        self.review_status.setText(f"{valid} geteld")
+        self.review_status.setText(f"{valid} geteld" + (f" in de eerste {self.project.proef_s / 60:.0f} minuten (proef)"
+                                                        if self.project.proef_s else ""))
         buiten = sum(1 for e in ev if e.buiten)
         twijfel = sum(1 for e in ev if e.doubt and not e.buiten)
         self.voortgang.setVisible(twijfel > 0)
@@ -2125,6 +2236,33 @@ class MainWindow(QMainWindow):
 
     def do_export_csv(self):
         self._export(export.export_csv, ".csv", "CSV (*.csv)")
+
+    def do_controlevideo(self):
+        p = self.project
+        if not p or not p.processed:
+            return
+        default = str(p.folder.parent / f"{Path(p.video).stem} controlevideo.mp4")
+        path, _ = QFileDialog.getSaveFileName(self, "Controlevideo", default, "Video (*.mp4)")
+        if not path:
+            return
+        venster = QProgressDialog("Controlevideo maken…", "Stoppen", 0, 100, self)
+        venster.setWindowTitle("Controlevideo")
+        venster.setWindowModality(Qt.WindowModal)
+        venster.setMinimumDuration(0)
+
+        def voortgang(f, n):
+            venster.setValue(int(100 * f / max(1, n)))
+            QApplication.processEvents()
+
+        try:
+            uit = controlevideo.maak(p, path, voortgang, venster.wasCanceled)
+        except (RuntimeError, OSError) as exc:
+            venster.close()
+            melding(self, "De controlevideo is niet gelukt", str(exc))
+            return
+        venster.close()
+        if uit:
+            self._opgeslagen(str(uit))
 
     def do_export_all(self):
         done = [p for p in self.projects.values() if p.processed]

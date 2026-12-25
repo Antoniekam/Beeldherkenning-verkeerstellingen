@@ -81,7 +81,10 @@ def export_excel(project: Project, path: str | Path) -> Path:
         ws.cell(row=rij, column=2).alignment = Alignment(horizontal="left")
     ws["A5"], ws["B5"] = "Handmatig gecorrigeerd", sum(1 for e in events if e.status in ("gecorrigeerd", "verwijderd"))
     c = project.ijking
-    herkomst = [("Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"),
+    herkomst = ([("Locatie", project.locatie)] if project.locatie else []) + \
+               ([("Camera", project.camera)] if project.camera else []) + \
+               ([("Proefrun", f"alleen de eerste {project.proef_s / 60:.0f} minuten van de video zijn verwerkt")]
+                if project.proef_s else []) + [("Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"),
                 ("Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
                                      f"±{c.rel_fout * 196:.1f}% (95%)".replace(".", ",")) if c else "geen (snelheid niet gemeten)")]
     keuze = project.telkeuze.omschrijving()

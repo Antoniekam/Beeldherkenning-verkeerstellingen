@@ -25,10 +25,22 @@ MODEL_URLS = {
     "yolox_x": "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_x.onnx",
 }
 MODEL_LABELS = {
-    "yolox_s": "Snel (YOLOX-S), schakelt zelf over bij nacht of lastig beeld",
-    "yolox_m": "Gebalanceerd, ook voor nachtbeelden (YOLOX-M)",
-    "yolox_l": "Nauwkeurig (YOLOX-L)",
-    "yolox_x": "Zwaarst (YOLOX-X, videokaart aanbevolen)",
+    "yolox_s": "Snel (aanbevolen)",
+    "yolox_m": "Gebalanceerd",
+    "yolox_l": "Nauwkeurig",
+    "yolox_x": "Zwaarst",
+}
+# Wat elk model doet en voor welke video het bedoeld is (uitleg bij de keuzelijst).
+MODEL_UITLEG = {
+    "yolox_s": "Voor bijna elke video. Het programma test vooraf zelf op 60 plekken of dit model genoeg ziet. In het "
+               "donker of in lastig beeld (reling, tegenlicht, veel voertuigen achter elkaar) schakelt het vanzelf "
+               "over op Gebalanceerd.",
+    "yolox_m": "Voor video's die helemaal in het donker of in lastig beeld zijn opgenomen. Ongeveer anderhalf keer zo "
+               "langzaam als Snel.",
+    "yolox_l": "Voor kleine voertuigen ver weg, zoals fietsers op een breed kruispunt. Ruim twee keer zo langzaam "
+               "als Snel.",
+    "yolox_x": "Alleen met een videokaart. Ziet het meest, maar rekent ongeveer vier keer zo lang als Snel. Kies dit "
+               "als een proef met Nauwkeurig nog voertuigen mist.",
 }
 
 
