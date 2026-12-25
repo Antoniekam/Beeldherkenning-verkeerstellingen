@@ -112,7 +112,9 @@ in `%LOCALAPPDATA%\Verkeerstelling\trainingsdata`; kopieer die map naar een ande
 Na elke video zet het programma de twijfelgevallen over de klasse en een kleine steekproef klaar in het tabblad
 **4. Leren**. Daar label je per vel van dertig uitsnedes, start je het bijtrainen en zie je per modelversie de
 blinde meting en het advies. Alle uitsnedes, labels (met wie en wanneer), de vaste blinde camera's en de
-modelversies staan in één map, de trainingsbibliotheek. Uitleg: [docs/leerkringloop.md](docs/leerkringloop.md).
+modelversies staan in één map, de trainingsbibliotheek. Uitleg: [docs/leerkringloop.md](docs/leerkringloop.md). De map mag op een
+gedeelde schijf staan en door meerdere pc's tegelijk gebruikt worden: elke pc schrijft een eigen bestand, het
+programma voegt samen, en elke pc houdt een reservekopie bij.
 
 ## Wat er wordt opgeslagen
 

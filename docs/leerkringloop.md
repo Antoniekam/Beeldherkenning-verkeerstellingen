@@ -23,23 +23,69 @@ nog een keer.
 ## De bibliotheek
 
 Het model bewaart zelf geen beelden, alleen wat het ervan geleerd heeft. Alles waarvan geleerd is staat daarom in één
-map, de trainingsbibliotheek. De plek kies je in het tabblad 4. Leren, onder "Model en bijtrainen" ("Map van de
-bibliotheek kiezen").
+map, de trainingsbibliotheek. De plek kies je in het tabblad 4. Leren, onder "Gedeelde map en pc's" ("Andere map
+kiezen").
 
 | In de map | Wat het is |
 |---|---|
 | `uitsnedes\` | De beelden, per bron en per videostuk |
-| `uitsnedes.csv` | Per uitsnede: bron, camera, stuk, rol, en wat het model er toen van vond |
-| `labels.csv` | Het geldende label per uitsnede, met wie het gaf en wanneer |
-| `historie.csv` | Elke wijziging van een label (oud, nieuw, wie, wanneer) |
-| `cameras.csv` | Per camera de rol: training of blind |
+| `pcs\<pc>\uitsnedes.csv` | De uitsnedes die deze pc toevoegde: bron, camera, stuk, rol, en wat het model er toen van vond |
+| `pcs\<pc>\labels.csv` | Elk label dat op deze pc is gegeven of gewijzigd (oud, nieuw, wie, wanneer) |
+| `pcs\<pc>\cameras.csv` | De camera's die deze pc als eerste zag, met hun rol: training of blind |
+| `pcs\<pc>\wissels.csv` | Welke modelversie op deze pc voor iedereen in gebruik is genomen of teruggezet |
 | `modellen\<versie>\` | Per modelversie de kaart (`kaart.txt`), de meting per uitsnede (`meting.csv`), de labels van dat moment en de modelbestanden |
-| `modellen\wissels.csv` | Wanneer welke versie in gebruik is genomen of teruggezet, en door wie |
-| `cache\` | Tussenuitkomsten van het trainen. Mag weg; dan duurt de volgende trainronde langer |
+| `uitsnedes.csv`, `labels.csv`, `historie.csv`, `cameras.csv` | Alleen in een bibliotheek uit versie 1.7.1 of ouder: de stand van toen. Wordt meegelezen en niet meer gewijzigd |
 
-De lijsten zijn gewone CSV-bestanden en openen in Excel. Wijzig labels in het programma en niet in Excel, dan
-klopt de historie. De hele map kopiëren of verplaatsen (bijvoorbeeld naar de Drive) mag altijd; kies daarna de
-nieuwe plek in het tabblad.
+De lijsten zijn gewone CSV-bestanden en openen in Excel. Wijzig labels in het programma en niet in Excel.
+
+## Met meerdere pc's op één gedeelde map
+
+De bibliotheek mag op een gedeelde schijf staan (Google Drive) en door meerdere pc's tegelijk gebruikt worden.
+
+**Instellen.** Op de eerste pc: tabblad 4. Leren, "Gedeelde map en pc's", "Andere map kiezen", en kies een lege map
+op de gedeelde schijf. Het programma vraagt of de huidige bibliotheek daarheen gekopieerd moet worden. Op elke
+volgende pc: dezelfde knop, dezelfde map. Het programma laat zien hoeveel beelden er staan en welke pc's de map al
+gebruiken. Alle pc's hebben een versie nieuwer dan 1.7.1 nodig; een oudere versie
+schrijft nog in de gezamenlijke bestanden.
+
+**Waarom niemand een ander overschrijft.** Elke pc schrijft alleen in zijn eigen map onder `pcs\`, en vult zijn
+lijsten alleen aan: er wordt nooit een bestand herschreven. Twee pc's raken dus nooit hetzelfde bestand aan, ook niet
+als de gedeelde schijf pas minuten later bijwerkt. Bij het openen voegt het programma alles samen:
+
+- Een uitsnede heet naar de inhoud van het beeld. Hetzelfde beeld van twee pc's is dus één uitsnede.
+- Voor een label geldt het laatst gegeven. Alle eerdere blijven in de historie staan, met pc en naam.
+- Gaven twee pc's hetzelfde beeld een ander label zonder dat de tweede het eerste had gezien, dan staat het beeld
+  bij "Verschillend gelabeld" (keuzelijst rechtsboven, en als aantal in de kopregel). Klik aan wat klopt; daarna is
+  het verschil weg. Ga met de muis op het beeld staan om te zien wie wat koos.
+- Een camera die door één pc blind is genoemd, is blind. Een meetcamera kan zo nooit in de training lekken.
+
+**Wie deed wat.** Onder "Gedeelde map en pc's" staat per pc wie erop werkte, hoeveel labels en beelden hij
+toevoegde en wanneer voor het laatst. In "Nakijken" laat elk beeld zien wie het label gaf en op welke pc.
+
+**Niet hetzelfde werk doen.** Labelen er in dezelfde week meer pc's, dan krijgt elke pc eerst zijn eigen deel van de
+wachtrij. Is dat op, dan volgt de rest.
+
+**Modellen.** Een bijgetrainde versie komt in `modellen\` op de gedeelde schijf en heet naar de datum en de pc die
+hem maakte. "Neem in gebruik" kiest hem voor alle pc's. De andere pc's krijgen bij het starten de vraag "Er is een
+ander model gekozen" en halen hem met één klik op. Zo tellen alle pc's met hetzelfde model. De tussenuitkomsten van
+het trainen (gigabytes) blijven op de pc die traint, in `%LOCALAPPDATA%\Verkeerstelling\leerkring\cache`.
+
+**Reservekopie.** Elke pc houdt zelf een kopie bij van alle lijsten (de laatste veertien dagen, per dag) en alle
+beelden, in `%LOCALAPPDATA%\Verkeerstelling\reservekopie`. Dat gebeurt eens per dag op de achtergrond zodra het
+tabblad 4. Leren wordt geopend. Uit de kopie wordt nooit iets weggehaald, ook niet als het in de bibliotheek
+verdwijnt. Is de bibliotheek leeg of weg, dan vraagt het programma of de reservekopie teruggezet moet worden. De
+grote modelbestanden zitten niet in de kopie; het model dat in gebruik is staat altijd ook op de pc zelf.
+
+Zonder bibliotheek blijft het programma gewoon tellen: het model dat in gebruik is staat op de pc. Alleen labelen en
+bijtrainen hebben de bibliotheek nodig.
+
+**Goed om te weten.**
+
+- Is de gedeelde schijf niet bereikbaar tijdens het verwerken, dan gaat de telling gewoon door, maar komen de
+  twijfelgevallen van die video niet in de wachtrij.
+- Zet de map in Google Drive op "offline beschikbaar" op de pc die bijtraint; anders haalt Drive elk beeld tijdens
+  het trainen één voor één op.
+- De klokken van de pc's bepalen welk label het laatste is. Windows houdt die zelf gelijk.
 
 ### Rollen: training, blind en controle
 
@@ -114,9 +160,10 @@ Het advies is **overnemen** als alle vier kloppen:
 Anders is het advies **niet overnemen** en blijft de huidige versie staan. De kaart en de modelbestanden blijven
 wel bewaard.
 
-"Neem in gebruik" zet de gekozen versie klaar voor alle volgende tellingen (start het programma daarna opnieuw).
+"Neem in gebruik" zet de gekozen versie klaar voor alle volgende tellingen.
 "Terug naar meegeleverd model" zet het model van de installatie terug. Een eerdere eigen versie terugzetten kan
-ook: kies hem in de lijst en klik "Neem in gebruik". Elke wissel staat in `modellen\wissels.csv`.
+ook: kies hem in de lijst en klik "Neem in gebruik". Elke wissel staat in `pcs\<pc>\wissels.csv` van de pc waar
+hij is gedaan. Een wissel geldt voor alle pc's die de bibliotheek delen (zie "Met meerdere pc's").
 
 ## Voor de beheerder
 

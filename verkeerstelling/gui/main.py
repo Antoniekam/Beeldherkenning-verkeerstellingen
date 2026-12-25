@@ -2633,6 +2633,7 @@ def main():
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()
+    QTimer.singleShot(1500, win.leren.controleer_model)     # koos een andere pc een ander model? Dan hier vragen
     for arg in sys.argv[1:]:
         if Path(arg).is_file():
             win.add_video(arg)
