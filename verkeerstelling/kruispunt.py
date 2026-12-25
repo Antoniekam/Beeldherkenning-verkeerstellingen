@@ -614,6 +614,7 @@ class Junction:
         done: list[Movement] = []
         halves: list[tuple] = []          # (rit, kruising, deel van de rit, komt binnen?)
         uturn: set = set()
+        hopped: set = set()               # ritten die begonnen met een kadersprong: laten nakijken
         for ride in sorted(rides, key=lambda r: r.start):
             pts = np.array([_anchor(o[1]) for o in ride.history])
             if self._moved(pts) < self.MIN_MOVE * float(
@@ -647,6 +648,7 @@ class Junction:
                             # Het kader sprong op een voertuig dat net over deze arm binnenkwam en volgde dat tot
                             # het over een andere arm wegreed: dat is een eigen, volledige rit.
                             kept.append(g)
+                            hopped.add((id(ride), g[0][0]))
                             continue
                         break
                     if len(g) == 1 and not self.inward(b[1], b[2]):
@@ -683,6 +685,8 @@ class Junction:
                 if entry is not None and leave is not None:
                     m = Movement(ride, entry[1], leave[1], entry, leave, history=part)
                     if ride.longest_gap > self.LONG_GAP_S * self.fps:
+                        m.reasons.append(PAIRED)
+                    if (id(ride), g[0][0]) in hopped and PAIRED not in m.reasons:
                         m.reasons.append(PAIRED)
                     if (id(ride), entry[0]) in uturn:
                         m.reasons.append(UTURN)

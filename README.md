@@ -143,7 +143,8 @@ halve ritten of schat de herkomst of bestemming, en markeert dat. Daarom is de w
 1. Verwerk de video en open het controlescherm. Loop daar alle bewegingen na met de reden "herkomst geschat",
    "bestemming geschat", "spoor onderbroken" of "gekeerd op het kruispunt": bevestig, verbeter of verwijder ze.
 2. Overdag is dat 15 tot 25% van de bewegingen. In metingen overdag op ongebruikte stukken (rotonde Best) waren de
-   ongemarkeerde bewegingen juist en telde de tool zonder nakijken 5 tot 20% te veel. Eén auto werd gemist doordat
+   ongemarkeerde bewegingen juist en telde de tool zonder nakijken 5 tot 20% te veel (op de twee nieuwste
+   stukken 5% en 18%). Eén auto werd gemist doordat
    het kader oversprong van een wegrijdende auto; dat is hersteld.
 3. In de schemer (koplampen aan, nog licht genoeg om de auto's te zien) is nakijken van alle gemarkeerde
    bewegingen nodig. Op ongebruikte stukken van 5 minuten werd na de herstellen geen auto gemist, had 95% de juiste
