@@ -86,6 +86,7 @@ class Settings:
     motorway: bool = False         # autosnelweg: er rijden geen fietsers, brommers of voetgangers
     line_zoom: bool = False        # overdag ook een venster rond elke tellijn bekijken; helpt het snelle model in lastig
                                    # beeld (gemeten 80% -> 96%), maar het zwaardere model doet het beter (98%) en sneller
+    controlevideo: bool = False    # na het verwerken meteen een controlevideo naast de video zetten
 
 
 @dataclass

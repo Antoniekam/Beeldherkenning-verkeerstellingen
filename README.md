@@ -24,9 +24,11 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    voorgesteld); die komen in de export. Bij elke instelling staat uitleg als je er met de muis op blijft staan.
 3. **Verwerken.** Klik op "Verwerk video", of links op "Verwerk alle" als er meer klaarstaan. Het programma
    kijkt eerst in een paar beelden of er verkeer langs de lijn heen rijdt en waarschuwt dan. Met
-   "Proef: eerste 5 minuten" verwerk je eerst een kort stuk; onder Exporteren maak je daar een **controlevideo**
-   van (kaders, soort en een oplopende teller in beeld) om met de hand mee te tellen en te zien of er niets gemist
-   wordt. Tijdens het verwerken kun je al verwerkte video's nakijken.
+   "Proef: eerste 5 minuten" verwerk je eerst een kort stuk; met **Controlevideo erbij maken** aan krijg
+   je van de hele opname (of van de proef) een video met kaders, nummer, soort, richting en oplopende tellers, om één
+   op één na te kijken of er niets gemist of dubbel geteld is. Wat over de tellijn ging zonder telling staat er in
+   rood. Achteraf maken kan onder Exporteren. Uitleg: [docs/controlevideo.md](docs/controlevideo.md).
+   Tijdens het verwerken kun je al verwerkte video's nakijken.
    Met een videokaart staat onder "Verwerk alle" de schakelaar **Twee tegelijk**: twee video's naast elkaar,
    de lijst is dan ongeveer 18% eerder klaar en de telling blijft gelijk. Staat standaard uit.
 4. **Controleren.** De lijst toont de twijfelgevallen.
