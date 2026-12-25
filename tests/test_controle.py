@@ -242,6 +242,23 @@ def test_voortgang_telt_langs_de_lijn_niet_mee(venster):
     p.events[1].status = BESIDE
     win.update_status()
     assert win.review_sub.text().startswith("0 van 2 gecontroleerd")
+    win._vul_filter("all")
+    win.fill_table()
+    assert win.table.item(1, 0).text() == "–"                    # geen vinkje: niemand heeft ernaar gekeken
+    win.table.selectRow(1)
+    assert "naast de tellijn" in win.ev_info.text()
+
+
+def test_stroom_is_leesbaar_in_alle_tellingen(venster):
+    win, p = venster
+    p.events[1].stream = "Lijn A (terug)"
+    p.events[0].status, p.events[0].category = "gecorrigeerd", cat.BESTEL
+    win.resize(1536, 864)
+    win._vul_filter("all")
+    win.fill_table()
+    QTest.qWait(20)
+    nodig = win.table.fontMetrics().horizontalAdvance("Lijn A (terug)")
+    assert not win.table.isColumnHidden(2) and win.table.columnWidth(2) > nodig
 
 
 def test_twee_tegelijk_vanuit_het_venster(venster, tmp_path, monkeypatch):
