@@ -76,7 +76,7 @@ def child(video: str) -> int:
                             "phase": pr.phase, "model": pr.model, "dark": bool(pr.dark)})
 
     try:
-        from . import bibliotheek, pipeline
+        from . import bibliotheek, controlevideo, pipeline
         from .classifier import Classifier
         from .detector import Detector
 
@@ -96,6 +96,13 @@ def child(video: str) -> int:
                 bibliotheek.oogst(project)
             except Exception:
                 pass               # een probleem met de bibliotheek mag de telling niet ophouden
+        if s.controlevideo and not state["gestopt"]:
+            n = sum(e.counted for e in project.events)
+            try:
+                controlevideo.maak(project, controlevideo.standaardpad(project), lambda a, b: report(
+                    pipeline.Progress(a, b, 0.0, n, phase="controlevideo")), stop.exists)
+            except Exception:
+                pass               # de telling zelf is klaar; het hoofdprogramma meldt dat de video ontbreekt
         state["klaar"] = True
         _write(status, {**state, "phase": "klaar", "counted": sum(e.counted for e in project.events)})
         return 0

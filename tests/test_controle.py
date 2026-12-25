@@ -103,7 +103,34 @@ def _video(pad, n=40):
     return str(pad)
 
 
-def test_controlevideo_heeft_alle_beelden_en_een_teller(tmp_path):
+class _Spoor:
+    def __init__(self, i, history):
+        self.id, self.history = i, history
+
+
+def _rijdt(i, van, tot, x=100, klasse=2, y=60, stap=4):
+    """Een spoor dat van boven naar beneden rijdt; de tellijn ligt op y = 120 (onderkant van het kader)."""
+    return _Spoor(i, [(f, np.array([x, y + stap * k - 30, x + 40, y + stap * k], np.float32), 0.9, klasse)
+                      for k, f in enumerate(range(van, tot))])
+
+
+def _beelden(pad):
+    cap, uit = cv2.VideoCapture(str(pad)), []
+    while True:
+        ok, b = cap.read()
+        if not ok:
+            return uit
+        uit.append(b)
+
+
+def _kleur_bij(beeld, bgr, vak, ruim=60) -> int:
+    """Aantal beeldpunten van (ongeveer) deze kleur in het vak (x1, y1, x2, y2)."""
+    x1, y1, x2, y2 = vak
+    stuk = beeld[y1:y2, x1:x2].astype(int)
+    return int((np.abs(stuk - np.array(bgr)).max(2) < ruim).sum())
+
+
+def test_controlevideo_heeft_alle_beelden_ook_zonder_sporen(tmp_path):
     from verkeerstelling import controlevideo
     video = _video(tmp_path / "weg.avi")
     p = Project(video=video, lines=[CountLine("Lijn A", (20, 120), (300, 120))])
@@ -112,19 +139,98 @@ def test_controlevideo_heeft_alle_beelden_en_een_teller(tmp_path):
                       status="verwijderd")]
     stappen = []
     uit = controlevideo.maak(p, tmp_path / "controle.mp4", lambda f, n: stappen.append((f, n)))
-    cap = cv2.VideoCapture(str(uit))
-    assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 40 and stappen[0] == (0, 40)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, 10)
-    ok, beeld = cap.read()
-    cap.release()
-    assert ok and beeld[100:140, 98:103].mean() > 120          # het gele kader op het moment van tellen
+    beelden = _beelden(uit.pad)
+    assert len(beelden) == 40 and stappen[0] == (0, 40) and not uit.met_sporen and uit.niet_geteld == []
+    assert beelden[0].shape == (720, 960 + controlevideo.PANEEL, 3)                # klein beeld wordt vergroot
+    assert _kleur_bij(beelden[10], controlevideo.KLEUREN[0][::-1], (290, 290, 490, 430)) > 200
     p.proef_s = 2.0                                              # proefrun: alleen het verwerkte deel
-    uit = controlevideo.maak(p, tmp_path / "proef.mp4")
-    cap = cv2.VideoCapture(str(uit))
-    assert int(cap.get(cv2.CAP_PROP_FRAME_COUNT)) == 20
-    cap.release()
+    assert len(_beelden(controlevideo.maak(p, tmp_path / "proef.mp4").pad)) == 20
     assert controlevideo.maak(p, tmp_path / "weg.mp4", should_stop=lambda: True) is None
-    assert not (tmp_path / "weg.mp4").exists()
+    assert not list(tmp_path.glob("weg*.mp4"))
+    with pytest.raises(RuntimeError):                            # nooit over de opname zelf heen
+        controlevideo.maak(p, video)
+    assert len(_beelden(video)) == 40
+
+
+def test_controlevideo_zonder_ffmpeg(tmp_path, monkeypatch):
+    from verkeerstelling import controlevideo
+    monkeypatch.setattr(controlevideo, "codeerder", lambda: None)
+    p = Project(video=_video(tmp_path / "weg.avi"), lines=[CountLine("Lijn A", (20, 120), (300, 120))])
+    assert len(_beelden(controlevideo.maak(p, tmp_path / "controle.mp4").pad)) == 40
+
+
+def test_banen_wat_niet_geteld_is_wordt_rood(tmp_path):
+    """Spoor 1 telt; 2 is een los stuk daarvan (samengevoegd); 3 kruist de lijn zonder telling; 4 rijdt elders;
+    5 staat stil; 6 ligt helemaal in het kader van 1; 7 verdwijnt vlak voor de lijn."""
+    from verkeerstelling import controlevideo
+    from verkeerstelling.sporen import Sporen
+    s = Sporen()
+    for t in (_rijdt(1, 5, 35), _rijdt(2, 5, 35, x=110), _rijdt(3, 0, 30, x=200), _rijdt(4, 0, 10, x=250, y=31, stap=2),
+              _rijdt(5, 0, 40, x=20, stap=0), _rijdt(7, 0, 13, x=150)):
+        s.add(t)
+    binnen = _rijdt(6, 5, 35)
+    binnen.history = [(f, b + np.array([5, 5, -5, -2], np.float32), c, k) for f, b, c, k in binnen.history]
+    s.add(binnen)
+    s.koppel(2, 1)
+    s.tot = 40
+    p = Project(video=_video(tmp_path / "weg.avi"), lines=[CountLine("Lijn A", (20, 120), (300, 120))])
+    p.events = [Event(1, 1, 21, 2.1, "Lijn A (heen)", cat.BUS, cat.BUS, 0.9, False, box=[100, 94, 140, 124])]
+    p.folder.mkdir()
+    s.save(p.folder)
+    terug = Sporen.load(p.folder)
+    assert terug.ids == s.ids and terug.eigenaar(2) == 1 and terug.tot == 40
+    assert all((a == b).all() for a, b in zip(terug.kaders, s.kaders))
+    b = {int(x.kaders[0][0]): x for x in controlevideo.banen(p, terug, 10.0)}
+    assert set(b) == {100, 110, 200, 250, 150, 105}                                # geen kader om de stilstaande
+    assert b[100].tellingen and not b[100].los
+    assert b[110].los and b[105].los
+    assert b[200].rood_vanaf == 16 and b[150].rood_vanaf == 12
+    assert b[250].rood_vanaf is None and not b[250].tellingen
+    uit = controlevideo.maak(p, tmp_path / "controle.mp4")
+    assert uit.met_sporen and uit.niet_geteld == [1.2, 1.6]
+    beelden, rood = _beelden(uit.pad), controlevideo.ROOD[::-1]
+    vak = (590, 200, 760, 480)                                                      # rond spoor 3 (beeld 3x vergroot)
+    assert _kleur_bij(beelden[12], rood, vak) == 0 and _kleur_bij(beelden[20], rood, vak) > 200
+
+
+def test_kader_schuift_mee_tussen_twee_waarnemingen():
+    from verkeerstelling.controlevideo import Baan
+    b = Baan(np.array([10, 14]), np.array([[0, 0, 10, 10], [40, 0, 50, 10]], np.int16))
+    assert b.kader(12)[0] == 20 and b.kader(10)[0] == 0 and b.kader(99)[0] == 40
+
+
+def test_controlevideo_maken_vanuit_het_venster(venster, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from verkeerstelling.gui import main
+    win, p = venster
+    doel, gezegd = tmp_path / "mijn controle.mp4", []
+    monkeypatch.setattr(main.QFileDialog, "getSaveFileName", staticmethod(lambda *a: (str(doel), "")))
+    monkeypatch.setattr(main, "melding", lambda *a: gezegd.append(a[1:3]))
+    win.do_controlevideo()
+    assert not win.video_actie.isEnabled()                                          # één tegelijk, venster blijft vrij
+    assert win._video_draad.wait(30000)
+    QApplication.processEvents()
+    assert doel.exists() and win.video_actie.isEnabled()
+    assert gezegd[0][0] == "Opgeslagen" and "oudere versie" in gezegd[0][1]
+
+
+def test_controlevideo_meteen_na_het_verwerken(venster, tmp_path, monkeypatch):
+    from verkeerstelling import controlevideo
+    from verkeerstelling.gui import main
+    win, p = venster
+    monkeypatch.setattr(main, "Classifier", lambda: None)
+    monkeypatch.setattr(main, "Detector", lambda *a, **k: type("D", (), {"device_label": "proef"})())
+    monkeypatch.setattr(main.pipeline, "run", lambda *a, **k: 1.0)
+    fasen = []
+    p.settings.controlevideo = True
+    w = main.Worker([p])
+    w.progress.connect(lambda pr: fasen.append(pr.phase))
+    w.run()
+    assert controlevideo.standaardpad(p).exists() and set(fasen) == {"controlevideo"}
+    controlevideo.standaardpad(p).unlink()
+    p.settings.controlevideo = False
+    main.Worker([p]).run()
+    assert not controlevideo.standaardpad(p).exists()
 
 
 def test_videos_van_hetzelfde_standpunt_delen_de_tellijnen(venster, tmp_path, monkeypatch):

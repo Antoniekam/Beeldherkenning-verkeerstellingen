@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 from . import controlevideo, nachtlicht, snelheid, telkeuze, telvlak, vangnet
+from .sporen import BESTAND as SPOREN, Sporen
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
@@ -29,7 +30,7 @@ class Progress:
     fps: float            # verwerkte videoframes per seconde
     counted: int
     preview: np.ndarray | None = None
-    phase: str = "tellen"  # "klok" en "proef": voorbereiding per video, "tellen", "categorie"
+    phase: str = "tellen"  # "klok" en "proef": voorbereiding per video, "tellen", "categorie", "controlevideo"
     model: str = ""       # het detectiemodel dat op dit moment rekent (wisselt mee met dag en nacht)
     dark: bool = False    # is het beeld op dit moment donker?
 
@@ -429,8 +430,9 @@ def model_for(project: Project) -> str:
 WAY_HINT = "rijrichting onzeker"
 
 
-def hidden_events(project: Project, vlak, loose: dict, counter: Counter, fps: float) -> list[Event]:
-    """Tellingen voor voertuigen die precies op de tellijn achter een ander voertuig schuilgingen (zie telvlak.py).
+def hidden_events(project: Project, vlak, loose: dict, counter: Counter, fps: float) -> list[tuple[Event, int]]:
+    """Tellingen voor voertuigen die precies op de tellijn achter een ander voertuig schuilgingen (zie telvlak.py),
+    elk met het spoor van vóór de lijn (de telling zelf draagt het spoor van erna).
     `loose`: spoor -> (kwaliteit, uitsnede, extra uitsnedes, klasse, zekerheid, stemmen) van de ongetelde sporen."""
     found = vlak.find(project.events)
     if not found:
@@ -464,7 +466,7 @@ def hidden_events(project: Project, vlak, loose: dict, counter: Counter, fps: fl
             m = snelheid.meet(history, project.ijking, project.time_fps, ev.frame_start, ev.frame_end)
             if m is not None:
                 ev.kmh, ev.kmh_marge = m.kmh, m.marge
-        events.append(ev)
+        events.append((ev, p.first))
     cap.release()
     return events
 
@@ -619,6 +621,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     crop_dir.mkdir(parents=True, exist_ok=True)
     for old in list(snap_dir.glob("*.jpg")) + list(crop_dir.glob("*.jpg")):
         old.unlink()
+    (project.folder / SPOREN).unlink(missing_ok=True)
+    sporen = Sporen()                 # waar elk voertuig was, voor de controlevideo
     best: dict[int, dict] = {}        # track_id -> {seconde: (kwaliteit, frame, uitsnede)}, scherpste per seconde
     project.events = []
     pending: dict[tuple, str] = {}    # (track_id, frame van kruisen) -> snapshotbestand
@@ -640,6 +644,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
 
     def close(track):
         crops = best.pop(track.id, {})
+        sporen.add(track)
         if turns:
             # Het spoor wacht bij de teller; bewaar alleen de scherpste uitsnede, op schijf.
             counter.finish(track, fps)
@@ -674,6 +679,8 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         """Kruispunt: haalt de tellingen op van ritten die af zijn en hangt er snapshot en uitsnede aan."""
         for ev in counter.settle(frame_idx, fps, tracker.tracks, final):
             ids = counter.event_tracks.get(ev.id, [ev.track_id])
+            for i in ids:
+                sporen.koppel(i, ev.track_id)
             snaps = [(abs(k[1] - ev.frame), pending[k]) for k in pending if k[0] in ids]
             ev.snapshot = min(snaps)[1] if snaps else ""
             own = [kept[i] for i in ids if i in kept]
@@ -779,8 +786,13 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     if turns:
         settle(idx, final=True)
     project.events = [e for e in project.events if e.id not in counter.dropped]
+    for kept_ev, gone_ev in counter.merges + counter.occupants:
+        sporen.koppel(gone_ev.track_id, kept_ev.track_id)
     if not turns:
-        project.events += hidden_events(project, vlak, loose, counter, fps)
+        hidden = hidden_events(project, vlak, loose, counter, fps)
+        project.events += [ev for ev, _ in hidden]
+        for ev, first in hidden:
+            sporen.koppel(first, ev.track_id)
         used = {x for e in project.events for x in [e.crop, *e.crops_extra]}
         for _, crop, extra, *_ in loose.values():
             for f in (crop, *extra):
@@ -792,6 +804,9 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         extra, replaced = net_events(project, net, fps)
         gone = {id(e) for e in replaced}
         project.events = [e for e in project.events if id(e) not in gone] + extra
+        for e in replaced:                # een stuk van een voertuig dat nu in zijn geheel telt
+            if extra:
+                sporen.koppel(e.track_id, min(extra, key=lambda x: abs(x.frame - e.frame)).track_id)
     project.events.sort(key=lambda e: e.frame)
     starts = [b[0] for b in blocks]
     for i, e in enumerate(project.events, 1):
@@ -805,6 +820,11 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
             e.time_s = e.frame / project.tijd_fps
     if classifier is not None:
         categorize(project, classifier, on_progress)
+    sporen.tot = idx
+    try:
+        sporen.save(project.folder)
+    except OSError:
+        pass                          # alleen voor de controlevideo; de telling mag er niet op stuklopen
     telkeuze.toepassen(project)       # pas hier: strook, route en klasse staan nu vast
     project.processed = True
     project.save()

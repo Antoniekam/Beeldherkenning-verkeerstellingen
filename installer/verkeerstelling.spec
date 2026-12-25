@@ -1,5 +1,5 @@
 # PyInstaller-recept: bouwt dist/Verkeerstelling/Verkeerstelling.exe met de modellen erbij.
-from PyInstaller.utils.hooks import collect_dynamic_libs
+from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 a = Analysis(
     ["../run_app.py"],
@@ -10,6 +10,7 @@ a = Analysis(
     datas=[("../verkeerstelling/*.npz", "verkeerstelling"), ("../verkeerstelling/*.json", "verkeerstelling"),
            ("../verkeerstelling/gui/middelen/*", "verkeerstelling/gui/middelen"),     # lettertype en pijltjes
            ("../build_models/*.onnx", "models"),
+           *collect_data_files("imageio_ffmpeg", subdir="binaries"),      # ffmpeg.exe, voor de controlevideo
            # Bijtrainen (tabblad 4. Leren): het startbestand en de broncode die de trainingsomgeving nodig heeft.
            ("../tools/leerkring/Bijtrainen.bat", "leerkring"),
            ("../tools/leerkring/*.py", "leerkring/bron/tools/leerkring"),
@@ -19,7 +20,7 @@ a = Analysis(
            ("../verkeerstelling/*.py", "leerkring/bron/verkeerstelling"),
            ("../verkeerstelling/*.npz", "leerkring/bron/verkeerstelling"),
            ("../verkeerstelling/*.json", "leerkring/bron/verkeerstelling")],
-    hiddenimports=[],
+    hiddenimports=["imageio_ffmpeg", "imageio_ffmpeg.binaries"],
     excludes=["torch", "matplotlib", "tkinter", "PySide6.QtWebEngineCore", "PySide6.QtQml", "PySide6.QtQuick",
               "PySide6.Qt3DCore", "PySide6.QtMultimedia", "PySide6.QtPdf", "PySide6.QtCharts"],
 )

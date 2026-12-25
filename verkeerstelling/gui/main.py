@@ -5,6 +5,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -447,10 +448,35 @@ class Worker(QThread):
                         bibliotheek.oogst(p)
                     except Exception:
                         pass               # een probleem met de bibliotheek mag de telling niet ophouden
+                if p.settings.controlevideo and not self.stop:
+                    try:
+                        n = sum(e.counted for e in p.events)
+                        controlevideo.maak(p, controlevideo.standaardpad(p), lambda a, b: self.progress.emit(
+                            pipeline.Progress(a, b, 0.0, n, phase="controlevideo")), lambda: self.stop)
+                    except Exception:
+                        pass               # de telling zelf is klaar; het venster meldt dat de video ontbreekt
                 self.videoDone.emit(p.video)
             self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
             self.failed.emit(str(e))
+
+
+class VideoDraad(QThread):
+    """Maakt de controlevideo, terwijl je in het venster gewoon verder kunt werken."""
+    voortgang = Signal(int, int)
+    klaar = Signal(object)                 # controlevideo.Uitkomst, of None na stoppen
+    mislukt = Signal(str)
+
+    def __init__(self, project: Project, pad: str):
+        super().__init__()
+        self.project, self.pad = project, pad
+        self.stop = False
+
+    def run(self):
+        try:
+            self.klaar.emit(controlevideo.maak(self.project, self.pad, self.voortgang.emit, lambda: self.stop))
+        except Exception as e:  # noqa: BLE001 - tonen aan de gebruiker in plaats van stil stoppen
+            self.mislukt.emit(str(e))
 
 
 class ProefDraad(QThread):
@@ -494,6 +520,7 @@ class MainWindow(QMainWindow):
         self.proef: dict[str, instelcheck.Proef] = {}   # video -> uitkomst van de controle met proefbeelden
         self._proef_det: dict = {}       # geladen modellen voor de proefbeelden
         self._proef_draad: ProefDraad | None = None
+        self._video_draad: VideoDraad | None = None
         self._start_unknown = False
         self.follow: dict[str, str] = {}     # video -> video van dezelfde camera waarvan de tellijnen worden gevolgd
         self.tabs = QTabWidget()
@@ -1037,6 +1064,14 @@ class MainWindow(QMainWindow):
         knop = QVBoxLayout()
         knop.setContentsMargins(0, 0, 12, 0)
         knop.setSpacing(6)
+        self.met_video = Schakelaar("Controlevideo erbij maken")
+        self.met_video.setToolTip("Maakt na het verwerken meteen een controlevideo van de hele opname: kaders met nummer, "
+                                  "soort en richting, en tellers die oplopen. Zo kun je één op één nakijken of er niets "
+                                  "gemist of dubbel geteld is.\nHij komt naast de opname te staan en kost extra tijd en "
+                                  "schijfruimte. Achteraf maken kan ook, onder Exporteren.")
+        self.met_video.setChecked(bool(self._instelling("controlevideo", False)))
+        self.met_video.toggled.connect(lambda aan: self._instelling_zet("controlevideo", aan))
+        knop.addWidget(self.met_video)
         knop.addWidget(self.start_btn)
         knop.addWidget(self.proef_btn)
         sv.addLayout(knop)
@@ -1644,7 +1679,9 @@ class MainWindow(QMainWindow):
         for p in projects:
             p.processed = False
             p.proef_s = proef_s
+            p.settings.controlevideo = self.met_video.isChecked()
             p.save()
+        self._video_stand = {p.video: self._stempel(controlevideo.standaardpad(p)) for p in projects}
         # Een al verwerkte video die nu niet opnieuw wordt verwerkt, blijft na te kijken tijdens het verwerken.
         review = bool(self.project and self.project.processed)
         if not review:
@@ -1677,6 +1714,13 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self.on_failed)
         self.worker.start()
         self.refresh_list()
+
+    @staticmethod
+    def _stempel(pad: Path):
+        try:
+            return pad.stat().st_mtime_ns
+        except OSError:
+            return None
 
     def on_video_started(self, i, n, name):
         if self.worker and self.worker.naast_elkaar:
@@ -1715,19 +1759,25 @@ class MainWindow(QMainWindow):
                               "deze stap overgeslagen.")
             self.run_info.show()
             return
-        if pr.frame == 0 and pr.phase != "categorie":
+        if pr.frame == 0 and pr.phase not in ("categorie", "controlevideo"):
             return                         # nog geen snelheid bekend, dus ook geen resterende tijd
         self.bar.setRange(0, max(1, pr.total))
         self.bar.setValue(pr.frame)
         # Ook in de lijst links, zodat de voortgang te zien is terwijl je een andere video nakijkt.
         deel = int(100 * pr.frame / max(1, pr.total))
-        tekst = "Soorten bepalen…" if pr.phase == "categorie" else f"Bezig: {deel}%, {pr.counted} geteld"
+        tekst = ("Soorten bepalen…" if pr.phase == "categorie" else f"Controlevideo maken: {deel}%"
+                 if pr.phase == "controlevideo" else f"Bezig: {deel}%, {pr.counted} geteld")
         if tekst != getattr(self, "_busy_tekst", ""):
             self._busy_tekst = tekst
             self._lijst_status(getattr(self, "_busy", None), tekst)
         if pr.phase == "categorie":
             self.run_status.setText("Voertuigsoorten bepalen")
             self.run_detail.setText(f"{self._run_naam}{pr.frame} van {pr.total}")
+            self.run_info.hide()
+            return
+        if pr.phase == "controlevideo":
+            self.run_status.setText(f"{pr.counted} geteld, controlevideo maken")
+            self.run_detail.setText(f"{self._run_naam}{deel}%")
             self.run_info.hide()
             return
         fps = self.worker.projects[0].fps or 25.0
@@ -1752,7 +1802,8 @@ class MainWindow(QMainWindow):
             return
         video = self.worker.projects[i].video
         deel = int(100 * pr.frame / max(1, pr.total))
-        tekst = ("Voorbereiden…" if pr.phase in ("klok", "proef", "laden") or (pr.frame == 0 and pr.phase != "categorie")
+        tekst = (f"Controlevideo maken: {deel}%" if pr.phase == "controlevideo"
+                 else "Voorbereiden…" if pr.phase in ("klok", "proef", "laden") or (pr.frame == 0 and pr.phase != "categorie")
                  else "Soorten bepalen…" if pr.phase == "categorie" else f"Bezig: {deel}%, {pr.counted} geteld")
         self._lijst_status(video, tekst)
         if self._lopend and i == min(self._lopend):
@@ -1779,6 +1830,12 @@ class MainWindow(QMainWindow):
     def on_done(self):
         reviewing = self.tabs.currentIndex() == 2 and self.project is not None and self.project.processed
         self._after_run()
+        zonder = [Path(p.video).name for p in self.worker.projects if p.processed and p.settings.controlevideo
+                  and self._stempel(controlevideo.standaardpad(p)) == self._video_stand.get(p.video)]
+        if zonder and not self.worker.stop:
+            QTimer.singleShot(0, lambda: melding(
+                self, "De controlevideo is niet gelukt", "De telling zelf is klaar. Maak de controlevideo opnieuw onder "
+                "Exporteren, dan zie je wat er misgaat.<br><br>" + "<br>".join(zonder[:5])))
         if reviewing:
             return              # de gebruiker kijkt een andere video na: daar blijven
         target = self.project if (self.project and self.project.processed) else next(
@@ -1828,9 +1885,10 @@ class MainWindow(QMainWindow):
                 ("Alle video's in één bestand…", self.do_export_all, "De passages van alle verwerkte video's in de lijst.")):
             self.export_all = menu.addAction(text, fn)
             self.export_all.setToolTip(tip)
-        cv = menu.addAction("Controlevideo met teller…", self.do_controlevideo)
-        cv.setToolTip("De opname met tellijnen, kaders, voertuigsoort en een oplopende teller erin. Speel hem af en "
-                      "tel zelf mee om te zien of er niets gemist is.")
+        self.video_actie = menu.addAction("Controlevideo van alles…", self.do_controlevideo)
+        self.video_actie.setToolTip(
+            "De hele verwerkte opname met kaders (nummer, soort, richting) en tellers die oplopen per stroom en soort.\n"
+            "Elk voertuig voorbij de tellijn hoort één gekleurd kader te hebben. Rood = over de lijn, niet geteld.")
         self.export_btn.setMenu(menu)
         keuze = QPushButton("Wat telt mee?")
         keuze.setToolTip(KEUZE_TIP)
@@ -2427,28 +2485,55 @@ class MainWindow(QMainWindow):
         p = self.project
         if not p or not p.processed:
             return
-        default = str(p.folder.parent / f"{Path(p.video).stem} controlevideo.mp4")
-        path, _ = QFileDialog.getSaveFileName(self, "Controlevideo", default, "Video (*.mp4)")
+        path, _ = QFileDialog.getSaveFileName(self, "Controlevideo", str(controlevideo.standaardpad(p)), "Video (*.mp4)")
         if not path:
             return
-        venster = QProgressDialog("Controlevideo maken…", "Stoppen", 0, 100, self)
+        venster = QProgressDialog(f"Controlevideo maken van {Path(p.video).name}.\nJe kunt intussen verder werken.",
+                                  "Stoppen", 0, 100, self)
         venster.setWindowTitle("Controlevideo")
-        venster.setWindowModality(Qt.WindowModal)
+        venster.setWindowModality(Qt.NonModal)
         venster.setMinimumDuration(0)
+        venster.setAutoReset(False)
+        venster.setAutoClose(False)
+        draad = self._video_draad = VideoDraad(p, path)
+        self.video_actie.setEnabled(False)
 
-        def voortgang(f, n):
-            venster.setValue(int(100 * f / max(1, n)))
-            QApplication.processEvents()
-
-        try:
-            uit = controlevideo.maak(p, path, voortgang, venster.wasCanceled)
-        except (RuntimeError, OSError) as exc:
+        def af():
+            draad.wait()
             venster.close()
-            melding(self, "De controlevideo is niet gelukt", str(exc))
-            return
-        venster.close()
-        if uit:
-            self._opgeslagen(str(uit))
+            venster.deleteLater()
+            self.video_actie.setEnabled(True)
+
+        def klaar(uit):
+            af()
+            if uit is not None:
+                self._opgeslagen(str(uit.pad), self._video_uitleg(uit))
+
+        def mislukt(waarom):
+            af()
+            melding(self, "De controlevideo is niet gelukt", waarom)
+
+        def stoppen():
+            draad.stop = True
+
+        venster.canceled.connect(stoppen)
+        draad.voortgang.connect(lambda f, n: draad.stop or venster.setValue(int(100 * f / max(1, n))))
+        draad.klaar.connect(klaar)
+        draad.mislukt.connect(mislukt)
+        draad.start()
+
+    @staticmethod
+    def _video_uitleg(uit) -> str:
+        """Waar de kijker het eerst moet kijken: de momenten waarop iets over de lijn ging zonder telling."""
+        if not uit.met_sporen:
+            return ("<br><br>Deze telling komt uit een oudere versie. Verwerk de video opnieuw om ook te zien wat over de "
+                    "tellijn ging zonder geteld te zijn.")
+        n = len(uit.niet_geteld)
+        if not n:
+            return "<br><br>Alles wat het programma over de tellijn zag gaan, is geteld. Let zelf op voertuigen zonder kader."
+        tijden = ", ".join(f"{int(t) // 3600}:{int(t) // 60 % 60:02d}:{int(t) % 60:02d}" for t in uit.niet_geteld[:12])
+        return (f"<br><br>{n} keer ging er iets over de tellijn zonder telling (rood in beeld). Kijk daar eerst, op:"
+                f"<br>{tijden}{' …' if n > 12 else ''}")
 
     def do_export_all(self):
         done = [p for p in self.projects.values() if p.processed]
@@ -2476,6 +2561,9 @@ class MainWindow(QMainWindow):
         if self._proef_draad:
             self._proef_draad.stop = True
             self._proef_draad.wait(5000)
+        if self._video_draad and self._video_draad.isRunning():
+            self._video_draad.stop = True
+            self._video_draad.wait(15000)
         self.store_setup()
         if self.worker and self.worker.isRunning():
             self.worker.stop = True
@@ -2514,6 +2602,17 @@ def self_test() -> int:
             raise RuntimeError("groot beeldmodel (clip_groot.onnx) ontbreekt of laadt niet (tools/export_groot.py)")
         _, kansen = clf.embed([frame[:200, :300]], with_classes=True)
         lines.append(f"groot beeldmodel: {clf.groot_provider}, {kansen.shape}")
+        coder = controlevideo.codeerder()
+        if coder is None:
+            raise RuntimeError("ffmpeg voor de controlevideo ontbreekt of werkt niet (pakket imageio-ffmpeg)")
+        with tempfile.TemporaryDirectory() as tmp:
+            bron = str(Path(tmp) / "bron.mp4")
+            w = cv2.VideoWriter(bron, cv2.VideoWriter_fourcc(*"mp4v"), 25, (640, 360))
+            for _ in range(25):
+                w.write(np.full((360, 640, 3), 90, np.uint8))
+            w.release()
+            uit = controlevideo.maak(Project(video=bron), Path(tmp) / "controle.mp4")
+            lines.append(f"controlevideo: {coder[0]}, {uit.pad.stat().st_size} bytes")
         code = 0
     except Exception as e:
         import traceback

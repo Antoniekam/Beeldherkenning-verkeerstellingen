@@ -93,7 +93,7 @@ def test_telling_krijgt_beeld_uitsnede_en_twijfelvlag(tmp_path):
     v = _vlak(_stukken() + [_track(3, range(0, 100), 100, 3, **BUS)])
     loose = {1: (5.0, "crops/v000001_0.jpg", [], cat.COCO_CAR, 0.8, {"2": 3.0}),
              2: (9.0, "crops/v000002_0.jpg", [], cat.COCO_CAR, 0.9, {"2": 4.0})}
-    (e,) = pipeline.hidden_events(p, v, loose, Counter([LINE]), FPS)
+    ((e, _),) = pipeline.hidden_events(p, v, loose, Counter([LINE]), FPS)
     assert e.counted and e.doubt and e.reasons == [HIDDEN_HINT] and e.stream == _way()
     assert e.crop == "crops/v000002_0.jpg" and e.votes == {"2": 7.0} and (p.folder / e.snapshot).exists()
     assert e.frame_start == 10 and e.frame_end == 89 and 0.3 < e.plek["A"] < 0.4
