@@ -103,7 +103,7 @@ def test_hoofdscherm(tmp_path, monkeypatch):
     w.add_video(video)
     app.processEvents()
     w.kies_wat_telt()
-    assert w.review_status.text().startswith("0 geteld") and "2 buiten je keuze" in w.review_status.text()
+    assert w.review_status.text().startswith("0 geteld") and "2 buiten je keuze" in w.review_sub.text()
     w.filter.setCurrentIndex(w.filter.findData("buiten"))
     assert w.table.rowCount() == 2
     w.table.selectRow(0)

@@ -341,6 +341,7 @@ RAW_COLUMNS = [
     "track_id", "beeld_eerste", "beeld_laatste", "kader_x1", "kader_y1", "kader_x2", "kader_y2",
     "snapshot", "uitsnede",
     "strook", "strook_onzeker", "buiten_telkeuze",
+    "locatie", "camera", "stroom_automatisch",
 ]
 RAW_WIDTHS = {"video": 28, "tijdstip": 19, "datum": 11, "interval": 17, "stroom": 24, "klasse": 22,
               "klasse_automatisch": 22, "groep": 20, "rdw": 24, "ndw_lengteklasse": 32, "driedeling": 16,
@@ -387,6 +388,7 @@ def raw_rows(project: Project) -> list[list]:
             e.snapshot.replace("\\", "/"), e.crop.replace("\\", "/"),
             ", ".join(str(n) if len(e.stroken) == 1 else f"{k}: {n}" for k, n in e.stroken.items()),
             "ja" if e.strook_onzeker else "nee", e.buiten,
+            project.locatie, project.camera, e.stroom_auto or e.stream,
         ])
     return rows
 

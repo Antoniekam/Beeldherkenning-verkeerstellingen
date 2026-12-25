@@ -1,0 +1,231 @@
+"""Onderdelen van het scherm Controleren: de tabel die op pijltjes reageert en het beeld van één telling.
+
+Het beeld laat zien wát er gecontroleerd wordt: de tellijn, het kader om het voertuig, de stroom en een pijl in de
+rijrichting. In de stand 'film' speelt het de paar seconden rond de telling versneld af en staat het even stil op het
+moment van tellen; in de stand 'foto' is alleen dat moment te zien."""
+from __future__ import annotations
+
+import cv2
+import numpy as np
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
+from PySide6.QtWidgets import QTableWidget
+
+from . import stijl
+from .onderdelen import BeeldVlak
+
+
+def _bgr(kleur: str) -> tuple:
+    c = QColor(kleur)
+    return c.blue(), c.green(), c.red()
+
+
+def to_pixmap(frame: np.ndarray) -> QPixmap:
+    h, w = frame.shape[:2]
+    return QPixmap.fromImage(QImage(frame.data, w, h, 3 * w, QImage.Format_BGR888).copy())
+
+
+class ControleTabel(QTableWidget):
+    """Tabel waarin pijl omlaag of rechts 'volgende' betekent en pijl omhoog of links 'vorige'. Het hoofdvenster
+    beslist wat daarbij hoort (in de lijst 'Te controleren' keurt verdergaan de telling goed)."""
+    volgende = Signal()
+    vorige = Signal()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Down, Qt.Key_Right) and not e.modifiers() & ~Qt.KeypadModifier:
+            self.volgende.emit()
+        elif e.key() in (Qt.Key_Up, Qt.Key_Left) and not e.modifiers() & ~Qt.KeypadModifier:
+            self.vorige.emit()
+        else:
+            super().keyPressEvent(e)
+
+
+class ClipPlayer(BeeldVlak):
+    """Toont één telling. Begint altijd met het moment van tellen (kader, tellijn, pijl in de rijrichting)."""
+    STIL = 0.6                             # seconden stilstaan op het moment van de telling
+    SNEL = 3.0                             # zoveel keer zo snel als de opname
+    TIK_MS = 33                            # tijd tussen twee getoonde beelden
+
+    def __init__(self):
+        super().__init__("Kies een telling in de lijst")
+        self.setAlignment(Qt.AlignCenter)
+        self.setMinimumSize(320, 170)
+        self.cap = None
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.range = (0, 0)
+        self.pos = 0
+        self.box = None
+        self.cross = 0
+        self.fps = 25.0
+        self.wacht = 0                     # zoveel tikken blijft het beeld nog stilstaan
+        self.eerst = False                 # het beeld waarmee een telling begint; daarna de lus vanaf het begin
+        self.foto = False                  # alleen het moment van tellen, geen film
+        self.lijnen: list = []             # (naam, p1, p2, kleur) van alle tellijnen
+        self.lijn = None                   # de tellijn van deze telling, of None (kruispunt)
+        self.richting = 0                  # +1 heen, -1 terug, 0 onbekend
+        self.kop = ""                      # stroom, in gewone woorden
+        self.status = ""                   # "", "goed" of "weg": vinkje of kruis in beeld
+
+    def open(self, video: str):
+        self.close_video()
+        self.cap = cv2.VideoCapture(video)
+
+    def close_video(self):
+        self.timer.stop()
+        if self.cap:
+            self.cap.release()
+            self.cap = None
+
+    def zet_lijnen(self, lines):
+        self.lijnen = [(l.name, tuple(l.p1), tuple(l.p2), stijl.LIJNKLEUREN[i % len(stijl.LIJNKLEUREN)])
+                       for i, l in enumerate(lines)]
+
+    def zet_foto(self, aan: bool):
+        if aan != self.foto:
+            self.foto = aan
+            self._opnieuw()
+
+    def show_event(self, ev, fps: float):
+        if not self.cap:
+            return
+        a = max(0, min(ev.frame_start, ev.frame) - int(0.3 * fps), ev.frame - int(2.5 * fps))
+        b = min(max(ev.frame_end, ev.frame) + int(0.3 * fps), ev.frame + int(2.5 * fps))
+        self.range, self.box, self.cross = (a, max(b, a + 2)), ev.box, max(0, ev.frame)
+        self.fps = max(1.0, fps)
+        self.zet_stroom(ev)
+        self._opnieuw()
+
+    def zet_stroom(self, ev):
+        """Stroom, richting en status van de telling; ook na omdraaien of beoordelen aan te roepen."""
+        self.lijn, self.richting = None, 0
+        if ev.omkeerbaar:
+            naam, weg = ev.stream[:-1].rsplit(" (", 1)
+            self.lijn = next((l for l in self.lijnen if l[0] == naam), None)
+            self.richting = 1 if weg == "heen" else -1
+        self.kop = ev.stream
+        self.status = "" if ev.status == "auto" else "weg" if ev.status == "verwijderd" else "goed"
+        self.update()
+
+    def _opnieuw(self):
+        if not self.cap or self.range == (0, 0):
+            return
+        self.eerst = True
+        self._seek(self.cross)
+        self.wacht = 0
+        self._tick()
+        if self.foto:
+            self.timer.stop()
+        else:
+            self.timer.start(self.TIK_MS)
+
+    def resizeEvent(self, e):
+        """Bij een andere maat het stilstaande beeld opnieuw uitsnijden; het hoort het vak precies te vullen."""
+        super().resizeEvent(e)
+        if self.cap and (self.foto or (self.eerst and self.timer.isActive())):
+            self._seek(self.cross)
+            self.wacht = 0
+            self._tick()
+
+    def _seek(self, naar: int | None = None):
+        self.pos = self.range[0] if naar is None else naar
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.pos)
+
+    def _tick(self):
+        if self.wacht:
+            self.wacht -= 1
+            return
+        if self.eerst and self.pos > self.cross:
+            self.eerst = False
+            self._seek()
+        if self.pos >= self.range[1]:
+            self._seek()
+        # Versneld: tussen twee getoonde beelden worden er een paar overgeslagen, maar nooit het moment van tellen.
+        stap = max(1, round(self.SNEL * self.fps * self.TIK_MS / 1000))
+        while stap > 1 and self.pos != self.cross and self.pos + 1 < self.range[1] and not self.eerst:
+            if not self.cap.grab():
+                break
+            self.pos += 1
+            stap -= 1
+        ok, frame = self.cap.read()
+        if not ok:
+            self._seek()
+            return
+        op_de_lijn = self.pos == self.cross
+        self.pos += 1
+        self._teken(frame, op_de_lijn)
+        if op_de_lijn:
+            self.wacht = int(self.STIL * 1000 / self.TIK_MS)
+        self.toon(to_pixmap(np.ascontiguousarray(self._uitsnede(frame))))
+
+    def _teken(self, frame, op_de_lijn: bool):
+        """Tellijnen altijd; kader en pijl in de rijrichting op het moment van tellen."""
+        h, w = frame.shape[:2]
+        dik = max(2, w // 500)
+        for l in self.lijnen:
+            _, a, b, kleur = l
+            p1, p2 = (int(a[0]), int(a[1])), (int(b[0]), int(b[1]))
+            eigen = self.lijn is None or l is self.lijn
+            cv2.line(frame, p1, p2, (0, 0, 0), dik + 2, cv2.LINE_AA)
+            cv2.line(frame, p1, p2, _bgr(kleur) if eigen else (190, 190, 190), dik, cv2.LINE_AA)
+        if not (self.box and op_de_lijn):
+            return
+        x1, y1, x2, y2 = (int(v) for v in self.box)
+        m = max(4, (x2 - x1) // 20)          # iets ruimer, zodat het kader het voertuig niet afdekt
+        cv2.rectangle(frame, (x1 - m, y1 - m), (x2 + m, y2 + m), (0, 214, 255), dik + 1, cv2.LINE_AA)
+        if self.lijn is not None and self.richting:
+            _, a, b, _ = self.lijn
+            d = np.array([b[0] - a[0], b[1] - a[1]], float)
+            n = np.array([-d[1], d[0]]) / max(1.0, float(np.hypot(*d))) * self.richting
+            lang = max(60.0, 0.9 * max(x2 - x1, y2 - y1))
+            mid = np.array([(x1 + x2) / 2, (y1 + y2) / 2])
+            van, naar = mid - n * lang * 0.5, mid + n * lang * 0.5
+            for kleur, extra in (((0, 0, 0), 3), ((255, 255, 255), 0)):
+                cv2.arrowedLine(frame, (int(van[0]), int(van[1])), (int(naar[0]), int(naar[1])), kleur,
+                                dik + 1 + extra, cv2.LINE_AA, tipLength=0.28)
+
+    def _uitsnede(self, frame):
+        """Inzoomen op het gebied rond het voertuig, in de verhouding van dit vak."""
+        if not self.box:
+            return frame
+        x1, y1, x2, y2 = (int(v) for v in self.box)
+        h, w = frame.shape[:2]
+        vorm = max(0.8, self.width() / max(1, self.height()))
+        hoog = max(y2 - y1, (x2 - x1) / vorm) * 2.6 + 140
+        ch = min(h, hoog, w / vorm)
+        cw, ch = int(ch * vorm), int(ch)
+        cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
+        ax, ay = int(min(max(0, cx - cw // 2), w - cw)), int(min(max(0, cy - ch // 2), h - ch))
+        return frame[ay:ay + ch, ax:ax + cw]
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        pm = self.pixmap()
+        if pm is None or pm.isNull() or not self.kop:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font())
+        f.setPixelSize(15)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        fm = QFontMetrics(f)
+        m = pm.deviceIndependentSize()
+        links, boven = (self.width() - m.width()) / 2 + 12, (self.height() - m.height()) / 2 + 12
+        kleur = self.lijn[3] if self.lijn else "#ffffff"
+        tekst = self.kop
+        vak = QRectF(links, boven, fm.horizontalAdvance(tekst) + 40, 32)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 170))
+        p.drawRoundedRect(vak, 9, 9)
+        p.setBrush(QColor(kleur))
+        p.drawEllipse(QRectF(vak.x() + 11, vak.center().y() - 5, 10, 10))
+        p.setPen(QColor("#ffffff"))
+        p.drawText(vak.adjusted(29, 0, -8, 0), Qt.AlignVCenter | Qt.AlignLeft, tekst)
+        if self.status:
+            goed = self.status == "goed"
+            rond = QRectF((self.width() + m.width()) / 2 - 56, boven, 44, 44)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(stijl.GROEN if goed else stijl.ROOD))
+            p.drawEllipse(rond)
+            p.drawPixmap(rond.adjusted(9, 9, -9, -9).toRect(), stijl.tekening("vink" if goed else "min", "#ffffff", 26))

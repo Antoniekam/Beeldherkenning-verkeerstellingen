@@ -91,6 +91,7 @@ class Event:
     stroken: dict = field(default_factory=dict)   # tellijn -> strooknummer
     strook_onzeker: bool = False  # reed vlak bij een strookgrens
     oneens: bool = False          # de twee beeldmodellen kozen een andere klasse (voor de leerwachtrij, geen twijfelvlag)
+    stroom_auto: str = ""         # stroom die het programma koos, als de gebruiker de rijrichting heeft omgedraaid
 
     def to_dict(self):
         return asdict(self)
@@ -99,6 +100,20 @@ class Event:
     def counted(self) -> bool:
         """Telt deze passage mee in de uitkomst?"""
         return self.status not in ("verwijderd", BESIDE) and not self.buiten
+
+    @property
+    def omkeerbaar(self) -> bool:
+        """Is dit een passage over één tellijn (heen of terug)? Alleen daarvan kan de richting worden omgedraaid."""
+        return self.stream.endswith((" (heen)", " (terug)"))
+
+    def keer_om(self):
+        """Draait de rijrichting om (heen wordt terug). Nog een keer omdraaien herstelt de keuze van het programma."""
+        if not self.omkeerbaar:
+            return
+        naam, weg = self.stream[:-1].rsplit(" (", 1)
+        nieuw = f"{naam} ({'terug' if weg == 'heen' else 'heen'})"
+        self.stroom_auto = "" if nieuw == self.stroom_auto else (self.stroom_auto or self.stream)
+        self.stream = nieuw
 
     @property
     def open_twijfel(self) -> bool:

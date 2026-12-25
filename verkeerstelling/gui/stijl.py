@@ -37,6 +37,7 @@ GROEN = "#1c7c37"
 ORANJE = "#a35a00"
 ROOD = "#c4231c"
 ROOD_ZACHT = "#fbe9e8"
+GROEN_ZACHT = "#e6f5ea"         # rij van een telling die is nagekeken
 BEELD = "#1c1c1e"             # achtergrond van videobeeld
 
 # Lijnkleuren op het videobeeld: helder genoeg voor zwart-wit- en nachtbeelden.
@@ -132,6 +133,7 @@ QHeaderView::section {{ background: {KAART}; color: {TEKST_2}; border: 0; border
 
 QProgressBar {{ background: #e1e1e6; border: 0; border-radius: 3px; min-height: 6px; max-height: 6px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 3px; }}
+QProgressBar#groen::chunk {{ background: {GROEN}; }}
 QSlider {{ min-height: 24px; }}
 QSlider::groove:horizontal {{ background: #dcdce1; height: 4px; border-radius: 2px; }}
 QSlider::sub-page:horizontal {{ background: {ACCENT}; border-radius: 2px; }}

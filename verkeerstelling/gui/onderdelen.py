@@ -167,9 +167,10 @@ class Schakelaar(QCheckBox):
 class ToetsKnop(QPushButton):
     """Knop met links de naam en rechts de sneltoets. Met 'gekozen' (of aangevinkt) wordt hij in accentkleur gevuld."""
 
-    def __init__(self, tekst: str, toets: str, gevaar: bool = False, midden: bool = False):
+    def __init__(self, tekst: str, toets: str, gevaar: bool = False, midden: bool = False, groot: bool = False):
         super().__init__(tekst)
         self.toets, self.gevaar, self.midden, self.gekozen = toets, gevaar, midden, False
+        self.hoog, self.letter = (50, 15) if groot else (32, 13)       # grote tegel voor de soorten die het meest voorkomen
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
 
@@ -183,10 +184,10 @@ class ToetsKnop(QPushButton):
 
     def sizeHint(self):
         fm = QFontMetrics(_letter(self.font(), 13, QFont.DemiBold))
-        return QSize(fm.horizontalAdvance(self.text()) + self._toetsbreedte() + 30, 32)
+        return QSize(fm.horizontalAdvance(self.text()) + self._toetsbreedte() + 30, self.hoog)
 
     def minimumSizeHint(self):
-        return QSize(self._toetsbreedte() + 60, 32)
+        return QSize(self._toetsbreedte() + 60, self.hoog)
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -211,7 +212,7 @@ class ToetsKnop(QPushButton):
         p.setPen(QColor("#ffffff" if vol else stijl.TEKST_2))
         p.setFont(_letter(self.font(), 11, QFont.Medium))
         p.drawText(kap, Qt.AlignCenter, self.toets)
-        f = _letter(self.font(), 13, QFont.DemiBold if vol else QFont.Medium)
+        f = _letter(self.font(), self.letter, QFont.DemiBold if vol else QFont.Medium)
         vak = QRectF(11, 0, self.width() - b - 21, self.height())
         if QFontMetrics(f).horizontalAdvance(self.text()) > vak.width():       # smal venster: iets kleinere letter
             f.setPixelSize(12)

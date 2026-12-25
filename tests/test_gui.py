@@ -78,7 +78,9 @@ def test_lijn_tekenen_en_controleren(venster, video):
     w.open_video(p.video)
     assert w.tabs.currentIndex() == 2 and w.table.rowCount() == 2
     w.confirm()
-    assert p.events[0].status == "bevestigd" and w.table.rowCount() == 1
+    # De nagekeken telling blijft in de lijst staan, met een vinkje; de volgende is gekozen.
+    assert p.events[0].status == "bevestigd" and w.table.rowCount() == 2 and w.table.item(0, 0).text() == "✓"
+    assert w.table.currentRow() == 1
     w.set_category("Bestelauto")
     assert p.events[1].status == "gecorrigeerd" and p.events[1].category == "Bestelauto"
     w.filter.setCurrentIndex(w.filter.findData("all"))

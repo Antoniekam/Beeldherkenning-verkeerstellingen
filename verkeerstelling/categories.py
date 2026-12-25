@@ -54,11 +54,15 @@ DESCRIPTIONS = {
     LICHT: "Licht voertuig waarvan de soort niet te zien is, bijvoorbeeld alleen koplampen in het donker",
 }
 
-# Sneltoetsen in het controlescherm, in de volgorde van CATEGORIES.
-SHORTCUTS = ["V", "F", "K", "B", "M", "D", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "L", "O"]
-
-# Deze staan in het controlescherm altijd klaar; de andere klassen zitten achter "Meer voertuigsoorten".
+# Deze staan in het controlescherm altijd klaar, als grote tegels; de andere klassen zitten achter "Meer
+# voertuigsoorten". De volgorde is van meest naar minst voorkomend: de cijfers 1 tot en met 9 zijn hun sneltoetsen.
 VEELGEBRUIKT = [PERSONENAUTO, BESTEL, VRACHT, OPLEGGER, BUS, MOTOR, FIETS, BROMFIETS, VOETGANGER]
+
+# Sneltoetsen in het controlescherm, in de volgorde van CATEGORIES: een cijfer voor de veelgebruikte soorten, voor
+# de rest een letter uit de naam. R, F, X en Z blijven vrij voor richting omdraaien, foto/film, weghalen en terug.
+_LETTERS = {BAKFIETS: "K", BROMMOBIEL: "D", AUTO_AANHANGER: "A", TREKKER: "T", VRACHT_AANHANGER: "W", LZV: "L",
+            GELEDE_BUS: "G", LANDBOUW: "B", LICHT: "O"}
+SHORTCUTS = [str(VEELGEBRUIKT.index(c) + 1) if c in VEELGEBRUIKT else _LETTERS[c] for c in CATEGORIES]
 
 # Groep waarin een klasse valt. Verwarring binnen een groep is minder erg dan tussen groepen.
 GROUPS = ["Langzaam verkeer", "Tweewielers met motor", "Licht", "Vracht", "Bus", "Overig"]

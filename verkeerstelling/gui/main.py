@@ -27,6 +27,7 @@ from ..classifier import Classifier
 from ..detector import MODEL_LABELS, Detector, models_dir
 from ..project import Project
 from . import stijl
+from .controle import ClipPlayer, ControleTabel, to_pixmap
 from .leren import LerenTab
 from .telkeuze import TelkeuzeVenster
 from .onderdelen import (
@@ -51,6 +52,8 @@ def resttijd(sec: float) -> str:
 
 
 LINE_COLORS = stijl.LIJNKLEUREN
+KEUZE_TIP = ("Tel alleen bepaalde stroken, routes of voertuigen, of sluit een stuk van het beeld uit. Het is een "
+             "filter op de uitkomst: de video hoeft niet opnieuw en je kunt altijd terug.")
 VIDEO_EXT = {".mp4", ".m4v", ".avi", ".mov", ".mkv", ".ts"}
 
 # Uitleg achter de info-knoppen. Op het scherm zelf staat alleen de korte versie.
@@ -75,20 +78,13 @@ UITLEG = {
                "meeste beelden. Een zwaarder model ziet kleine en verre voertuigen beter, maar rekent langer.<br><br><b>Analyse</b>: automatisch bekijkt overdag elk beeld en in het donker "
                "ongeveer tien per seconde. Beelden overslaan gaat sneller, maar kan voertuigen missen.<br><br>"
                "<b>Twijfel</b>: is het programma minder zeker dan dit, dan vraagt het jou om mee te kijken."),
-    "toetsen": ("Zo controleer je snel", "Klopt de soort, druk dan op Enter. Klopt hij niet, druk dan op het cijfer of "
-                "de letter op de knop. De lijst springt vanzelf naar de volgende.<br><br>Met Delete haal je een "
-                "telling weg die geen voertuig is, of die dubbel is. Met de pijltjes blader je zelf."),
+    "toetsen": ("Zo controleer je snel", "In beeld zie je de tellijn, het voertuig in een geel kader, de stroom en een "
+                "pijl in de rijrichting.<br><br><b>Klopt het?</b> Druk op pijl omlaag. De telling krijgt een groen "
+                "vinkje en de volgende verschijnt.<br><br><b>Andere soort?</b> Druk op het cijfer of de letter op de "
+                "tegel. 1 tot en met 9 zijn de soorten die het meest voorkomen.<br><br><b>Reed hij de andere kant "
+                "op?</b> Druk op R en daarna op pijl omlaag.<br><br><b>Geen voertuig, of dubbel?</b> Druk op X."
+                "<br><br>Met pijl omhoog ga je terug. Met F wissel je tussen een foto en een versneld filmpje."),
 }
-
-
-def to_pixmap(frame: np.ndarray) -> QPixmap:
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    h, w = rgb.shape[:2]
-    return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy())
-
-
-KEUZE_TIP = ("Tel alleen bepaalde stroken, routes of voertuigen, of sluit een stuk van het beeld uit. "
-             "Kan ook na het verwerken; de video hoeft niet opnieuw.")
 
 
 class LineCanvas(QWidget):
@@ -428,94 +424,6 @@ class ProefDraad(QThread):
             self.klaar.emit(p.video, uit)
 
 
-class ClipPlayer(BeeldVlak):
-    """Speelt in een lus de paar seconden video rond een telling af. Begint met een stilstaand beeld waarop het
-    voertuig is omkaderd, zodat meteen duidelijk is om welk voertuig het gaat; elke ronde staat het daar even stil."""
-    STIL = 1.0                             # seconden stilstaan op het moment van de telling
-
-    def __init__(self):
-        super().__init__("Kies een telling in de lijst")
-        self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(320, 170)
-        self.cap = None
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.range = (0, 0)
-        self.pos = 0
-        self.box = None
-        self.cross = 0
-        self.fps = 25.0
-        self.wacht = 0                     # zoveel tikken blijft het beeld nog stilstaan
-        self.eerst = False                 # het beeld waarmee een telling begint; daarna de lus vanaf het begin
-
-    def open(self, video: str):
-        self.close_video()
-        self.cap = cv2.VideoCapture(video)
-
-    def close_video(self):
-        self.timer.stop()
-        if self.cap:
-            self.cap.release()
-            self.cap = None
-
-    def show_event(self, ev, fps: float):
-        if not self.cap:
-            return
-        a = max(0, min(ev.frame_start, ev.frame) - int(0.3 * fps), ev.frame - int(2.5 * fps))
-        b = min(max(ev.frame_end, ev.frame) + int(0.3 * fps), ev.frame + int(2.5 * fps))
-        self.range, self.box, self.cross = (a, max(b, a + 2)), ev.box, ev.frame
-        self.fps = max(1.0, fps)
-        self.eerst = True
-        self._seek(max(0, ev.frame))
-        self.wacht = 0
-        self._tick()
-        self.timer.start(int(1000 / self.fps))
-
-    def resizeEvent(self, e):
-        """Bij een andere maat het stilstaande beeld opnieuw uitsnijden; het hoort het vak precies te vullen."""
-        super().resizeEvent(e)
-        if self.eerst and self.cap and self.timer.isActive():
-            self._seek(self.cross)
-            self.wacht = 0
-            self._tick()
-
-    def _seek(self, naar: int | None = None):
-        self.pos = self.range[0] if naar is None else naar
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.pos)
-
-    def _tick(self):
-        if self.wacht:
-            self.wacht -= 1
-            return
-        if self.eerst and self.pos > self.cross:
-            self.eerst = False
-            self._seek()
-        if self.pos >= self.range[1]:
-            self._seek()
-        ok, frame = self.cap.read()
-        if not ok:
-            self._seek()
-            return
-        op_de_lijn = self.pos == self.cross
-        self.pos += 1
-        if self.box:
-            x1, y1, x2, y2 = (int(v) for v in self.box)
-            if op_de_lijn:
-                m = max(4, (x2 - x1) // 20)          # iets ruimer, zodat het kader het voertuig niet afdekt
-                cv2.rectangle(frame, (x1 - m, y1 - m), (x2 + m, y2 + m), (0, 214, 255), 3, cv2.LINE_AA)
-                self.wacht = int(self.STIL * self.fps)
-            # Inzoomen op het gebied rond het voertuig, in de verhouding van dit vak.
-            h, w = frame.shape[:2]
-            vorm = max(0.8, self.width() / max(1, self.height()))
-            hoog = max(y2 - y1, (x2 - x1) / vorm) * 2.6 + 140
-            ch = min(h, hoog, w / vorm)
-            cw, ch = int(ch * vorm), int(ch)
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            ax, ay = int(min(max(0, cx - cw // 2), w - cw)), int(min(max(0, cy - ch // 2), h - ch))
-            frame = frame[ay:ay + ch, ax:ax + cw]
-        self.toon(to_pixmap(np.ascontiguousarray(frame)))
-
-
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -573,6 +481,15 @@ class MainWindow(QMainWindow):
             self.leren.laad()
         if not self.tabs.tabBar().hasFocus():
             self.setFocus()
+
+    def keyPressEvent(self, e):
+        """Pijltjes werken in Controleren ook als de lijst zelf de focus niet heeft (bijvoorbeeld na een klik)."""
+        if self.tabs.currentIndex() == 2 and self.review_split.isVisible() and not e.modifiers() & ~Qt.KeypadModifier:
+            if e.key() in (Qt.Key_Down, Qt.Key_Right):
+                return self.volgende()
+            if e.key() in (Qt.Key_Up, Qt.Key_Left):
+                return self.vorige()
+        super().keyPressEvent(e)
 
     # ---------------------------------------------------------------- Slepen naar het venster
     @staticmethod
@@ -1679,8 +1596,14 @@ class MainWindow(QMainWindow):
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(10)
         ll.addWidget(self.filter)
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Nr", "Tijdstip", "Stroom", "Categorie", "Zeker", "km/h", "Status"])
+        self.voortgang = QProgressBar()
+        self.voortgang.setTextVisible(False)
+        self.voortgang.setObjectName("groen")
+        ll.addWidget(self.voortgang)
+        self.table = ControleTabel(0, 7)
+        self.table.volgende.connect(self.volgende)
+        self.table.vorige.connect(self.vorige)
+        self.table.setHorizontalHeaderLabels(["", "Tijdstip", "Stroom", "Categorie", "Zeker", "km/h", "Status"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
@@ -1690,8 +1613,12 @@ class MainWindow(QMainWindow):
         self.table.setFont(stijl.cijfers(QApplication.font()))
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.table.horizontalHeader().setHighlightSections(False)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        # Kolommen zijn met de muis breder te maken; een lange stroomnaam is anders niet te lezen.
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setMinimumSectionSize(30)
+        self.table.setTextElideMode(Qt.ElideMiddle)
         self.table.itemSelectionChanged.connect(self.on_select)
         ll.addWidget(self.table, 1)
         split.addWidget(links)
@@ -1721,8 +1648,9 @@ class MainWindow(QMainWindow):
                 g.setColumnStretch(k, 1)
         self.cat_buttons = []
         for i, c in enumerate(CATEGORIES):
-            b = ToetsKnop(c, SHORTCUTS[i])
-            b.setToolTip(DESCRIPTIONS[c])
+            # De negen soorten die het meest voorkomen: grote tegels met de cijfers 1 tot en met 9.
+            b = ToetsKnop(c, SHORTCUTS[i], groot=c in VEELGEBRUIKT)
+            b.setToolTip(f"{DESCRIPTIONS[c]}\nSneltoets: {SHORTCUTS[i]}")
             b.clicked.connect(lambda _, c=c: self.set_category(c))
             if c in VEELGEBRUIKT:
                 n = VEELGEBRUIKT.index(c)
@@ -1738,18 +1666,28 @@ class MainWindow(QMainWindow):
         rl.addWidget(self.meer_soorten)
         row = QHBoxLayout()
         row.setSpacing(6)
-        ok = ToetsKnop("Klopt", "Enter", midden=True)
+        self.foto_knop = ToetsKnop("Foto", "F", midden=True)
+        self.foto_knop.setToolTip("Wissel tussen een foto van het moment van tellen en een versneld filmpje eromheen.\n"
+                                  "Een foto is het snelst; het filmpje laat zien waar het voertuig vandaan komt.")
+        self.foto_knop.clicked.connect(self.wissel_foto)
+        self.keer_knop = ToetsKnop("Richting omdraaien", "R", midden=True)
+        self.keer_knop.setToolTip("Het voertuig reed de andere kant op dan de pijl in beeld aangeeft.")
+        self.keer_knop.clicked.connect(self.keer_om)
+        rm = ToetsKnop("Geen voertuig of dubbel", "X", gevaar=True, midden=True)
+        rm.setToolTip("Haalt deze telling weg. Sneltoets: X of Delete.")
+        rm.clicked.connect(self.remove)
+        ok = ToetsKnop("Klopt, volgende", "↓", midden=True)
+        ok.setToolTip("Keurt deze telling goed en gaat naar de volgende.\nSneltoets: pijl omlaag, pijl rechts, Enter of spatie.")
         ok.zet_gekozen(True)               # de hoofdknop van dit scherm
         ok.clicked.connect(self.confirm)
-        rm = ToetsKnop("Geen voertuig of dubbel", "Delete", gevaar=True, midden=True)
-        rm.clicked.connect(self.remove)
-        self.keur_knoppen = [rm, ok]
-        for b in self.keur_knoppen:
-            b.setMinimumHeight(38)
-            row.addWidget(b, 1)
+        self.keur_knoppen = [self.foto_knop, self.keer_knop, rm, ok]
+        for b, rek in zip(self.keur_knoppen, (2, 4, 5, 5)):
+            b.setMinimumHeight(40)
+            row.addWidget(b, rek)
         rl.addLayout(row)
         for key, fn in ((Qt.Key_Return, self.confirm), (Qt.Key_Enter, self.confirm), (Qt.Key_Space, self.confirm),
-                        (Qt.Key_Delete, self.remove)):
+                        (Qt.Key_Delete, self.remove), (Qt.Key_X, self.remove), (Qt.Key_R, self.keer_om),
+                        (Qt.Key_F, self.wissel_foto), (Qt.Key_Z, self.vorige)):
             self.review_shortcuts.append(QShortcut(QKeySequence(key), w, activated=fn))
         split.addWidget(right)
         split.setSizes([385, 655])
@@ -1766,7 +1704,8 @@ class MainWindow(QMainWindow):
         kl.addStretch(2)
         vink = QLabel()
         vink.setPixmap(stijl.tekening("vink", stijl.GROEN, 52))
-        for deel in (vink, tekstlabel("Alles is gecontroleerd", "titel")):
+        self.klaar_sub = tekstlabel("", "uitleg")
+        for deel in (vink, tekstlabel("Alles is gecontroleerd", "titel"), self.klaar_sub):
             deel.setAlignment(Qt.AlignCenter)
             kl.addWidget(deel)
         kl.addSpacing(12)
@@ -1782,6 +1721,10 @@ class MainWindow(QMainWindow):
         knoppen = QHBoxLayout()
         knoppen.setSpacing(8)
         knoppen.addStretch(1)
+        self.klaar_terug = QPushButton("Terug naar de lijst")
+        self.klaar_terug.setToolTip("Laat de gecontroleerde tellingen nog eens zien, om er een te verbeteren.")
+        self.klaar_terug.clicked.connect(lambda: self._toon_klaar(False))
+        knoppen.addWidget(self.klaar_terug)
         self.klaar_alle = QPushButton("Alle tellingen bekijken")
         self.klaar_alle.clicked.connect(lambda: self.filter.setCurrentIndex(self.filter.findData("all")))
         self.klaar_excel = QPushButton("Exporteer naar Excel")
@@ -1801,7 +1744,12 @@ class MainWindow(QMainWindow):
         self.review_split.setVisible(not klaar)
         self.klaar.setVisible(klaar)
         if not klaar:
+            self.table.setFocus()
             return
+        n = sum(1 for e in self.project.events if e.doubt and e.status != "auto")
+        self.klaar_terug.setVisible(bool(self.visible_events))
+        self.klaar_sub.setText(f"{n} {'twijfelgeval' if n == 1 else 'twijfelgevallen'} nagekeken. Je kunt nu exporteren."
+                               if n else "Er waren geen twijfelgevallen. Je kunt nu exporteren.")
         while self.klaar_tabel.count():
             self.klaar_tabel.takeAt(0).widget().deleteLater()
         per = {}
@@ -1856,6 +1804,8 @@ class MainWindow(QMainWindow):
         return e.category == mode and e.counted
 
     def fill_table(self, keep_row: int = 0):
+        """Vult de lijst opnieuw. In 'Te controleren' blijft de lijst daarna staan zoals hij is: een beoordeelde
+        telling krijgt een groen vinkje in plaats van te verdwijnen, zodat je ziet wat je gedaan hebt."""
         if not self.project:
             return
         mode = self.filter.currentData()
@@ -1869,7 +1819,9 @@ class MainWindow(QMainWindow):
         self.table.setColumnHidden(5, all(e.kmh is None for e in self.project.events))
         self.table.setColumnHidden(6, mode == "todo")
         self.table.setColumnHidden(2, len({e.stream for e in self.project.events}) < 2)
-        self.table.setColumnHidden(0, True)            # het volgnummer staat achter de info-knop en in Excel
+        self.table.resizeColumnsToContents()
+        self.table.setColumnWidth(0, 34)
+        self.player.zet_lijnen(self.project.lines)
         self.update_status()
         self.setFocus() if mode == "todo" and not self.visible_events else self.table.setFocus()
         self._toon_klaar(mode == "todo" and not self.visible_events)
@@ -1878,6 +1830,7 @@ class MainWindow(QMainWindow):
             self.on_select()
         else:
             self.player.timer.stop()
+            self.player.kop = ""
             self.player.setPixmap(QPixmap())
             self.player.setText("Geen tellingen in deze lijst")
             self.ev_info.setText("")
@@ -1898,12 +1851,17 @@ class MainWindow(QMainWindow):
     def _fill_row(self, r, e):
         clock = self.project.clock(e)
         kmh = f"{e.kmh:.0f}" if e.kmh is not None else ""
-        vals = [str(e.id), clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, self.status_tekst(e)]
+        # Eerste kolom: in één oogopslag of een telling nog open staat (stip), nagekeken is (vinkje) of weg is (kruis).
+        teken = "✕" if e.status == "verwijderd" else "✓" if e.status != "auto" else "●" if e.open_twijfel else ""
+        vals = [teken, clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, self.status_tekst(e)]
+        nagekeken = e.status in ("bevestigd", "gecorrigeerd")
         for c, v in enumerate(vals):
             it = QTableWidgetItem(v)
-            if c == 1:
-                it.setToolTip(clock)
-            if not e.counted:
+            it.setToolTip(clock if c == 1 else f"Nummer {e.id}" if c == 0 else v)
+            if c == 0:
+                it.setTextAlignment(Qt.AlignCenter)
+                it.setForeground(QColor(stijl.ROOD if teken == "✕" else stijl.GROEN if teken == "✓" else stijl.ORANJE))
+            elif not e.counted:
                 it.setForeground(QColor("#97979d"))
             elif c in (4, 6) and e.open_twijfel:
                 it.setForeground(QColor(stijl.ORANJE))        # ook bij de zekerheid: Status valt soms buiten beeld
@@ -1911,6 +1869,10 @@ class MainWindow(QMainWindow):
                 it.setForeground(QColor(stijl.TEKST_2))
             elif c == 6:
                 it.setForeground(QColor(stijl.GROEN))
+            if nagekeken:
+                it.setBackground(QColor(stijl.GROEN_ZACHT))
+            elif e.status == "verwijderd":
+                it.setBackground(QColor(stijl.ROOD_ZACHT))
             self.table.setItem(r, c, it)
 
     def update_status(self):
@@ -1921,7 +1883,11 @@ class MainWindow(QMainWindow):
         beside = sum(1 for e in ev if e.status == BESIDE)
         self.review_status.setText(f"{valid} geteld")
         buiten = sum(1 for e in ev if e.buiten)
-        self.review_sub.setText((f"{todo} te controleren" if todo else "Alles gecontroleerd")
+        twijfel = sum(1 for e in ev if e.doubt and not e.buiten)
+        self.voortgang.setVisible(twijfel > 0)
+        self.voortgang.setRange(0, max(1, twijfel))
+        self.voortgang.setValue(twijfel - todo)
+        self.review_sub.setText((f"{twijfel - todo} van {twijfel} gecontroleerd" if todo else "Alles gecontroleerd")
                                 + (f"   ·   {buiten} buiten je keuze" if buiten else ""))
         titel, uitleg = UITLEG["toetsen"]
         if beside:
@@ -1948,12 +1914,23 @@ class MainWindow(QMainWindow):
         if e is None:
             return
         self.player.show_event(e, self.project.fps)
+        self._toon_telling(e)
+
+    def _toon_telling(self, e):
+        """Tekst en knoppen bij de gekozen telling; het beeld blijft doorlopen."""
         clock = self.project.clock(e)
         delen = [f"<b>{e.category}</b>", e.stream, clock.split(" ")[-1]] + ([f"{e.kmh:.0f} km/h"] if e.kmh is not None else [])
-        twijfel = e.open_twijfel
-        reden = f"<br><span style='color:{stijl.ORANJE}'>Twijfel: {e.reasons[0]}</span>" if twijfel and e.reasons else ""
+        reden = ""
+        if e.open_twijfel and e.reasons:
+            reden = f"<br><span style='color:{stijl.ORANJE}'>Twijfel: {e.reasons[0]}</span>"
+        elif e.status == "verwijderd":
+            reden = f"<br><span style='color:{stijl.ROOD}'>✕ Weggehaald, telt niet mee</span>"
+        elif e.status != "auto":
+            reden = f"<br><span style='color:{stijl.GROEN}'>✓ Gecontroleerd</span>"
         self.ev_info.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(delen) + reden)
         meer = [f"Nummer {e.id}, {clock}", f"Het programma koos {e.category_auto}, {e.confidence * 100:.0f}% zeker"]
+        if e.stroom_auto:
+            meer.append(f"Het programma koos de stroom {e.stroom_auto}; jij hebt de richting omgedraaid")
         if e.kmh is not None:
             meer.append(f"Snelheid {e.kmh:.0f} km/h, marge {e.kmh_marge:.0f} km/h")
         if e.reasons:
@@ -1964,6 +1941,8 @@ class MainWindow(QMainWindow):
             self.soorten_kop.setChecked(True)          # de gekozen soort altijd laten zien
         for b, c in zip(self.cat_buttons, CATEGORIES):
             b.zet_gekozen(c == e.category and e.counted)
+        self.keer_knop.setEnabled(e.omkeerbaar)
+        self.player.zet_stroom(e)
 
     def kies_wat_telt(self):
         """Venster om te kiezen welke stroken, routes, voertuigen en beelddelen meetellen."""
@@ -1981,35 +1960,49 @@ class MainWindow(QMainWindow):
                 self.fill_table()
             self.refresh_list()
 
-    def _apply(self, e, r):
-        telkeuze.toepassen(self.project)       # een andere categorie kan binnen of buiten de telkeuze vallen
+    def _apply(self, e, r, verder: bool = True):
+        """Bewaart een beoordeling, kleurt de rij en gaat (meestal) naar de volgende telling."""
+        telkeuze.toepassen(self.project)       # een andere categorie of richting kan binnen of buiten de telkeuze vallen
         self.project.save()
-        training.record(self.project, e)
-        if self.filter.currentData() == "todo":
-            self.fill_table(keep_row=r)        # beoordeelde telling verdwijnt uit de lijst, volgende schuift op
+        self._fill_row(r, e)
+        self.update_status()
+        if not verder:
+            self._toon_telling(e)
+            return
+        todo = self.filter.currentData() == "todo"
+        if todo and not any(x.open_twijfel for x in self.visible_events):
+            self._toon_klaar(True)             # de laatste is nagekeken: dat mag gezien worden
+            self.setFocus()
+            return
+        doel = r + 1
+        if todo:
+            # Naar de eerstvolgende die nog open staat; onderaan de lijst verder zoeken vanaf het begin.
+            n = len(self.visible_events)
+            doel = next((k % n for k in range(r + 1, r + 1 + n) if self.visible_events[k % n].open_twijfel), r)
+        if doel < len(self.visible_events) and doel != r:
+            self.table.selectRow(doel)
         else:
-            self._fill_row(r, e)
-            self.update_status()
-            if r + 1 < len(self.visible_events):
-                self.table.selectRow(r + 1)
-            else:
-                self.on_select()
+            self._toon_telling(e)
+
+    def _keur(self, e):
+        e.status = "bevestigd" if e.category == e.category_auto and not e.stroom_auto else "gecorrigeerd"
+        training.record(self.project, e)
 
     def set_category(self, c):
         r, e = self.current()
         if e is None or self.tabs.currentIndex() != 2:
             return
         e.category = c
-        e.status = "bevestigd" if c == e.category_auto else "gecorrigeerd"
+        self._keur(e)
         self._apply(e, r)
 
     def confirm(self):
         r, e = self.current()
         if e is None or self.tabs.currentIndex() != 2:
             return
-        if not e.counted:
+        if not e.counted and not e.buiten:
             e.category = e.category_auto
-        e.status = "bevestigd" if e.category == e.category_auto else "gecorrigeerd"
+        self._keur(e)
         self._apply(e, r)
 
     def remove(self):
@@ -2017,7 +2010,40 @@ class MainWindow(QMainWindow):
         if e is None or self.tabs.currentIndex() != 2:
             return
         e.status = "verwijderd"
+        training.record(self.project, e)
         self._apply(e, r)
+
+    def volgende(self):
+        """Pijl omlaag of rechts. In 'Te controleren' is verdergaan hetzelfde als goedkeuren; in de andere lijsten
+        blader je alleen, anders zou bladeren door alle tellingen ze ongezien goedkeuren."""
+        r, e = self.current()
+        if e is None or self.tabs.currentIndex() != 2:
+            return
+        if self.filter.currentData() == "todo" and e.open_twijfel:
+            self.confirm()
+        elif self.filter.currentData() == "todo":
+            self._apply(e, r)                  # al nagekeken: alleen door naar de volgende open telling
+        elif r + 1 < len(self.visible_events):
+            self.table.selectRow(r + 1)
+
+    def vorige(self):
+        r, e = self.current()
+        if e is not None and r > 0 and self.tabs.currentIndex() == 2:
+            self.table.selectRow(r - 1)
+
+    def keer_om(self):
+        """Het voertuig reed de andere kant op. De telling blijft staan tot je hem goedkeurt, zodat je het ziet."""
+        r, e = self.current()
+        if e is None or self.tabs.currentIndex() != 2 or not e.omkeerbaar:
+            return
+        e.keer_om()
+        if e.status in ("bevestigd", "gecorrigeerd"):
+            self._keur(e)
+        self._apply(e, r, verder=False)
+
+    def wissel_foto(self):
+        self.player.zet_foto(not self.player.foto)
+        self.foto_knop.setText("Film" if self.player.foto else "Foto")
 
     def _export(self, fn, suffix, flt):
         default = str(self.project.folder.parent / f"{Path(self.project.video).stem} telling{suffix}")
