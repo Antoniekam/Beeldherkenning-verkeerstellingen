@@ -13,25 +13,62 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
 
 ## Gebruiken
 
-1. **Video's toevoegen.** Klik links op "Video's toevoegen…" en kies een of meer bestanden.
+1. **Video's toevoegen.** Klik op "Video toevoegen" of sleep bestanden het venster in.
 2. **Instellen.** Sleep met de muis een tellijn over de weg. De pijl geeft de richting "heen" aan; de andere kant
-   heet "terug". Bij een kruispunt teken je een lijn op elke arm en vink je "Kruispunt" aan: een stroom is dan
-   "lijn A → lijn B". Controleer het begintijdstip van de opname (wordt uit de bestandsnaam gehaald als dat kan).
-   Video's van dezelfde camera (zelfde nummer vooraan in de bestandsnaam) nemen de tellijnen vanzelf over; met
-   "Tellijnen overnemen van…" kan dat ook handmatig.
-3. **Verwerken.** "Verwerk deze video" of "Verwerk alle klaarstaande video's". Je ziet de voortgang, de snelheid
-   en de resterende tijd.
-4. **Controleren.** De lijst toont eerst alleen de twijfelgevallen. Bij elke telling speelt het stukje video in
-   een lus. Toets de letter of het cijfer op de knop voor de categorie, Enter als het klopt, Delete als het geen voertuig of een
-   dubbeltelling is. De lijst springt vanzelf naar de volgende.
+   heet "terug". Versleep een uiteinde om de lijn bij te stellen. Bij een kruispunt teken je een lijn op elke arm en
+   zet je "Kruispunt of rotonde" aan: een stroom is dan "lijn A → lijn B". Controleer het begintijdstip van de opname
+   (wordt uit de bestandsnaam gehaald als dat kan).
+   Video's van dezelfde camera nemen de tellijnen vanzelf over: het programma leest het cameranummer uit de
+   bestandsnaam of uit de klok in beeld. Voeg je er een paar tegelijk toe zonder herkenbaar nummer, dan vraagt het
+   één keer of ze vanaf hetzelfde punt zijn opgenomen. Per video vul je ook **Locatie** en **Camera** in (wordt
+   voorgesteld); die komen in de export. Bij elke instelling staat uitleg als je er met de muis op blijft staan.
+3. **Verwerken.** Klik op "Verwerk video", of links op "Verwerk alle" als er meer klaarstaan. Het programma
+   kijkt eerst in een paar beelden of er verkeer langs de lijn heen rijdt en waarschuwt dan. Met
+   "Proef: eerste 5 minuten" verwerk je eerst een kort stuk; onder Exporteren maak je daar een **controlevideo**
+   van (kaders, soort en een oplopende teller in beeld) om met de hand mee te tellen en te zien of er niets gemist
+   wordt. Tijdens het verwerken kun je al verwerkte video's nakijken.
+   Met een videokaart staat onder "Verwerk alle" de schakelaar **Twee tegelijk**: twee video's naast elkaar,
+   de lijst is dan ongeveer 18% eerder klaar en de telling blijft gelijk. Staat standaard uit.
+4. **Controleren.** De lijst toont de twijfelgevallen.
+   - *Eerste ronde, galerij.* Twijfel over de soort komt eerst als foto's naast elkaar, per soort ("Is dit allemaal:
+     Personenauto?"). Eén klik = klopt, nog een klik of rechtsklik = klopt niet. Je kunt pas verder als elke foto is
+     aangeklikt; met de schakelaar "Elke foto aanklikken" zet je dat uit (dan geldt wat je niet aanklikt als goed).
+     Wat niet klopt komt daarna één voor één terug.
+   - *Eén voor één.* Het fragment speelt versneld af en staat even stil op het moment van tellen (F wisselt naar
+     alleen de foto). In beeld staan de tellijn, een geel kader om het voertuig, een pijl met de rijrichting en de
+     naam van de stroom. Pijl omlaag = klopt en door naar de volgende, pijl omhoog = terug. De cijfers 1 tot 9
+     kiezen de meest voorkomende soorten (grote tegels), letters de rest. R draait de rijrichting om, X of Delete
+     is "geen voertuig of dubbel", Z gaat terug.
+   - *Dubbel?* Is vlak ervoor of erna op dezelfde lijn al een voertuig geteld, dan staat dat met een blauw kader
+     in beeld en er staat een waarschuwing bij. Zie je hetzelfde voertuig twee keer, druk dan op X.
+   - Wat je hebt nagekeken krijgt een groen vinkje en een groene rij; de balk bovenaan loopt mee en aan het eind
+     staat groot dat alles is gecontroleerd.
 5. **Exporteren.** Naar Excel (Samenvatting, Per interval, en elke telling met link naar de snapshot) of CSV.
    Het tabblad **Ruwe data** en de CSV bevatten één rij per passage met alles wat het programma ervan weet:
    tijdstip, datum, weekdag, uur, interval, tellijn, richting, herkomst en bestemming (kruispunt), klasse met
    RDW-categorie, NDW-lengteklasse en driedeling, snelheid en marge, twijfel en reden, dag of nacht, of het
-   voertuig door het model of alleen aan zijn lampen is gezien, het model, video, beeldnummer en track-id.
+   voertuig door het model of alleen aan zijn lampen is gezien, het model, video, beeldnummer en track-id, en
+   achteraan locatie, camera en de stroom zoals het programma die zelf bepaalde (voordat je de richting omdraaide).
    Het tabblad is een Excel-tabel (RuweData): kies Invoegen > Draaitabel en je kunt meteen draaien. Verwijderde
    tellingen staan erin met `telt_mee` = nee; filter daarop. "Ruwe data alle video's" zet de passages van alle
    verwerkte video's in de lijst onder elkaar in één bestand (Excel of CSV).
+
+## Kiezen wat telt
+
+Met **Wat telt mee?…** tel je alleen één strook, een bepaalde route of bepaalde voertuigen, of sluit je een stuk van
+het beeld uit. Het is een filter op de uitkomst: de video hoeft niet opnieuw en je kunt altijd terug. Uitleg:
+[docs/telkeuze.md](docs/telkeuze.md). Een voertuig dat precies op de tellijn achter een ander schuilgaat, telt mee met
+een twijfelvlag: [docs/telvlak.md](docs/telvlak.md).
+
+## Uiterlijk en bediening
+
+Op elk scherm staat alleen wat je voor die stap nodig hebt. Uitleg zit achter het ronde i-knopje, instellingen die je
+zelden gebruikt achter "Meer opties" en "Snelheid meten". Houd je bij nieuwe schermen aan die opzet: gebruik `InfoKnop`,
+`UitklapKop`, `vraag` en `melding` uit `verkeerstelling/gui/onderdelen.py` in plaats van uitleg op het scherm.
+
+Kleuren, lettertype en opmaak staan op één plek: `verkeerstelling/gui/stijl.py`; de eigen knoppen en schakelaars in
+`verkeerstelling/gui/onderdelen.py`. Het lettertype is Inter (SIL Open Font License 1.1, tekst in
+`verkeerstelling/gui/middelen/Inter-LICENSE.txt`). De iconen worden door het programma zelf getekend.
 
 ## Snelheid per voertuig
 

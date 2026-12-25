@@ -10,10 +10,10 @@ als een eerlijke meting laat zien dat het beter is.
    moet kijken: de twijfelgevallen over de klasse en een kleine steekproef (3%) van wat het model zeker noemt.
 2. **Label af en toe een paar vellen** in het tabblad **4. Leren**. Een vel heeft dertig uitsnedes. Kies rechts een
    klasse (knop of sneltoets) en klik de uitsnedes aan die zo heten. Bij twijfelgevallen staat het voorstel van het
-   model erbij; met "Voorstel klopt voor de rest van het vel" bevestig je de rest in één klik. Enter slaat het vel
+   model erbij; met "De rest klopt" bevestig je de rest in één klik. Enter slaat het vel
    op en toont het volgende.
-3. **Klik op "Bijtrainen starten"** als er een paar honderd nieuwe labels zijn. Er opent een venster met de
-   voortgang. Met een videokaart duurt het enkele minuten.
+3. **Open onderaan "Model en bijtrainen" en klik op "Bijtrainen starten"** als er een paar honderd nieuwe labels zijn.
+   Er opent een venster met de voortgang. Met een videokaart duurt het enkele minuten.
 4. **Lees de modelkaart** die daarna in de lijst "Modelversies" staat: de blinde meting van de nieuwe versie naast
    die van de huidige, en het advies. Alleen bij het advies "overnemen" klik je op "Neem in gebruik".
 
@@ -22,8 +22,9 @@ nog een keer.
 
 ## De bibliotheek
 
-Het model bewaart zelf geen beelden, alleen wat het ervan geleerd heeft. Alles waarvan geleerd is staat daarom in
-één map, de trainingsbibliotheek. De plek kies je in het tabblad 4. Leren ("Map van de bibliotheek kiezen").
+Het model bewaart zelf geen beelden, alleen wat het ervan geleerd heeft. Alles waarvan geleerd is staat daarom in één
+map, de trainingsbibliotheek. De plek kies je in het tabblad 4. Leren, onder "Model en bijtrainen" ("Map van de
+bibliotheek kiezen").
 
 | In de map | Wat het is |
 |---|---|
@@ -55,9 +56,9 @@ vergelijken met de vorige.
 
 ### Een label verbeteren
 
-Kies in het tabblad 4. Leren bij "Toon" de regel "Labels nakijken: <klasse>". Je ziet de uitsnedes met dat label,
-de nieuwste eerst. Kies de juiste klasse en klik de uitsnede aan, en sla het vel op. De wijziging staat daarna in
-`historie.csv` en telt mee bij de volgende trainronde.
+Kies in het tabblad 4. Leren rechtsboven, waar "Wachtrij" staat, de regel "Nakijken: <klasse>". Je ziet de uitsnedes
+met dat label, de nieuwste eerst. Kies de juiste klasse en klik de uitsnede aan, en sla het vel op. De wijziging staat
+daarna in `historie.csv` en telt mee bij de volgende trainronde.
 
 Naast de zeventien klassen zijn er twee bijzondere labels: **niet te bepalen** (uit dit beeld is de klasse niet
 vast te stellen) en **geen voertuig**. Die tellen bij trainen en meten niet mee. Gebruik "niet te bepalen" liever

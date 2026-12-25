@@ -1,0 +1,265 @@
+{
+"frag": "b54",
+"pad": 12,
+"lines": [
+"V"
+],
+"note": "Blinde controle: beeld dat nergens voor afstelling is gebruikt. Met het oog geteld uit het tijd-plak-beeld van de tellijn, zonder uitkomst van het model; onduidelijke momenten en voertuigen achter vrachtwagens op losse beelden nagekeken. Voertuig met aanhanger = 1. 'rand' = op het eerste of laatste moment van het stuk, telt niet mee.",
+"vehicles": [
+{
+"line": "V", "dir": "heen", "f0": 91, "f1": 99, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 94, "f1": 102, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 124, "f1": 132, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 133, "f1": 141, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 143, "f1": 151, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 180, "f1": 188, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 395, "f1": 403, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 445, "f1": 453, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 466, "f1": 474, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 477, "f1": 485, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 525, "f1": 533, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 526, "f1": 534, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 527, "f1": 535, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 572, "f1": 604, "wat": "vrachtwagen"
+},
+{
+"line": "V", "dir": "heen", "f0": 638, "f1": 646, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 678, "f1": 686, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 681, "f1": 689, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 762, "f1": 770, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 811, "f1": 819, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 832, "f1": 840, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 996, "f1": 1004, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1011, "f1": 1019, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1023, "f1": 1031, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1046, "f1": 1054, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1053, "f1": 1061, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1075, "f1": 1083, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1104, "f1": 1112, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1180, "f1": 1188, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1191, "f1": 1199, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1223, "f1": 1231, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1246, "f1": 1254, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1271, "f1": 1279, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1288, "f1": 1296, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1385, "f1": 1393, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1468, "f1": 1476, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1538, "f1": 1546, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1589, "f1": 1597, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1591, "f1": 1599, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1639, "f1": 1647, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1668, "f1": 1676, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1698, "f1": 1706, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1727, "f1": 1735, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1761, "f1": 1769, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1768, "f1": 1776, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1793, "f1": 1801, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1802, "f1": 1810, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1818, "f1": 1826, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1833, "f1": 1841, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1855, "f1": 1863, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1888, "f1": 1896, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1906, "f1": 1914, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1939, "f1": 1947, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 1985, "f1": 1993, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2004, "f1": 2012, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2014, "f1": 2022, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2038, "f1": 2046, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2077, "f1": 2085, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2078, "f1": 2086, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2125, "f1": 2133, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2136, "f1": 2144, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2167, "f1": 2175, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2174, "f1": 2182, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2204, "f1": 2212, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2215, "f1": 2223, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2232, "f1": 2240, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2235, "f1": 2243, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2258, "f1": 2266, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2278, "f1": 2286, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2292, "f1": 2300, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2299, "f1": 2331, "wat": "vrachtwagen"
+},
+{
+"line": "V", "dir": "heen", "f0": 2322, "f1": 2330, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2354, "f1": 2362, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2390, "f1": 2398, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2391, "f1": 2399, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2423, "f1": 2431, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2435, "f1": 2443, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2469, "f1": 2477, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2509, "f1": 2517, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2514, "f1": 2522, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2546, "f1": 2554, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2577, "f1": 2585, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2590, "f1": 2598, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2620, "f1": 2628, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2637, "f1": 2645, "wat": ""
+},
+{
+"line": "V", "dir": "heen", "f0": 2655, "f1": 2663, "wat": ""
+}
+]
+}

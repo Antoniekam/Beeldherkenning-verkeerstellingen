@@ -7,7 +7,7 @@ from dataclasses import dataclass, field, asdict
 import numpy as np
 
 from . import categories as cat
-from . import kruispunt, zelfde
+from . import kruispunt, telkeuze, zelfde
 
 
 @dataclass
@@ -85,7 +85,13 @@ class Event:
     kmh_marge: float | None = None  # 95%-foutmarge van die meting in km/h
     dark: bool = False            # was het beeld donker (nacht) toen het voertuig de lijn kruiste?
     model: str = ""               # detectiemodel van dat tijdsblok (wisselt mee met dag en nacht)
+    plek: dict = field(default_factory=dict)      # tellijn -> waar op de lijn (0-1) het voertuig hem kruiste
+    # Uitkomst van de telkeuze (telkeuze.py); wordt bij elke wijziging van de keuze opnieuw bepaald.
+    buiten: str = ""              # reden waarom de passage buiten de telkeuze valt, "" = telt mee
+    stroken: dict = field(default_factory=dict)   # tellijn -> strooknummer
+    strook_onzeker: bool = False  # reed vlak bij een strookgrens
     oneens: bool = False          # de twee beeldmodellen kozen een andere klasse (voor de leerwachtrij, geen twijfelvlag)
+    stroom_auto: str = ""         # stroom die het programma koos, als de gebruiker de rijrichting heeft omgedraaid
 
     def to_dict(self):
         return asdict(self)
@@ -93,7 +99,26 @@ class Event:
     @property
     def counted(self) -> bool:
         """Telt deze passage mee in de uitkomst?"""
-        return self.status not in ("verwijderd", BESIDE)
+        return self.status not in ("verwijderd", BESIDE) and not self.buiten
+
+    @property
+    def omkeerbaar(self) -> bool:
+        """Is dit een passage over één tellijn (heen of terug)? Alleen daarvan kan de richting worden omgedraaid."""
+        return self.stream.endswith((" (heen)", " (terug)"))
+
+    def keer_om(self):
+        """Draait de rijrichting om (heen wordt terug). Nog een keer omdraaien herstelt de keuze van het programma."""
+        if not self.omkeerbaar:
+            return
+        naam, weg = self.stream[:-1].rsplit(" (", 1)
+        nieuw = f"{naam} ({'terug' if weg == 'heen' else 'heen'})"
+        self.stroom_auto = "" if nieuw == self.stroom_auto else (self.stroom_auto or self.stream)
+        self.stream = nieuw
+
+    @property
+    def open_twijfel(self) -> bool:
+        """Moet de gebruiker deze passage nog controleren?"""
+        return self.doubt and self.status == "auto" and not self.buiten
 
 
 def anchor(box) -> tuple[float, float]:
@@ -369,7 +394,7 @@ class Counter:
         elif self.junction and len(crossings) >= 2 and first[1] != last[1]:
             stream = f"{first[1]} → {last[1]}"
         else:
-            direction, unsure = self._direction(track, first[1], first[2])
+            direction, unsure = self._direction(track, first[1], first[2], first[4])
             stream = f"{first[1]} ({'heen' if direction > 0 else 'terug'})"
             if unsure:
                 reasons.append("rijrichting onzeker")
@@ -386,7 +411,7 @@ class Counter:
             stream=stream, category_auto=category, category=category,
             confidence=round(conf, 3), doubt=bool(reasons), reasons=reasons, box=[round(v, 1) for v in first[3]],
             frame_start=track.history[0][0], frame_end=track.history[-1][0], votes=votes,
-            speed=track_speed(track, fps),
+            speed=track_speed(track, fps), plek=self._places(track, crossings),
         )
         self._next_event += 1
         if beside:
@@ -434,6 +459,19 @@ class Counter:
             self._first_line = {k: v for k, v in self._first_line.items() if k in alive}
         return ev if ev is new_ev else None
 
+    def _places(self, track, crossings) -> dict:
+        """Waar op elke gekruiste tellijn het voertuig reed (0 = begin van de lijn, 1 = eind)."""
+        lines = {l.name: l for l in self.lines}
+        out = {}
+        for c in crossings:
+            if c[1] not in lines:
+                continue
+            before = [b for f, b, _, _ in track.history if f < c[0]]
+            foot = anchor(c[3])
+            out[c[1]] = round(telkeuze.plek_op_lijn(lines[c[1]], anchor(before[-1]), foot) if before
+                              else telkeuze.plek_op_lijn(lines[c[1]], foot), 4)
+        return out
+
     OCC_WINDOW = 2.5      # inzittende: de twee tellingen liggen hooguit zoveel seconden uit elkaar
     OCC_INSIDE = 0.6      # ... het kader van de persoon ligt voor minstens dit deel in dat van het voertuig
     OCC_SHARE = 0.5       # ... op minstens dit deel van de beelden waarop beide te zien zijn
@@ -452,11 +490,29 @@ class Counter:
             hits += iw > 0 and ih > 0 and iw * ih >= self.OCC_INSIDE * area_a and area_a <= self.OCC_SMALL * area_b
         return hits >= self.OCC_SHARE * len(common)
 
+    RIDER_INSIDE = 0.9    # berijder: zijn kader ligt voor minstens dit deel in dat van de fiets of motor ...
+    RIDER_SHARE = 0.9     # ... op minstens dit deel van al zijn beelden
+    RIDER_FRAMES = 10     # ... en van minstens zoveel beelden
+
+    def _rider(self, person: dict, bike: dict) -> bool:
+        """Is deze 'persoon' de berijder van de fiets of motor (los gezien van het hele voertuig)? Streng: het
+        kader ligt vrijwel zijn hele leven vrijwel helemaal in dat van de tweewieler. Een voetganger of een andere
+        fietser die ernaast of erachter langs gaat, haalt dat niet."""
+        if len(person) < self.RIDER_FRAMES:
+            return False
+        hits = 0
+        for f, a in person.items():
+            b = bike.get(f)
+            if b is not None:
+                iw, ih = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+                hits += iw > 0 and ih > 0 and iw * ih >= self.RIDER_INSIDE * (a[2] - a[0]) * (a[3] - a[1])
+        return hits >= self.RIDER_SHARE * len(person)
+
     def _occupant(self, ev: Event, boxes: dict, cls: int, fps: float) -> bool:
         """Een 'persoon' die de hele tijd binnen het kader van een auto, bus of vrachtwagen meerijdt, is de
         bestuurder achter de voorruit of een stuk van het voertuig tussen de spijlen van een reling. Gezien op
         een weg achter een reling: het model zag daar personen van 50 bij 150 beeldpunten in de auto's en telde
-        ze als voetganger. Die telling vervalt. Geeft True als de nieuwe telling zelf de inzittende is; is de
+        ze als voetganger. Hetzelfde geldt voor de berijder van een fiets of motor. Die telling vervalt. Geeft True als de nieuwe telling zelf de inzittende is; is de
         nieuwe telling het voertuig, dan vervallen de eerdere tellingen van zijn inzittenden."""
         line = ev.stream.rsplit(" (", 1)[0]
         gone = False
@@ -465,11 +521,13 @@ class Counter:
             ocls = self._cls.get(other.id)
             if other.stream.rsplit(" (", 1)[0] != line or abs(other.frame - ev.frame) > self.OCC_WINDOW * fps:
                 continue
-            if cls == cat.COCO_PERSON and ocls in cat.COCO_VEHICLES and self._inside(boxes, ob):
+            if cls == cat.COCO_PERSON and (ocls in cat.COCO_VEHICLES and self._inside(boxes, ob)
+                                           or ocls in cat.COCO_TWO_WHEELERS and self._rider(boxes, ob)):
                 self.occupants.append((other, ev))
                 gone = True
                 break
-            if ocls == cat.COCO_PERSON and cls in cat.COCO_VEHICLES and self._inside(ob, boxes):
+            if ocls == cat.COCO_PERSON and (cls in cat.COCO_VEHICLES and self._inside(ob, boxes)
+                                            or cls in cat.COCO_TWO_WHEELERS and self._rider(ob, boxes)):
                 self.dropped.add(other.id)
                 self.occupants.append((ev, other))
                 self._recent = [r for r in self._recent if r[0] is not other]
@@ -577,14 +635,22 @@ class Counter:
         a, b = np.median(pts[:k], axis=0), np.median(pts[-k:], axis=0)
         return float(np.hypot(*(b - a)))
 
-    def _direction(self, track, line_name: str, recorded: int):
-        """Rijrichting uit de hele beweging van het voertuig: waar het begon en waar het eindigde ten opzichte
-        van de tellijn. Dat is betrouwbaarder dan het ene moment van kruisen, waar een kader kan verspringen
-        (bijvoorbeeld bij een deels afgedekte vrachtwagen). Geeft (richting, onzeker) terug."""
+    def _direction(self, track, line_name: str, recorded: int, at: int | None = None):
+        """Rijrichting uit de hele beweging van het voertuig: waar het was vóór en na het kruisen van de
+        tellijn. Dat is betrouwbaarder dan het ene moment van kruisen, waar een kader kan verspringen
+        (bijvoorbeeld bij een deels afgedekte vrachtwagen). `at` is de plek van het kruisen in het spoor.
+        Geeft (richting, onzeker) terug."""
         line = next((l for l in self.lines if l.name == line_name), None)
         pts = np.array([anchor(o[1]) for o in track.history])
         if line is None or len(pts) < 4:
             return recorded, False
+        if at is not None and 2 <= at <= len(pts) - 2:
+            # Het spoor lag vóór het kruisen aan de ene kant en erna aan de andere: een gewone passage. Begin en
+            # eind van het spoor zeggen dat niet altijd: een voertuig dat van de camera wegrijdt is na de lijn nog
+            # lang in de verte te zien, zodat ook het eerste derde van zijn spoor al voorbij de lijn ligt.
+            b0, b1 = line.side(np.median(pts[:at], axis=0)), line.side(np.median(pts[at:], axis=0))
+            if (b0 > 0) != (b1 > 0):
+                return (1 if b1 > 0 else -1), False
         k = max(1, len(pts) // 3)
         s0, s1 = line.side(np.median(pts[:k], axis=0)), line.side(np.median(pts[-k:], axis=0))
         if (s0 > 0) != (s1 > 0):

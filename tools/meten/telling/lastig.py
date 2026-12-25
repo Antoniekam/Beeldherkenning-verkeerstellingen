@@ -63,6 +63,8 @@ def vergelijk(frag, events, pad=None):
     res = collections.defaultdict(collections.Counter)
     detail = dict(gemist=[], richting=[], dubbel=[], vals=[])
     for i, v in enumerate(V):
+        if v.get('rand'):   # rijdt op het eerste of laatste moment van het stuk over de lijn: telt niet mee
+            continue
         s = f"{v['line']} ({v['dir']})"
         res[s]['echt'] += 1
         if i in m:

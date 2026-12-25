@@ -1,6 +1,6 @@
 {
 "frag": "s6mm",
-"note": "A: rijbaan naar de camera (incl. rijstrook langs de wand, vrachtwagens deels achter de wand). B: rijbaan van de camera af. Combinaties tellen als 1; auto op een autotransporter of aanhanger telt niet.",
+"note": "A: rijbaan naar de camera (incl. rijstrook langs de wand, vrachtwagens deels achter de wand). B: rijbaan van de camera af. Combinaties tellen als 1; auto op een autotransporter of aanhanger telt niet. 23 december 2026: 1 voertuig(en) toegevoegd dat op de tellijn achter een ander schuilging, gevonden met het telvlak en op beeld nagekeken.",
 "vehicles": [
 {
 "line": "A",
@@ -2981,6 +2981,15 @@
 "xy": [
 1485.0,
 693.6
+],
+"dir": "terug"
+},
+{
+"line": "B",
+"frame": 552,
+"xy": [
+1484.7,
+693.8
 ],
 "dir": "terug"
 }

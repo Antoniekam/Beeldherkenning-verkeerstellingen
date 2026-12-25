@@ -110,6 +110,20 @@ def lees(frame) -> datetime | None:
     return None
 
 
+# 'DataCount [130] [0] 12:00:19': het eerste getal tussen haken. Haken en letters leest de klok als '?', de o van
+# DataCount als 0.
+_CAMERA = re.compile(r"\?0\?{3,5}(\d{1,4})\?(?:\?\d{1,3}\?)?\?*\d\d:\d\d:\d\d")
+
+
+def camera(frame) -> str:
+    """Cameranummer uit de tekstregel in beeld, zoals 130 in 'DataCount [130] 12:00:19 25/11/2026'; anders leeg."""
+    for bw in _stroken(frame):
+        m = _CAMERA.search(_lees_strook(bw))
+        if m:
+            return m.group(1)
+    return ""
+
+
 def begintijd(video: str) -> datetime | None:
     """Begin van de opname volgens de klok in beeld: de klok in een beeld vlak na het begin, min de tijd tot dat
     beeld. Een tweede lezing een paar seconden later moet daarbij passen, anders None."""

@@ -123,3 +123,21 @@ twijfel, en alle 1.531 bewaarde beelden zijn exact gelijk.
   meer beelden per seconde video.
 - De videokaart is tijdens het tellen rond 40% bezet. Meer eruit halen vraagt meerdere beelden per keer door één
   exemplaar van het model (het model moet daarvoor opnieuw worden omgezet); niet gedaan.
+
+## Voorbereiding onthouden en twee video's tegelijk (25 december 2026)
+
+**Voorbereiding onthouden.** De klokmeting en de beoordeling van lastig beeld (beide modellen op 60 plekken) hangen
+alleen af van het videobestand, de tellijnen en de instellingen. De uitkomst blijft bij het project
+(`Project.voorwerk`); bij opnieuw verwerken van dezelfde video vervalt die stap. Verandert het bestand, een tellijn
+of een instelling, dan wordt opnieuw gemeten.
+
+**Twee video's tegelijk** (`verkeerstelling/tegelijk.py`). Twee modellen in één proces lopen op DirectML vast, twee
+losse processen niet. Gemeten op de RTX 3090 Ti met twee video's naast elkaar: samen 592 seconden in plaats van 723
+na elkaar (18% eerder klaar), geen fout van de videokaart, alle passages identiek; het geheugen van de videokaart
+piekte op 9 GB. Het hoofdprogramma start per video `Verkeerstelling.exe --verwerk <video>` en leest de voortgang
+mee uit de projectmap. Een video die naast een andere mislukt (bijvoorbeeld te weinig videogeheugen), wordt daarna
+nog één keer alleen verwerkt. Zonder videokaart blijft het één video tegelijk. Controle in de rekenomgeving: een
+dag- en een nachtstuk na elkaar en naast elkaar verwerkt, alle tellingen met al hun velden en alle bewaarde beelden
+exact gelijk.
+
+Nog niet getest: het starten van het tweede proces vanuit het gebouwde programma op Windows.

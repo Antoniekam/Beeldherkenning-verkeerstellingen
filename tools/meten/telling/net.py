@@ -11,6 +11,7 @@ from common import *
 from runcount import FPS, count
 from verkeerstelling import vangnet
 from verkeerstelling.counting import CountLine
+from verkeerstelling.telvlak import Telvlak
 
 
 def passages(frag, tracks):
@@ -59,9 +60,21 @@ def extra(frag, all_events, tracks):
     return out, replaced
 
 
+def verborgen(frag, every, tracks):
+    """Tellingen die het telvlak rond de lijn erbij vindt (verkeerstelling/telvlak.py), alleen overdag."""
+    if frag in DARK:
+        return []
+    vlak = Telvlak([CountLine(*l) for l in LINES[frag]], FPS.get(frag, 30.0))
+    for t in tracks:
+        vlak.add(t)
+    return [SimpleNamespace(stream=f"{vlak.lines[p.line].name} ({'terug' if p.way < 0 else 'heen'})", frame=p.frame,
+                            box=p.box, votes={'2': 1.0}, track_id=p.second, counted=True) for p in vlak.find(every)]
+
+
 def met_net(frag, model, **kw):
-    """Telling van het model plus het vangnet: (tellingen van het model, erbij, vervallen)."""
+    """Telling van het model met het telvlak, plus het vangnet: (tellingen van het model, erbij, vervallen)."""
     every, tracks = count(frag, model=model, keep_beside=True, ret_tracks=True, **kw)
+    every += verborgen(frag, every, tracks)
     ex, gone = extra(frag, every, tracks)
     return [e for e in every if e.counted], ex, gone
 
