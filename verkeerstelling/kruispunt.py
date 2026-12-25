@@ -382,6 +382,7 @@ class Junction:
         self.centre = mids.mean(axis=0)
         self._by_name = {l.name: l for l in self.lines}
         self._left: dict[int, tuple] = {}
+        self._halves: list = []            # halve ritten van de laatste seconden (tegen dubbele kaders)
         self._open: list = []              # binnenkomsten die nog op een vertrek wachten
         self._deferred: list = []          # vertrekken die wachten tot er rijlijnen bekend zijn
         self._full: list = []              # de laatste volledig gevolgde bewegingen
@@ -487,6 +488,10 @@ class Junction:
             ca, cb = _centre(h[i][1]), _centre(h[k][1])
             stays = h[k][0] - h[i][0] >= self.JUMP_S * self.fps \
                 and float(np.hypot(*(cb - ca))) < 0.3 * _size(h[i][1])
+            # Een spoor dat op de vaste plek begon, of er met zwakke score op lag, volgde daar geen voertuig: het
+            # eind van zo'n stuk schuift al mee met het voertuig waar het kader op overspringt.
+            if not stays and (i == 0 or float(np.mean([o[2] for o in h[i:k + 1]])) < Clutter.WEAK):
+                stays = self._stays(h[i:k + 1])
             if not stays:
                 on[i:k + 1] = False
             i = k + 1
@@ -507,6 +512,25 @@ class Junction:
             self._clean.clear()
         self._clean[track.id] = (key, parts)
         return parts
+
+    def _stays(self, run) -> bool:
+        """Lag het kader ergens in dit stuk minstens JUMP_S stil? Het eind van zo'n stuk schuift al mee met het
+        voertuig waar het kader op overspringt, dus begin en eind vergelijken is niet genoeg."""
+        need = self.JUMP_S * self.fps
+        if run[-1][0] - run[0][0] < need:
+            return False
+        frames = np.array([o[0] for o in run])
+        pts = np.array([_centre(o[1]) for o in run])
+        j = 0
+        for i in range(len(run)):
+            while j < len(run) and frames[j] - frames[i] < need:
+                j += 1
+            if j >= len(run):
+                break
+            reach = 0.3 * _size(run[i][1])
+            if float(np.max(np.hypot(*(pts[i:j + 1] - pts[i]).T))) < reach:
+                return True
+        return False
 
     def _split(self, history):
         """Knipt een spoor waar het kader na een tijd zonder waarneming ver weg weer opduikt. De volger heeft het
@@ -619,12 +643,19 @@ class Junction:
                 a, b = kept[-1][-1], g[0]
                 if a[1] == b[1] and not self.inward(a[1], a[2]):
                     if self.inward(b[1], b[2]) and b[0] - a[0] <= self.HOP_S * self.fps:
+                        if self.HOP_KEEPS_REST and any(c[1] != b[1] and not self.inward(c[1], c[2]) for c in g[1:]):
+                            # Het kader sprong op een voertuig dat net over deze arm binnenkwam en volgde dat tot
+                            # het over een andere arm wegreed: dat is een eigen, volledige rit.
+                            kept.append(g)
+                            continue
                         break
                     if len(g) == 1 and not self.inward(b[1], b[2]):
                         continue        # bleef op de lijn hangen en kruiste hem nog eens naar buiten: zelfde vertrek
-                    if len(g) == 1 and self.inward(b[1], b[2]):
+                    if len(g) == 1 and self.inward(b[1], b[2]) and not self._round_trip(ride.history[b[4]:]):
                         # Na het vertrek bleef het kader in de straat hangen (geparkeerde auto) en schoof later
                         # over dezelfde lijn terug, zonder daarna een andere arm te bereiken: geen nieuw voertuig.
+                        # Reed het daarna tot voorbij het midden van het kruispunt, dan is het kader in de straat
+                        # op een binnenkomend voertuig overgesprongen: dat is wel een nieuwe binnenkomst.
                         continue
                 kept.append(g)
             # Keren: over een arm het kruispunt op en seconden later over dezelfde arm er weer af, nadat het spoor
@@ -689,6 +720,8 @@ class Junction:
                 arm_in = self.inward(c[1], c[2])
                 out.append(Movement(ride, c[1] if arm_in else UNKNOWN, UNKNOWN if arm_in else c[1], c, c, [], part))
                 continue
+            if self._twin(part, c):
+                continue            # tweede kader op een voertuig waarvan al een halve rit over deze lijn loopt
             if self.inward(c[1], c[2]):
                 self._open.append((ride, c, part))
             else:
@@ -703,7 +736,13 @@ class Junction:
                 if gap <= 0:
                     # Het nieuwe kader begon al voordat het oude ophield (voertuig kwam achter een middeneiland
                     # of paal vandaan): alleen hetzelfde voertuig als beide vlak bij elkaar liggen.
-                    if gap >= -self.OVERLAP_S * self.fps and ca[1] != cb[1] and self._close(pa, pb):
+                    near = gap >= -self.OVERLAP_S * self.fps
+                    if not near and self.STILL_TAIL and self._stopped(pa):
+                        # Het oude kader bleef stilliggen (op het middeneiland, een bord) terwijl het voertuig al
+                        # doorreed: dan telt het moment waarop het stilviel, niet het eind van het spoor.
+                        near = pb[0][0] >= self._still_since(pa) - self.OVERLAP_S * self.fps
+                    if near and ca[1] != cb[1] and (self._close(pa, pb) if not self.OVERLAP_FITS
+                                                    else self._fits(pa, pb, ca[1], cb[1])):
                         pick = k
                         break
                     continue
@@ -826,6 +865,45 @@ class Junction:
             if near >= 2 and near_in >= 0.7 * near and together:
                 return True
         return False
+
+    HOP_KEEPS_REST = True   # na een sprong over dezelfde arm telt wat het spoor later nog volgt wel mee
+    OVERLAP_FITS = True   # overlappende halve ritten koppelen als het vertrek verder op de route ligt
+    TWIN_S = 1.0          # binnen deze tijd over dezelfde lijn, kaders op elkaar: twee kaders op één voertuig
+
+    def _twin(self, part, c) -> bool:
+        """Kruiste vlak hiervoor of hierna al een andere halve rit dezelfde lijn in dezelfde richting, met het
+        kader op dezelfde plek? Dan gaf het model één voertuig twee kaders (of het spoor brak op de lijn)."""
+        here = min(part, key=lambda o: abs(o[0] - c[0]))
+        self._halves = [h for h in self._halves if h[0] >= c[0] - 20 * self.fps]
+        twin = False
+        for frame, arm, direction, box, other in self._halves:
+            if other is part:
+                return False        # dezelfde halve rit, eerder uitgesteld
+            if arm != c[1] or direction != c[2] or abs(frame - c[0]) > self.TWIN_S * self.fps:
+                continue
+            if abs(frame - c[0]) <= self.HEADWAY_S * self.fps and float(np.hypot(*(
+                    np.array(_anchor(here[1])) - np.array(_anchor(box))))) <= 0.5 * max(_size(here[1]), _size(box)):
+                twin = True
+            elif same_vehicle(other, part) or same_vehicle(part, other):
+                twin = True
+            if twin:
+                break
+        if not twin:
+            self._halves.append((c[0], c[1], c[2], here[1], part))
+        return twin
+
+    STILL_TAIL = True     # een stilliggend staartje van een binnenkomst telt niet mee voor de overlap
+
+    @staticmethod
+    def _still_since(part) -> int:
+        """Het beeld vanaf waar het kader tot het eind van het spoor op dezelfde plek bleef."""
+        end, reach = _centre(part[-1][1]), 0.3 * _size(part[-1][1])
+        since = part[-1][0]
+        for o in reversed(part):
+            if float(np.hypot(*(_centre(o[1]) - end))) > reach:
+                break
+            since = o[0]
+        return since
 
     def _stopped(self, part) -> bool:
         """Stond het voertuig (bijna) stil in de laatste seconde van dit spoor?"""

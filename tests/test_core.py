@@ -665,6 +665,96 @@ def test_static_box_is_learned_and_cut_out_of_a_track():
     assert [len(p) for p in parts] == [30, 30]
 
 
+def test_track_born_on_static_box_loses_that_start():
+    """Een spoor dat op het vaste kader begon en daarna met een auto meeging: het eind van het stuk op het eiland
+    schuift al mee, maar het begin hoort niet bij die auto."""
+    from types import SimpleNamespace
+    from verkeerstelling.kruispunt import Clutter, Junction
+    island = [400.0, 200.0, 600.0, 280.0]
+    j = Junction([CountLine("W", (50, 100), (50, 500)), CountLine("O", (900, 100), (900, 500))])
+    j.clutter = Clutter()
+    j.clutter._static, j.fps = np.array([island]), 25.0
+    hist = [(f, list(island), 0.15, 2) for f in range(60)]
+    hist += [(60 + k, [400.0 - 12 * k, 200.0, 600.0 - 12 * k, 280.0], 0.5, 2) for k in range(1, 6)]   # schuift mee
+    hist += [(66 + k, [330.0 - 10 * k, 205.0, 470.0 - 10 * k, 275.0], 0.8, 2) for k in range(25)]
+    parts = j._off_clutter(SimpleNamespace(id=1, history=hist))
+    assert len(parts) == 1 and parts[0][0][0] > 60
+
+    # Midden in een spoor, met hoge score: een rijdende auto die langs een geparkeerde auto schuift blijft heel.
+    hist = [(f, [100.0 + 6 * f, 200.0, 300.0 + 6 * f, 280.0], 0.8, 2) for f in range(100)]
+    assert len(j._off_clutter(SimpleNamespace(id=2, history=hist))) == 1
+
+
+def test_reentry_after_hanging_in_the_street_counts_when_it_drives_on():
+    """Een kader dat na een vertrek in de straat bleef hangen en later met een binnenkomende auto tot voorbij het
+    midden van het kruispunt meerijdt: die binnenkomst is een nieuw voertuig."""
+    from verkeerstelling.kruispunt import Junction, Ride
+    lines = [CountLine("W", (100, 100), (100, 500)), CountLine("O", (900, 100), (900, 500)),
+             CountLine("Z", (300, 700), (700, 700))]
+    j = Junction(lines)
+    j.fps = 25.0
+    box = lambda x, y: [x - 40.0, y - 30.0, x + 40.0, y + 30.0]
+    hist = [(f, box(400.0 - 10 * f, 300.0), 0.8, 2) for f in range(40)]                    # rijdt over W weg
+    hist += [(f, box(0.0, 300.0), 0.15, 2) for f in range(40, 200)]                        # blijft in de straat hangen
+    stay = [(200 + k, box(0.0 + 10 * k, 300.0), 0.8, 2) for k in range(15)]                # schuift alleen terug
+    on = [(200 + k, box(0.0 + 10 * k, 300.0), 0.8, 2) for k in range(70)]                  # rijdt door tot voorbij het midden
+
+    def ride_of(h):
+        return Ride(ids=[1], history=h)
+
+    assert sum(m.origin == "W" for m in j.movements([ride_of(hist + stay)], now=1000)) == 0
+    j = Junction(lines); j.fps = 25.0
+    assert sum(m.origin == "W" for m in j.movements([ride_of(hist + on)], now=1000)) == 1
+
+
+def test_second_box_on_same_vehicle_at_arm_line_is_a_twin():
+    """Twee kaders op één voertuig (fietser als persoon én als fiets, auto met een tweede kader) gaan vlak na elkaar
+    op dezelfde plek over dezelfde armlijn: de tweede halve rit telt niet. Een volgauto een eind erachter wel."""
+    from verkeerstelling.kruispunt import Junction
+    lines = [CountLine("W", (100, 100), (100, 500)), CountLine("O", (900, 100), (900, 500)),
+             CountLine("Z", (300, 700), (700, 700))]
+    j = Junction(lines)
+    j.fps = 25.0
+    box = lambda x, y, s=1.0: [x - 40.0 * s, y - 30.0 * s, x + 40.0 * s, y + 30.0 * s]
+    first = [(f, box(400.0 - 10 * (f - 100), 300.0), 0.8, 2) for f in range(100, 140)]
+    second = [(f + 3, box(405.0 - 10 * (f - 100), 305.0, 0.8), 0.5, 2) for f in range(100, 140)]
+    follower = [(f + 20, box(400.0 - 10 * (f - 100), 300.0), 0.8, 2) for f in range(100, 140)]
+    assert not j._twin(first, (130, "W", 1))
+    assert not j._twin(first, (130, "W", 1))            # dezelfde halve rit opnieuw aangeboden is geen tweeling
+    assert j._twin(second, (133, "W", 1))
+    assert not j._twin(follower, (150, "W", 1))
+    assert not j._twin(second, (133, "O", 1))           # andere arm
+
+
+def test_still_tail_of_a_track_starts_where_the_box_stopped_moving():
+    """Een spoor dat op het middeneiland blijft liggen terwijl de auto doorreed: het staartje begint waar het kader
+    stilviel, niet aan het eind van het spoor."""
+    from verkeerstelling.kruispunt import Junction
+    box = lambda x, y: [x - 40.0, y - 30.0, x + 40.0, y + 30.0]
+    part = [(f, box(100.0 + 10 * f, 300.0), 0.8, 2) for f in range(30)]
+    part += [(f, box(400.0, 300.0), 0.2, 2) for f in range(30, 130)]
+    assert 28 <= Junction._still_since(part) <= 30
+    assert Junction._still_since(part[:30]) >= 27
+
+
+def test_box_hopping_onto_an_entering_car_keeps_that_cars_full_ride():
+    """Een auto rijdt over O weg; het kader springt op een auto die vlak daarna over O binnenkomt en volgt die tot
+    hij over Z wegrijdt. Dat tweede voertuig is een eigen, volledige rit en mag niet verdwijnen."""
+    from verkeerstelling.kruispunt import Junction, Ride
+    lines = [CountLine("W", (100, 100), (100, 500)), CountLine("O", (900, 100), (900, 500)),
+             CountLine("Z", (300, 700), (700, 700))]
+    j = Junction(lines)
+    j.fps = 25.0
+    box = lambda x, y: [x - 40.0, y - 30.0, x + 40.0, y + 30.0]
+    hist = [(f, box(60.0 + 15 * f, 300.0), 0.8, 2) for f in range(60)]                     # W op, O af
+    n = len(hist)
+    hist += [(n + k, box(945.0 - 15 * k, 300.0), 0.8, 2) for k in range(30)]               # springt: over O terug
+    x = hist[-1][1][0] + 40.0
+    hist += [(n + 30 + k, box(x, 300.0 + 15 * k), 0.8, 2) for k in range(32)]              # en over Z weg
+    moves = {(m.origin, m.destination) for m in j.movements([Ride(ids=[1], history=hist)], now=1000)}
+    assert moves == {("W", "O"), ("O", "Z")}
+
+
 def test_voorbereiding_meldt_voortgang_en_is_af_te_breken(tmp_path):
     """De voorbereiding per video (klok lezen, proef met twee modellen) kan op een netwerkmap minuten duren:
     ze meldt voortgang, en stoppen in die fase laat het project zoals het was."""
