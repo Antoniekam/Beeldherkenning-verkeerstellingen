@@ -636,3 +636,33 @@ def test_reentry_after_hanging_in_the_street_counts_when_it_drives_on():
     assert sum(m.origin == "W" for m in j.movements([ride_of(hist + stay)], now=1000)) == 0
     j = Junction(lines); j.fps = 25.0
     assert sum(m.origin == "W" for m in j.movements([ride_of(hist + on)], now=1000)) == 1
+
+
+def test_second_box_on_same_vehicle_at_arm_line_is_a_twin():
+    """Twee kaders op één voertuig (fietser als persoon én als fiets, auto met een tweede kader) gaan vlak na elkaar
+    op dezelfde plek over dezelfde armlijn: de tweede halve rit telt niet. Een volgauto een eind erachter wel."""
+    from verkeerstelling.kruispunt import Junction
+    lines = [CountLine("W", (100, 100), (100, 500)), CountLine("O", (900, 100), (900, 500)),
+             CountLine("Z", (300, 700), (700, 700))]
+    j = Junction(lines)
+    j.fps = 25.0
+    box = lambda x, y, s=1.0: [x - 40.0 * s, y - 30.0 * s, x + 40.0 * s, y + 30.0 * s]
+    first = [(f, box(400.0 - 10 * (f - 100), 300.0), 0.8, 2) for f in range(100, 140)]
+    second = [(f + 3, box(405.0 - 10 * (f - 100), 305.0, 0.8), 0.5, 2) for f in range(100, 140)]
+    follower = [(f + 20, box(400.0 - 10 * (f - 100), 300.0), 0.8, 2) for f in range(100, 140)]
+    assert not j._twin(first, (130, "W", 1))
+    assert not j._twin(first, (130, "W", 1))            # dezelfde halve rit opnieuw aangeboden is geen tweeling
+    assert j._twin(second, (133, "W", 1))
+    assert not j._twin(follower, (150, "W", 1))
+    assert not j._twin(second, (133, "O", 1))           # andere arm
+
+
+def test_still_tail_of_a_track_starts_where_the_box_stopped_moving():
+    """Een spoor dat op het middeneiland blijft liggen terwijl de auto doorreed: het staartje begint waar het kader
+    stilviel, niet aan het eind van het spoor."""
+    from verkeerstelling.kruispunt import Junction
+    box = lambda x, y: [x - 40.0, y - 30.0, x + 40.0, y + 30.0]
+    part = [(f, box(100.0 + 10 * f, 300.0), 0.8, 2) for f in range(30)]
+    part += [(f, box(400.0, 300.0), 0.2, 2) for f in range(30, 130)]
+    assert 28 <= Junction._still_since(part) <= 30
+    assert Junction._still_since(part[:30]) >= 27

@@ -382,6 +382,7 @@ class Junction:
         self.centre = mids.mean(axis=0)
         self._by_name = {l.name: l for l in self.lines}
         self._left: dict[int, tuple] = {}
+        self._halves: list = []            # halve ritten van de laatste seconden (tegen dubbele kaders)
         self._open: list = []              # binnenkomsten die nog op een vertrek wachten
         self._deferred: list = []          # vertrekken die wachten tot er rijlijnen bekend zijn
         self._full: list = []              # de laatste volledig gevolgde bewegingen
@@ -714,6 +715,8 @@ class Junction:
                 arm_in = self.inward(c[1], c[2])
                 out.append(Movement(ride, c[1] if arm_in else UNKNOWN, UNKNOWN if arm_in else c[1], c, c, [], part))
                 continue
+            if self._twin(part, c):
+                continue            # tweede kader op een voertuig waarvan al een halve rit over deze lijn loopt
             if self.inward(c[1], c[2]):
                 self._open.append((ride, c, part))
             else:
@@ -728,7 +731,13 @@ class Junction:
                 if gap <= 0:
                     # Het nieuwe kader begon al voordat het oude ophield (voertuig kwam achter een middeneiland
                     # of paal vandaan): alleen hetzelfde voertuig als beide vlak bij elkaar liggen.
-                    if gap >= -self.OVERLAP_S * self.fps and ca[1] != cb[1] and self._close(pa, pb):
+                    near = gap >= -self.OVERLAP_S * self.fps
+                    if not near and self.STILL_TAIL and self._stopped(pa):
+                        # Het oude kader bleef stilliggen (op het middeneiland, een bord) terwijl het voertuig al
+                        # doorreed: dan telt het moment waarop het stilviel, niet het eind van het spoor.
+                        near = pb[0][0] >= self._still_since(pa) - self.OVERLAP_S * self.fps
+                    if near and ca[1] != cb[1] and (self._close(pa, pb) if not self.OVERLAP_FITS
+                                                    else self._fits(pa, pb, ca[1], cb[1])):
                         pick = k
                         break
                     continue
@@ -851,6 +860,44 @@ class Junction:
             if near >= 2 and near_in >= 0.7 * near and together:
                 return True
         return False
+
+    OVERLAP_FITS = True   # overlappende halve ritten koppelen als het vertrek verder op de route ligt
+    TWIN_S = 1.0          # binnen deze tijd over dezelfde lijn, kaders op elkaar: twee kaders op één voertuig
+
+    def _twin(self, part, c) -> bool:
+        """Kruiste vlak hiervoor of hierna al een andere halve rit dezelfde lijn in dezelfde richting, met het
+        kader op dezelfde plek? Dan gaf het model één voertuig twee kaders (of het spoor brak op de lijn)."""
+        here = min(part, key=lambda o: abs(o[0] - c[0]))
+        self._halves = [h for h in self._halves if h[0] >= c[0] - 20 * self.fps]
+        twin = False
+        for frame, arm, direction, box, other in self._halves:
+            if other is part:
+                return False        # dezelfde halve rit, eerder uitgesteld
+            if arm != c[1] or direction != c[2] or abs(frame - c[0]) > self.TWIN_S * self.fps:
+                continue
+            if abs(frame - c[0]) <= self.HEADWAY_S * self.fps and float(np.hypot(*(
+                    np.array(_anchor(here[1])) - np.array(_anchor(box))))) <= 0.5 * max(_size(here[1]), _size(box)):
+                twin = True
+            elif same_vehicle(other, part) or same_vehicle(part, other):
+                twin = True
+            if twin:
+                break
+        if not twin:
+            self._halves.append((c[0], c[1], c[2], here[1], part))
+        return twin
+
+    STILL_TAIL = True     # een stilliggend staartje van een binnenkomst telt niet mee voor de overlap
+
+    @staticmethod
+    def _still_since(part) -> int:
+        """Het beeld vanaf waar het kader tot het eind van het spoor op dezelfde plek bleef."""
+        end, reach = _centre(part[-1][1]), 0.3 * _size(part[-1][1])
+        since = part[-1][0]
+        for o in reversed(part):
+            if float(np.hypot(*(_centre(o[1]) - end))) > reach:
+                break
+            since = o[0]
+        return since
 
     def _stopped(self, part) -> bool:
         """Stond het voertuig (bijna) stil in de laatste seconde van dit spoor?"""
