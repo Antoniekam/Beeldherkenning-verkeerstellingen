@@ -1977,7 +1977,7 @@ class MainWindow(QMainWindow):
         if not klaar:
             self.table.setFocus()
             return
-        n = sum(1 for e in self.project.events if e.doubt and e.status != "auto")
+        n = sum(1 for e in self.project.events if e.doubt and e.status not in ("auto", BESIDE))
         self.klaar_terug.setVisible(bool(self.visible_events))
         self.klaar_sub.setText(f"{n} {'twijfelgeval' if n == 1 else 'twijfelgevallen'} nagekeken. Je kunt nu exporteren."
                                if n else "Er waren geen twijfelgevallen. Je kunt nu exporteren.")
@@ -2162,7 +2162,7 @@ class MainWindow(QMainWindow):
         self.review_status.setText(f"{valid} geteld" + (f" in de eerste {self.project.proef_s / 60:.0f} minuten (proef)"
                                                         if self.project.proef_s else ""))
         buiten = sum(1 for e in ev if e.buiten)
-        twijfel = sum(1 for e in ev if e.doubt and not e.buiten)
+        twijfel = sum(1 for e in ev if e.doubt and not e.buiten and e.status != BESIDE)
         self.voortgang.setVisible(twijfel > 0)
         self.voortgang.setRange(0, max(1, twijfel))
         self.voortgang.setValue(twijfel - todo)
