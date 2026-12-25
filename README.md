@@ -18,18 +18,35 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    heet "terug". Versleep een uiteinde om de lijn bij te stellen. Bij een kruispunt teken je een lijn op elke arm en
    zet je "Kruispunt of rotonde" aan: een stroom is dan "lijn A → lijn B". Controleer het begintijdstip van de opname
    (wordt uit de bestandsnaam gehaald als dat kan).
-   Video's van dezelfde camera (zelfde nummer vooraan in de bestandsnaam) nemen de tellijnen vanzelf over; met
-   "Tellijnen overnemen van…" kan dat ook handmatig.
+   Video's van dezelfde camera nemen de tellijnen vanzelf over: het programma leest het cameranummer uit de
+   bestandsnaam of uit de klok in beeld. Voeg je er een paar tegelijk toe zonder herkenbaar nummer, dan vraagt het
+   één keer of ze vanaf hetzelfde punt zijn opgenomen. Per video vul je ook **Locatie** en **Camera** in (wordt
+   voorgesteld); die komen in de export. Bij elke instelling staat uitleg als je er met de muis op blijft staan.
 3. **Verwerken.** Klik op "Verwerk video", of links op "Verwerk alle" als er meer klaarstaan. Het programma
-   kijkt eerst in een paar beelden of er verkeer langs de lijn heen rijdt en waarschuwt dan.
-4. **Controleren.** De lijst toont eerst alleen de twijfelgevallen. Bij elke telling speelt het stukje video in
-   een lus. Toets de letter of het cijfer op de knop voor de categorie, Enter als het klopt, Delete als het geen voertuig of een
-   dubbeltelling is. De lijst springt vanzelf naar de volgende.
+   kijkt eerst in een paar beelden of er verkeer langs de lijn heen rijdt en waarschuwt dan. Met
+   "Proef: eerste 5 minuten" verwerk je eerst een kort stuk; onder Exporteren maak je daar een **controlevideo**
+   van (kaders, soort en een oplopende teller in beeld) om met de hand mee te tellen en te zien of er niets gemist
+   wordt. Tijdens het verwerken kun je al verwerkte video's nakijken.
+4. **Controleren.** De lijst toont de twijfelgevallen.
+   - *Eerste ronde, galerij.* Twijfel over de soort komt eerst als foto's naast elkaar, per soort ("Is dit allemaal:
+     Personenauto?"). Eén klik = klopt, nog een klik of rechtsklik = klopt niet. Je kunt pas verder als elke foto is
+     aangeklikt; met de schakelaar "Elke foto aanklikken" zet je dat uit (dan geldt wat je niet aanklikt als goed).
+     Wat niet klopt komt daarna één voor één terug.
+   - *Eén voor één.* Het fragment speelt versneld af en staat even stil op het moment van tellen (F wisselt naar
+     alleen de foto). In beeld staan de tellijn, een geel kader om het voertuig, een pijl met de rijrichting en de
+     naam van de stroom. Pijl omlaag = klopt en door naar de volgende, pijl omhoog = terug. De cijfers 1 tot 9
+     kiezen de meest voorkomende soorten (grote tegels), letters de rest. R draait de rijrichting om, X of Delete
+     is "geen voertuig of dubbel", Z gaat terug.
+   - *Dubbel?* Is vlak ervoor of erna op dezelfde lijn al een voertuig geteld, dan staat dat met een blauw kader
+     in beeld en er staat een waarschuwing bij. Zie je hetzelfde voertuig twee keer, druk dan op X.
+   - Wat je hebt nagekeken krijgt een groen vinkje en een groene rij; de balk bovenaan loopt mee en aan het eind
+     staat groot dat alles is gecontroleerd.
 5. **Exporteren.** Naar Excel (Samenvatting, Per interval, en elke telling met link naar de snapshot) of CSV.
    Het tabblad **Ruwe data** en de CSV bevatten één rij per passage met alles wat het programma ervan weet:
    tijdstip, datum, weekdag, uur, interval, tellijn, richting, herkomst en bestemming (kruispunt), klasse met
    RDW-categorie, NDW-lengteklasse en driedeling, snelheid en marge, twijfel en reden, dag of nacht, of het
-   voertuig door het model of alleen aan zijn lampen is gezien, het model, video, beeldnummer en track-id.
+   voertuig door het model of alleen aan zijn lampen is gezien, het model, video, beeldnummer en track-id, en
+   achteraan locatie, camera en de stroom zoals het programma die zelf bepaalde (voordat je de richting omdraaide).
    Het tabblad is een Excel-tabel (RuweData): kies Invoegen > Draaitabel en je kunt meteen draaien. Verwijderde
    tellingen staan erin met `telt_mee` = nee; filter daarop. "Ruwe data alle video's" zet de passages van alle
    verwerkte video's in de lijst onder elkaar in één bestand (Excel of CSV).
