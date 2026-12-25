@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QTableWidget
+from PySide6.QtWidgets import QStyle, QStyledItemDelegate, QTableWidget
 
 from . import stijl
 from .onderdelen import BeeldVlak
@@ -25,11 +25,25 @@ def to_pixmap(frame: np.ndarray) -> QPixmap:
     return QPixmap.fromImage(QImage(frame.data, w, h, 3 * w, QImage.Format_BGR888).copy())
 
 
+class _Rij(QStyledItemDelegate):
+    """Tekent de achtergrondkleur van een rij (groen = nagekeken); de opmaak van de tabel laat die anders weg."""
+
+    def paint(self, p, optie, index):
+        kleur = index.data(Qt.BackgroundRole)
+        if kleur is not None and not optie.state & QStyle.State_Selected:
+            p.fillRect(optie.rect, kleur)
+        super().paint(p, optie, index)
+
+
 class ControleTabel(QTableWidget):
     """Tabel waarin pijl omlaag of rechts 'volgende' betekent en pijl omhoog of links 'vorige'. Het hoofdvenster
     beslist wat daarbij hoort (in de lijst 'Te controleren' keurt verdergaan de telling goed)."""
     volgende = Signal()
     vorige = Signal()
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.setItemDelegate(_Rij(self))
 
     def keyPressEvent(self, e):
         if e.key() in (Qt.Key_Down, Qt.Key_Right) and not e.modifiers() & ~Qt.KeypadModifier:
@@ -52,7 +66,11 @@ class ClipPlayer(BeeldVlak):
         self.setMinimumSize(320, 170)
         self.cap = None
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
+        self.timer.timeout.connect(self._klok)
+        # De beelden van het fragment (JPEG), voor het herhalen. Terugspringen in de video kost elke ronde tijd, op
+        # een netwerk- of cloudmap zelfs zoveel dat het hele programma even stilstaat.
+        self.clip: list = []
+        self.clip_vol = False
         self.range = (0, 0)
         self.pos = 0
         self.box = None
@@ -107,9 +125,14 @@ class ClipPlayer(BeeldVlak):
         self.status = "" if ev.status == "auto" else "weg" if ev.status == "verwijderd" else "goed"
         self.update()
 
+    def _klok(self):
+        if self.isVisible():               # een ander tabblad staat voor: niets afspelen
+            self._tick()
+
     def _opnieuw(self):
         if not self.cap or self.range == (0, 0):
             return
+        self.clip, self.clip_vol = [], False
         self.eerst = True
         self._seek(self.cross)
         self.wacht = 0
@@ -122,10 +145,8 @@ class ClipPlayer(BeeldVlak):
     def resizeEvent(self, e):
         """Bij een andere maat het stilstaande beeld opnieuw uitsnijden; het hoort het vak precies te vullen."""
         super().resizeEvent(e)
-        if self.cap and (self.foto or (self.eerst and self.timer.isActive())):
-            self._seek(self.cross)
-            self.wacht = 0
-            self._tick()
+        if self.cap and self.range != (0, 0) and (self.foto or self.timer.isActive()):
+            self._opnieuw()                # de uitsnede hangt af van de maat van het vak
 
     def _seek(self, naar: int | None = None):
         self.pos = self.range[0] if naar is None else naar
@@ -135,10 +156,20 @@ class ClipPlayer(BeeldVlak):
         if self.wacht:
             self.wacht -= 1
             return
+        if self.clip_vol:
+            self.pos = (self.pos + 1) % len(self.clip)
+            jpg, op_de_lijn = self.clip[self.pos]
+            if op_de_lijn:
+                self.wacht = int(self.STIL * 1000 / self.TIK_MS)
+            self.toon(to_pixmap(cv2.imdecode(jpg, cv2.IMREAD_COLOR)))
+            return
         if self.eerst and self.pos > self.cross:
             self.eerst = False
             self._seek()
         if self.pos >= self.range[1]:
+            if self.clip:
+                self.clip_vol, self.pos = True, -1
+                return
             self._seek()
         # Versneld: tussen twee getoonde beelden worden er een paar overgeslagen, maar nooit het moment van tellen.
         stap = max(1, round(self.SNEL * self.fps * self.TIK_MS / 1000))
@@ -149,14 +180,25 @@ class ClipPlayer(BeeldVlak):
             stap -= 1
         ok, frame = self.cap.read()
         if not ok:
-            self._seek()
+            if self.clip:
+                self.clip_vol, self.pos = True, -1
+            else:
+                self.timer.stop()          # de video is niet te lezen: niet blijven proberen
+                self.kop = ""
+                self.setPixmap(QPixmap())
+                self.setText("De video is niet te lezen")
             return
         op_de_lijn = self.pos == self.cross
         self.pos += 1
         self._teken(frame, op_de_lijn)
         if op_de_lijn:
             self.wacht = int(self.STIL * 1000 / self.TIK_MS)
-        self.toon(to_pixmap(np.ascontiguousarray(self._uitsnede(frame))))
+        beeld = np.ascontiguousarray(self._uitsnede(frame))
+        if not self.eerst and len(self.clip) < 400:
+            ok, jpg = cv2.imencode(".jpg", beeld, [cv2.IMWRITE_JPEG_QUALITY, 90])
+            if ok:
+                self.clip.append((jpg, op_de_lijn))
+        self.toon(to_pixmap(beeld))
 
     def _teken(self, frame, op_de_lijn: bool):
         """Tellijnen altijd; kader en pijl in de rijrichting op het moment van tellen."""

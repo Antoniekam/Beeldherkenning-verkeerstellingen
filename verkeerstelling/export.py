@@ -47,12 +47,10 @@ def _verberg_lege(ws, eerste: int, geteld: set) -> int:
     return len(leeg)
 
 
-def _koppeling(bestand: Path, excel: Path) -> str:
-    """Verwijzing vanuit het Excel-bestand, zodat de foto's ook openen als het niet in de map van de telling staat."""
-    try:
-        return quote(Path(os.path.relpath(bestand, excel.parent)).as_posix())
-    except ValueError:                      # andere schijf (Windows)
-        return bestand.resolve().as_uri()
+def _link(project: Project, rel: str) -> str:
+    """Koppeling naar een foto van de telling, als volledig pad. Een pad ten opzichte van het Excel-bestand
+    werkt alleen zolang dat bestand in de map van de telling staat; elders opent een klik dan niets."""
+    return (project.folder / rel).absolute().as_uri()
 
 
 def _interval_label(project: Project, time_s: float) -> str:
@@ -150,7 +148,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
             wt.cell(row=r, column=c, value=v)
         if e.snapshot:
             cell = wt.cell(row=r, column=11)
-            cell.hyperlink = _koppeling(project.folder / e.snapshot, path)
+            cell.hyperlink = _link(project, e.snapshot)
             cell.font = _letter(color="0563C1", underline="single")
         fill = GONE if not e.counted else DOUBT if e.open_twijfel else None
         if fill:
@@ -160,7 +158,8 @@ def export_excel(project: Project, path: str | Path) -> Path:
     wt.freeze_panes = "A2"
     wt.auto_filter.ref = f"A1:M{max(1, len(events) + 1)}"
 
-    _raw_sheet(wb, raw_rows(project))
+    raw = raw_rows(project)
+    _raw_sheet(wb, raw, projects=[project] * len(raw))
     _bundles(wb, valid)
     _classes(wb)
     wb.save(path)
@@ -393,8 +392,9 @@ def raw_rows(project: Project) -> list[list]:
     return rows
 
 
-def _raw_sheet(wb, rows: list[list], title: str = "Ruwe data"):
-    """Tabblad met de ruwe data als Excel-tabel, zodat Invoegen > Draaitabel hem direct als bron pakt."""
+def _raw_sheet(wb, rows: list[list], title: str = "Ruwe data", projects: list | None = None):
+    """Tabblad met de ruwe data als Excel-tabel, zodat Invoegen > Draaitabel hem direct als bron pakt.
+    `projects` (één per rij) maakt van de kolommen snapshot en uitsnede klikbare koppelingen."""
     from openpyxl.worksheet.table import Table, TableStyleInfo
     ws = wb.create_sheet(title)
     ws.append(RAW_COLUMNS)
@@ -403,6 +403,11 @@ def _raw_sheet(wb, rows: list[list], title: str = "Ruwe data"):
         ws.append(row)
         ws.cell(row=r, column=when).number_format = "dd-mm-yyyy hh:mm:ss"
         ws.cell(row=r, column=day).number_format = "dd-mm-yyyy"
+        for name in ("snapshot", "uitsnede") if projects else ():
+            cell = ws.cell(row=r, column=RAW_COLUMNS.index(name) + 1)
+            if cell.value:
+                cell.hyperlink = _link(projects[r - 2], cell.value)
+                cell.font = _letter(color="0563C1", underline="single")
     for i, name in enumerate(RAW_COLUMNS, 1):
         ws.column_dimensions[get_column_letter(i)].width = RAW_WIDTHS.get(name, max(9, len(name) + 3))
     ws.freeze_panes = "B2"
@@ -444,11 +449,12 @@ def export_raw_all(projects: list[Project], path: str | Path) -> Path:
     Met de extensie .xlsx een Excel-bestand met het tabblad "Ruwe data", anders CSV. De nummering loopt per
     video; `video` + `nr` samen zijn uniek."""
     path = Path(path)
-    rows = [r for p in projects if p.processed for r in raw_rows(p)]
+    per = [(p, raw_rows(p)) for p in projects if p.processed]
+    rows = [r for _, rr in per for r in rr]
     if path.suffix.lower() != ".xlsx":
         return _write_csv(path, rows)
     wb = Workbook()
     wb.remove(wb.active)
-    _raw_sheet(wb, rows)
+    _raw_sheet(wb, rows, projects=[p for p, rr in per for _ in rr])
     wb.save(path)
     return path
