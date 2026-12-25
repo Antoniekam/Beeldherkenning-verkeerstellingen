@@ -170,3 +170,16 @@ def test_locatie_en_camera_in_de_ruwe_data(tmp_path):
     assert (rij["locatie"], rij["camera"]) == ("Dorpsstraat", "130")
     assert rij["stroom"] == "Lijn A (terug)" and rij["richting"] == "terug" and rij["stroom_automatisch"] == "Lijn A (heen)"
     assert Project.for_video(p.video).camera == "" and (p.save() or Project.for_video(p.video).camera == "130")
+
+
+def test_twijfelgeval_toont_tellingen_vlakbij(venster):
+    """Is het voertuig van een twijfelgeval al geteld? De tellingen vlak ervoor en erna staan in beeld en in de tekst."""
+    win, p = venster
+    p.events[0].time_s, p.events[1].time_s, p.events[1].doubt = 1.0, 2.0, False
+    win.fill_table()
+    win.table.selectRow(0)
+    assert [b.id for b, _ in win._buren(p.events[0])] == [2]
+    assert win._buren(p.events[0])[0][1] == "al geteld, 1 s later"
+    assert "al 1 voertuig geteld" in win.ev_info.text() and len(win.player.buren) == 1
+    p.events[1].status = "verwijderd"                           # een weggehaalde telling is geen buur meer
+    assert win._buren(p.events[0]) == []

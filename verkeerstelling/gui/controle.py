@@ -84,6 +84,7 @@ class ClipPlayer(BeeldVlak):
         self.richting = 0                  # +1 heen, -1 terug, 0 onbekend
         self.kop = ""                      # stroom, in gewone woorden
         self.status = ""                   # "", "goed" of "weg": vinkje of kruis in beeld
+        self.buren: list = []              # (beeldnummer, kader, tekst) van andere tellingen vlak ervoor of erna
 
     def open(self, video: str):
         self.close_video()
@@ -104,7 +105,10 @@ class ClipPlayer(BeeldVlak):
             self.foto = aan
             self._opnieuw()
 
-    def show_event(self, ev, fps: float):
+    def show_event(self, ev, fps: float, buren=()):
+        """`buren`: andere tellingen rond hetzelfde moment (telling, tekst). Hun kaders komen blauw in beeld, zodat
+        te zien is of dit voertuig al een keer geteld is."""
+        self.buren = [(b.frame, [int(v) for v in b.box], tekst) for b, tekst in buren if len(b.box) == 4]
         if not self.cap:
             return
         a = max(0, min(ev.frame_start, ev.frame) - int(0.3 * fps), ev.frame - int(2.5 * fps))
@@ -210,6 +214,14 @@ class ClipPlayer(BeeldVlak):
             eigen = self.lijn is None or l is self.lijn
             cv2.line(frame, p1, p2, (0, 0, 0), dik + 2, cv2.LINE_AA)
             cv2.line(frame, p1, p2, _bgr(kleur) if eigen else (190, 190, 190), dik, cv2.LINE_AA)
+        # Andere tellingen: in de film op hun eigen moment, op het stilstaande beeld allemaal tegelijk.
+        for beeld, (bx1, by1, bx2, by2), tekst in self.buren:
+            if op_de_lijn or abs(self.pos - 1 - beeld) <= max(2, int(0.25 * self.fps)):
+                cv2.rectangle(frame, (bx1, by1), (bx2, by2), (255, 160, 40), dik, cv2.LINE_AA)
+                schaal = max(0.5, w / 1600)
+                (tw, th), _ = cv2.getTextSize(tekst, cv2.FONT_HERSHEY_SIMPLEX, schaal, 1)
+                cv2.rectangle(frame, (bx1, by2 + 2), (bx1 + tw + 8, by2 + th + 12), (255, 160, 40), -1)
+                cv2.putText(frame, tekst, (bx1 + 4, by2 + th + 6), cv2.FONT_HERSHEY_SIMPLEX, schaal, (0, 0, 0), 1, cv2.LINE_AA)
         if not (self.box and op_de_lijn):
             return
         x1, y1, x2, y2 = (int(v) for v in self.box)

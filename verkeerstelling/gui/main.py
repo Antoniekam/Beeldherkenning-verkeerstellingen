@@ -112,7 +112,9 @@ UITLEG = {
                 "pijl in de rijrichting.<br><br><b>Klopt het?</b> Druk op pijl omlaag. De telling krijgt een groen "
                 "vinkje en de volgende verschijnt.<br><br><b>Andere soort?</b> Druk op het cijfer of de letter op de "
                 "tegel. 1 tot en met 9 zijn de soorten die het meest voorkomen.<br><br><b>Reed hij de andere kant "
-                "op?</b> Druk op R en daarna op pijl omlaag.<br><br><b>Geen voertuig, of dubbel?</b> Druk op X."
+                "op?</b> Druk op R en daarna op pijl omlaag.<br><br><b>Geen voertuig, of dubbel?</b> Druk op X. Een voertuig dat vlak ervoor of erna op dezelfde "
+                "lijn al geteld is, staat met een blauw kader in beeld. Zie je twee kaders om hetzelfde voertuig, dan "
+                "is deze telling dubbel."
                 "<br><br>Met pijl omhoog ga je terug. Met F wissel je tussen een foto en een versneld filmpje."),
 }
 
@@ -2070,8 +2072,24 @@ class MainWindow(QMainWindow):
         r, e = self.current()
         if e is None:
             return
-        self.player.show_event(e, self.project.fps)
+        self.player.show_event(e, self.project.fps, self._buren(e))
         self._toon_telling(e)
+
+    BUUR_S = 3.0                           # tellingen binnen zoveel seconden op dezelfde lijn kunnen hetzelfde voertuig zijn
+
+    def _buren(self, e) -> list:
+        """Andere tellingen die meetellen, vlak voor of na deze en op dezelfde tellijn: (telling, tekst)."""
+        lijn = e.stream[:-1].rsplit(" (", 1)[0] if e.omkeerbaar else None
+        uit = []
+        for b in self.project.events:
+            if b is e or not b.counted or abs(b.time_s - e.time_s) > self.BUUR_S:
+                continue
+            if lijn is not None and not b.stream.startswith(lijn + " ("):
+                continue
+            verschil = b.time_s - e.time_s
+            wanneer = "tegelijk" if abs(verschil) < 0.5 else f"{abs(verschil):.0f} s {'later' if verschil > 0 else 'eerder'}"
+            uit.append((b, f"al geteld, {wanneer}"))
+        return uit
 
     def _toon_telling(self, e):
         """Tekst en knoppen bij de gekozen telling; het beeld blijft doorlopen."""
@@ -2080,6 +2098,12 @@ class MainWindow(QMainWindow):
         reden = ""
         if e.open_twijfel and e.reasons:
             reden = f"<br><span style='color:{stijl.ORANJE}'>Twijfel: {e.reasons[0]}</span>"
+            buren = self._buren(e)
+            if buren:
+                n = len(buren)
+                reden += (f"<br><b>Let op:</b> vlak hierbij {'is' if n == 1 else 'zijn'} al {n} "
+                          f"{'voertuig' if n == 1 else 'voertuigen'} geteld (blauw kader). Is dit hetzelfde voertuig? "
+                          "Druk dan op X.")
         elif e.status == "verwijderd":
             reden = f"<br><span style='color:{stijl.ROOD}'>✕ Weggehaald, telt niet mee</span>"
         elif e.status != "auto":
