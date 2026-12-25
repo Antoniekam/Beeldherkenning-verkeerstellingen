@@ -47,6 +47,14 @@ jobs:
           $out = Get-Content "$env:LOCALAPPDATA\Verkeerstelling\zelftest.txt" -Raw
           Write-Host $out
           if ($p.ExitCode -ne 0 -or $out -match "FOUT") { exit 1 }
+      - name: Rooktest twee tegelijk (het verwerkproces per video start vanuit het gebouwde programma)
+        run: |
+          python -c "import cv2, numpy as np; w = cv2.VideoWriter('klein.mp4', cv2.VideoWriter_fourcc(*'mp4v'), 25, (640, 360)); [w.write(np.full((360, 640, 3), 60, np.uint8)) for i in range(50)]; w.release()"
+          $p = Start-Process -FilePath "dist\Verkeerstelling\Verkeerstelling.exe" -ArgumentList "--verwerk", "$PWD\klein.mp4" -Wait -PassThru
+          Write-Host "exitcode: $($p.ExitCode)"
+          $out = Get-Content "klein_telling\verwerken.json" -Raw
+          Write-Host $out
+          if ($p.ExitCode -ne 0 -or $out -notmatch '"klaar": true') { exit 1 }
       - name: Installer maken
         run: |
           choco install innosetup --no-progress -y

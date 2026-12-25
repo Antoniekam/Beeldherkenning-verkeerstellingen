@@ -1,7 +1,8 @@
-"""Hoofdvenster: 1. Instellen, 2. Verwerken, 3. Controleren en exporteren."""
+"""Hoofdvenster: 1. Instellen, 2. Verwerken, 3. Controleren (en exporteren), 4. Leren. Het uiterlijk staat in stijl.py."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -9,43 +10,113 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QDateTime, QPointF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtCore import QDateTime, QEventLoop, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
+)
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QDateTimeEdit, QFileDialog, QFormLayout, QGridLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar,
+    QAbstractItemView, QApplication, QComboBox, QDateTimeEdit, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar, QProgressDialog,
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from .. import bibliotheek, export, instelcheck, klok, pipeline, snelheid, training
-from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS
+from .. import bibliotheek, controlevideo, export, instelcheck, klok, pipeline, snelheid, tegelijk, telkeuze, training
+from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS, VEELGEBRUIKT
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
-from ..detector import MODEL_LABELS, Detector, models_dir
-from ..project import Project
+from ..detector import MODEL_LABELS, MODEL_UITLEG, Detector, models_dir
+from ..project import Project, camera_uit_naam, start_from_filename
+from . import stijl
+from .controle import ClipPlayer, ControleTabel, Galerij, to_pixmap
 from .leren import LerenTab
+from .telkeuze import TelkeuzeVenster
+from .onderdelen import (
+    KLEUR_ROL, BeeldVlak, InfoKnop, Schakelaar, Stappenbalk, ToetsKnop, UitklapKop, VideoRegel, keuzelijst, melding, met_info,
+    rij_met_info, tekstlabel, vraag,
+)
 
 
 def nl(x: float, d: int = 1) -> str:
     """Getal met decimale komma, zoals in het Nederlands."""
     return f"{x:.{d}f}".replace(".", ",")
 
-LINE_COLORS = ["#ff4d4d", "#33cc66", "#3399ff", "#ffaa00", "#cc66ff", "#00cccc", "#ff66aa", "#aaaa00"]
-STYLE = """
-QWidget { font-size: 10.5pt; }
-QPushButton { padding: 7px 14px; }
-QPushButton#primary { background: #1f6feb; color: white; font-weight: bold; border-radius: 4px; padding: 10px 18px; }
-QPushButton#primary:disabled { background: #9db7de; }
-QPushButton#danger { color: #b00020; }
-QLabel#hint { color: #555; }
-QLabel#big { font-size: 15pt; font-weight: bold; }
-"""
+
+def resttijd(sec: float) -> str:
+    """Resterende tijd in gewone woorden; op de seconde nauwkeurig is schijnzekerheid."""
+    if sec < 50:
+        return "Nog minder dan een minuut"
+    m = max(1, round(sec / 60))
+    if m < 60:
+        return f"Nog ongeveer {m} {'minuut' if m == 1 else 'minuten'}"
+    return f"Nog ongeveer {m // 60} uur" + (f" en {m % 60} minuten" if m % 60 else "")
 
 
-def to_pixmap(frame: np.ndarray) -> QPixmap:
-    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-    h, w = rgb.shape[:2]
-    return QPixmap.fromImage(QImage(rgb.data, w, h, 3 * w, QImage.Format_RGB888).copy())
+def log_error(exc_info=None) -> None:
+    """Schrijft een onverwachte fout naar fouten.log naast de modellenmap (%LOCALAPPDATA%\\Verkeerstelling), zodat
+    achteraf te zien is wat er misging. Het programma zelf heeft geen venster voor foutmeldingen."""
+    import traceback
+    try:
+        with open(models_dir().parent / "fouten.log", "a", encoding="utf-8") as f:
+            f.write(f"\n--- {datetime.now():%Y-%m-%d %H:%M:%S}\n")
+            f.write("".join(traceback.format_exception(*(exc_info or sys.exc_info()))))
+    except OSError:
+        pass
+
+
+LINE_COLORS = stijl.LIJNKLEUREN
+PROEF_S = 300.0                            # lengte van een proefrun, in seconden
+KEUZE_TIP = ("Tel alleen bepaalde stroken, routes of voertuigen, of sluit een stuk van het beeld uit. Het is een "
+             "filter op de uitkomst: de video hoeft niet opnieuw en je kunt altijd terug.")
+VIDEO_EXT = {".mp4", ".m4v", ".avi", ".mov", ".mkv", ".ts"}
+
+# Uitleg achter de info-knoppen. Op het scherm zelf staat alleen de korte versie.
+UITLEG = {
+    "tellijn": ("Een goede tellijn", "De plek van de tellijn bepaalt hoe goed er geteld wordt.<br><br>"
+                "<b>Dwars over de weg</b>, van berm tot berm en aan beide kanten een stukje verder dan de rijbaan. "
+                "Zo rijdt niemand langs het uiteinde.<br><br>"
+                "<b>Midden in beeld en dichtbij</b>, waar de voertuigen groot en helemaal te zien zijn. Niet tegen de "
+                "rand van het beeld: daar is een voertuig nog maar half in beeld en is de rijrichting onzeker.<br><br>"
+                "<b>Niet achter een obstakel</b>: geen boom, mast, reling of geparkeerde auto op de lijn.<br><br>"
+                "<b>Niet waar verkeer stilstaat</b>, zoals vlak voor een stopstreep of oversteek.<br><br>"
+                "De pijl wijst de richting ‘heen’ aan. De andere kant op telt als ‘terug’. Klopt de pijl niet, kies "
+                "dan Omdraaien. Versleep een uiteinde om de lijn bij te stellen.<br><br>Het programma kijkt vóór het "
+                "verwerken zelf op proefbeelden of er verkeer langs de uiteinden rijdt. Wil je maar één strook of "
+                "richting tellen, trek de lijn dan toch over de hele weg en kies daarna Wat telt mee?"),
+    "kruispunt": ("Kruispunt of rotonde", "Teken op elke arm één lijn, dwars over alle rijstroken en een stukje van "
+                  "het midden af. Geef hem de naam van de arm, zoals Noord of de straatnaam.<br><br>Wie via Noord "
+                  "oprijdt en via Oost verlaat, telt als ‘Noord → Oost’. Raakt een voertuig even uit beeld, dan "
+                  "worden de stukken aan elkaar geknoopt. Is de herkomst geschat, dan staat de telling bij de "
+                  "twijfelgevallen.<br><br>In Excel komt er een tabblad Afslagbewegingen bij."),
+    "snelweg": ("Autosnelweg", "Voor wegen met alleen snelverkeer. Een tweewieler telt dan altijd als motor, nooit "
+                "als fiets of brommer."),
+    "ijk": ("Snelheid meten", "Om snelheid te meten moet het programma weten hoeveel meter een beeldpunt is. Dat "
+            "leert het van de strepen op de weg, want die hebben een vaste maat.<br><br>"
+            "<b>1.</b> Kies het soort streep. De maat wordt dan vanzelf ingevuld: op een autosnelweg is een streep 3 "
+            "meter lang met 9 meter ertussen, op andere wegen gelden andere vaste maten. Wijkt jouw weg af, kies dan "
+            "Eigen maat en vul in wat je buiten of op een luchtfoto hebt gemeten.<br><br>"
+            "<b>2.</b> Teken een ijklijn precies over een onderbroken streep, van dichtbij tot zo ver mogelijk in "
+            "beeld. De streepjes worden zelf gevonden.<br><br>"
+            "<b>3.</b> Teken een tweede ijklijn over een streep ernaast en vul in hoe ver die van de eerste ligt. Een "
+            "rijstrook op de snelweg is 3,5 meter breed; dat staat er daarom al.<br><br>"
+            "Daarna verschijnt een geel raster van 6 bij 3,5 meter. Ligt dat netjes op de weg, dan klopt de ijking."
+            "<br><br>Er zijn twee lijnen met strepen nodig. Op een weg met alleen een middenstreep kan de snelheid "
+            "nu nog niet gemeten worden; het tellen werkt daar gewoon."),
+    "tijd": ("Begintijd", "Het tijdstip waarop de opname begint. Alle tijden in Excel rekenen vanaf hier.<br><br>Staat "
+             "er een klok in beeld, dan wordt de begintijd daaruit gelezen."),
+    "opties": ("Meer opties", "<b>Tellen per</b> is de tijd per rij in Excel.<br><br><b>Model</b>: Snel is genoeg voor de "
+               "meeste beelden en schakelt zelf over als het beeld donker of lastig is. Onder de keuzelijst staat "
+               "voor welk beeld elk model bedoeld is.<br><br><b>Analyse</b>: automatisch bekijkt overdag elk beeld en in het donker "
+               "ongeveer tien per seconde. Beelden overslaan gaat sneller, maar kan voertuigen missen.<br><br>"
+               "<b>Twijfel</b>: is het programma minder zeker dan dit, dan vraagt het jou om mee te kijken."),
+    "toetsen": ("Zo controleer je snel", "In beeld zie je de tellijn, het voertuig in een geel kader, de stroom en een "
+                "pijl in de rijrichting.<br><br><b>Klopt het?</b> Druk op pijl omlaag. De telling krijgt een groen "
+                "vinkje en de volgende verschijnt.<br><br><b>Andere soort?</b> Druk op het cijfer of de letter op de "
+                "tegel. 1 tot en met 9 zijn de soorten die het meest voorkomen.<br><br><b>Reed hij de andere kant "
+                "op?</b> Druk op R en daarna op pijl omlaag.<br><br><b>Geen voertuig, of dubbel?</b> Druk op X. Een voertuig dat vlak ervoor of erna op dezelfde "
+                "lijn al geteld is, staat met een blauw kader in beeld. Zie je twee kaders om hetzelfde voertuig, dan "
+                "is deze telling dubbel."
+                "<br><br>Met pijl omhoog ga je terug. Met F wissel je tussen een foto en een versneld filmpje."),
+}
 
 
 class LineCanvas(QWidget):
@@ -53,23 +124,65 @@ class LineCanvas(QWidget):
     ijklijn langs de wegmarkering voor de snelheid)."""
     lineDrawn = Signal(tuple, tuple)
     ijkDrawn = Signal(tuple, tuple)
+    lineMoved = Signal(int)
+    lineClicked = Signal(int)          # -1: naast alle lijnen geklikt
+    GREEP = 10                         # zo dichtbij (beeldpunten op het scherm) pak je een lijneinde vast
 
     def __init__(self):
         super().__init__()
         self.pix: QPixmap | None = None
+        self.frame = None
         self.lines: list[CountLine] = []
         self.ijk_mode = False
         self.ijklijnen: list = []          # snelheid.IjkLijn
         self.ijking = None                 # snelheid.Ijking, voor het raster ter controle
         self._drag = None
+        self._greep = None                 # (lijn, "p1" of "p2") die nu versleept wordt
+        self._over = None                  # lijneinde onder de muis
+        self.gekozen = -1
+        self.setMouseTracking(True)
+        self.toevoegen = QPushButton("Video toevoegen", self)
+        self.toevoegen.setObjectName("primary")
+        stijl.knopicoon(self.toevoegen, "plus", "#ffffff")
+        self.toevoegen.setCursor(Qt.PointingHandCursor)
+        self.openen = ""                   # naam van de video die nu geopend wordt
         self.junction = False              # kruispunt: lijnen zijn armen, zonder heen-pijl
         self.langs: list = []              # voetpunten van voertuigen langs een lijneinde (proefbeelden)
         self.setMinimumSize(400, 240)
-        self.setCursor(Qt.CrossCursor)
 
     def set_frame(self, frame):
+        self.frame = frame
         self.pix = to_pixmap(frame)
+        self.toevoegen.hide()
+        self.setCursor(Qt.CrossCursor)
+        self._pas_hoogte()
         self.update()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._pas_hoogte()
+
+    def toon_openen(self, naam: str):
+        """Laat meteen zien dat er iets gebeurt; een grote video openen kan een paar tellen duren."""
+        self.openen = naam
+        self.toevoegen.setVisible(not naam and self.pix is None)
+        self.repaint()
+
+    def leeg(self):
+        self.pix, self.lines, self.langs, self.ijklijnen, self.ijking, self.gekozen = None, [], [], [], None, -1
+        self.toevoegen.show()
+        self.setCursor(Qt.ArrowCursor)
+        self._pas_hoogte()
+        self.update()
+
+    def _pas_hoogte(self):
+        """Niet hoger dan het beeld zelf, zodat er geen lege balken boven en onder het beeld komen."""
+        if self.pix:
+            self.setMaximumHeight(max(self.minimumHeight(), round(self.width() * self.pix.height() / self.pix.width())))
+        else:
+            self.setMaximumHeight(16777215)
+            self.toevoegen.adjustSize()
+            self.toevoegen.move((self.width() - self.toevoegen.width()) // 2, self.height() // 2 + 38)
 
     def _geom(self):
         s = min(self.width() / self.pix.width(), self.height() / self.pix.height())
@@ -82,83 +195,168 @@ class LineCanvas(QWidget):
         y = min(max((pos.y() - oy) / s, 0), self.pix.height())
         return (round(x, 1), round(y, 1))
 
+    def _op_scherm(self, q) -> QPointF:
+        s, ox, oy = self._geom()
+        return QPointF(ox + q[0] * s, oy + q[1] * s)
+
+    def _eind_bij(self, pos):
+        """Lijneinde vlak bij de muis, als (lijn, "p1" of "p2")."""
+        if not self.pix or self.ijk_mode:
+            return None
+        best = [((self._op_scherm(getattr(l, k)) - pos).manhattanLength(), i, k)
+                for i, l in enumerate(self.lines) for k in ("p1", "p2")]
+        d, i, k = min(best, default=(1e9, 0, ""))
+        return (i, k) if d <= self.GREEP * 1.4 else None
+
+    def _lijn_bij(self, pos) -> int:
+        """Lijn vlak bij de muis, of -1."""
+        for i, l in enumerate(self.lines):
+            a, b = self._op_scherm(l.p1), self._op_scherm(l.p2)
+            v = b - a
+            n = max(1e-6, QPointF.dotProduct(v, v))
+            t = min(1.0, max(0.0, QPointF.dotProduct(pos - a, v) / n))
+            if (a + v * t - pos).manhattanLength() <= 12:
+                return i
+        return -1
+
     def mousePressEvent(self, e):
         if self.pix and e.button() == Qt.LeftButton:
+            self._greep = self._eind_bij(e.position())
+            if self._greep:
+                self.lineClicked.emit(self._greep[0])
+                return
             p = self._to_img(e.position())
             self._drag = [p, p]
 
     def mouseMoveEvent(self, e):
-        if self._drag:
+        if self._greep:
+            i, k = self._greep
+            setattr(self.lines[i], k, self._to_img(e.position()))
+            self.langs = []                # de stippen horen bij de oude lijn
+            self.update()
+        elif self._drag:
             self._drag[1] = self._to_img(e.position())
             self.update()
+        elif self.pix:
+            over = self._eind_bij(e.position())
+            if over != self._over:
+                self._over = over
+                self.setCursor(Qt.SizeAllCursor if over else Qt.CrossCursor)
+                self.update()
 
     def mouseReleaseEvent(self, e):
-        if self._drag:
+        if self._greep:
+            i, self._greep = self._greep[0], None
+            self.lineMoved.emit(i)
+        elif self._drag:
             a, b = self._drag
             self._drag = None
             if abs(a[0] - b[0]) + abs(a[1] - b[1]) > 15:
                 (self.ijkDrawn if self.ijk_mode else self.lineDrawn).emit(a, b)
-            self.update()
+            elif not self.ijk_mode:
+                self.lineClicked.emit(self._lijn_bij(e.position()))
+        self.update()
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self._over = None
+        self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#202020"))
-        if not self.pix:
-            p.setPen(QColor("#bbbbbb"))
-            p.drawText(self.rect(), Qt.AlignCenter, "Open eerst een video")
-            return
-        s, ox, oy = self._geom()
         p.setRenderHint(QPainter.Antialiasing)
         p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.drawPixmap(int(ox), int(oy), int(self.pix.width() * s), int(self.pix.height() * s), self.pix)
+        if not self.pix:
+            self._paint_leeg(p)
+            return
+        s, ox, oy = self._geom()
+        vak = QRectF(ox, oy, self.pix.width() * s, self.pix.height() * s)
+        rond = QPainterPath()
+        rond.addRoundedRect(vak, 10, 10)
+        p.setClipPath(rond)
+        p.drawPixmap(vak, self.pix, QRectF(self.pix.rect()))
         self._paint_ijk(p, s, ox, oy)
         items = [(l.name, l.p1, l.p2, LINE_COLORS[i % len(LINE_COLORS)]) for i, l in enumerate(self.lines)]
+        actief = self._greep or self._over
         if self._drag and not self.ijk_mode:
             items.append(("", self._drag[0], self._drag[1], "#ffffff"))
         elif self._drag:
             p.setPen(QPen(QColor("#ffe600"), 2, Qt.DashLine))
             a, b = self._drag
             p.drawLine(QPointF(ox + a[0] * s, oy + a[1] * s), QPointF(ox + b[0] * s, oy + b[1] * s))
-        f = QFont()
-        f.setBold(True)
-        p.setFont(f)
-        for name, a, b, color in items:
+        labels = []                        # als laatste tekenen, zodat er geen lijn overheen loopt
+        for nr, (name, a, b, color) in enumerate(items):
             A, B = QPointF(ox + a[0] * s, oy + a[1] * s), QPointF(ox + b[0] * s, oy + b[1] * s)
-            p.setPen(QPen(QColor(color), 3))
-            p.drawLine(A, B)
-            if self.junction and name:
-                f.setPointSizeF(f.pointSizeF() * 1.3)
-                p.setFont(f)
-                mid = (A + B) / 2
-                p.setPen(QColor("black"))
-                p.drawText(mid + QPointF(9, -7), name)
-                p.setPen(QColor(color))
-                p.drawText(mid + QPointF(8, -8), name)
-                f.setPointSizeF(f.pointSizeF() / 1.3)
-                p.setFont(f)
-                continue
-            # Pijl die richting 'heen' aangeeft (haaks op de lijn).
             mid = (A + B) / 2
-            d = B - A
-            n = max(1.0, (d.x() ** 2 + d.y() ** 2) ** 0.5)
-            nx, ny = -d.y() / n, d.x() / n
-            tip = QPointF(mid.x() + nx * 34, mid.y() + ny * 34)
-            p.drawLine(mid, tip)
-            for sgn in (1, -1):
-                p.drawLine(tip, QPointF(tip.x() - nx * 10 + sgn * ny * 7, tip.y() - ny * 10 - sgn * nx * 7))
-            if name:
-                p.setPen(QColor("black"))
-                p.drawText(A + QPointF(7, -5), name)
-                p.setPen(QColor(color))
-                p.drawText(A + QPointF(6, -6), name)
-                p.drawText(tip + QPointF(6, 4), "heen")
+            stukken = [(A, B)]
+            if not (self.junction and name):
+                # Pijl die richting 'heen' aangeeft (haaks op de lijn).
+                d = B - A
+                n = max(1.0, (d.x() ** 2 + d.y() ** 2) ** 0.5)
+                nx, ny = -d.y() / n, d.x() / n
+                tip = QPointF(mid.x() + nx * 34, mid.y() + ny * 34)
+                stukken.append((mid, tip))
+                stukken += [(tip, QPointF(tip.x() - nx * 9 + sgn * ny * 7, tip.y() - ny * 9 - sgn * nx * 7)) for sgn in (1, -1)]
+                if name:
+                    labels += [(A + QPointF(8, -18), name, color), (tip + QPointF(12, 0), "heen", "")]
+            else:
+                labels.append((mid + QPointF(10, -18), name, color))
+            for kleur, dikte in ((QColor(0, 0, 0, 90), 5.5), (QColor(color), 3)):     # donkere rand: ook op lichte weg te zien
+                p.setPen(QPen(kleur, dikte, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                for q1, q2 in stukken:
+                    p.drawLine(q1, q2)
+            p.setPen(QPen(QColor(color), 2))
+            p.setBrush(QColor("white"))
+            for q, k in ((A, "p1"), (B, "p2")):
+                maat = 8 if actief == (nr, k) else 6 if nr == self.gekozen else 4.5
+                p.drawEllipse(q, maat, maat)
+            p.setBrush(Qt.NoBrush)
         if self.langs:
-            p.setPen(QPen(QColor("black"), 1))
+            p.setPen(QPen(QColor("white"), 1.5))
             p.setBrush(QColor("#ff8c00"))
             for x, y in self.langs:
                 p.drawEllipse(QPointF(ox + x * s, oy + y * s), 6, 6)
             p.setBrush(Qt.NoBrush)
+        for punt, tekst, color in labels:
+            self._paint_label(p, vak, punt, tekst, color)
 
+    def _paint_label(self, p, vak, punt, tekst, color):
+        """Naam in een donker afgerond vakje met een stip in de lijnkleur; blijft altijd binnen het beeld."""
+        f = QFont(self.font())
+        f.setPixelSize(12)
+        f.setWeight(QFont.DemiBold)
+        p.setFont(f)
+        links = 20 if color else 8
+        r = QRectF(punt.x(), punt.y() - 11, links + QFontMetrics(f).horizontalAdvance(tekst) + 9, 22)
+        r.moveLeft(max(vak.left() + 6, min(r.left(), vak.right() - r.width() - 6)))
+        r.moveTop(max(vak.top() + 6, min(r.top(), vak.bottom() - r.height() - 6)))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(20, 20, 22, 205))
+        p.drawRoundedRect(r, 7, 7)
+        if color:
+            p.setBrush(QColor(color))
+            p.drawEllipse(QPointF(r.left() + 11, r.center().y()), 3.5, 3.5)
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QColor("white"))
+        p.drawText(r.adjusted(links, 0, 0, 0), Qt.AlignLeft | Qt.AlignVCenter, tekst)
+
+    def _paint_leeg(self, p):
+        """Leeg scherm: uitnodiging om een video toe te voegen."""
+        p.setPen(QPen(QColor(stijl.RAND), 1))
+        p.setBrush(QColor(stijl.KAART))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 12, 12)
+        m = self.rect().center()
+        p.drawPixmap(m.x() - 28, m.y() - 92, stijl.tekening("film", "#9c9ca3", 56))
+        f = QFont(self.font())
+        kop, uitleg = (("Video openen…", self.openen) if self.openen else
+                       ("Welke video wil je tellen?", "Sleep hem hierheen, of kies er een."))
+        for px, gewicht, kleur, dy, tekst in ((17, QFont.DemiBold, stijl.TEKST, -22, kop),
+                                              (13, QFont.Normal, stijl.TEKST_2, 4, uitleg)):
+            f.setPixelSize(px)
+            f.setWeight(gewicht)
+            p.setFont(f)
+            p.setPen(QColor(kleur))
+            p.drawText(QRectF(0, m.y() + dy, self.width(), 26), Qt.AlignCenter, tekst)
 
     def _paint_ijk(self, p, s, ox, oy):
         """Ijklijnen (geel gestreept), gevonden streepjes (rood: begin, groen: eind) en een raster van 6 m langs
@@ -194,17 +392,31 @@ class Worker(QThread):
     progress = Signal(object)
     videoStarted = Signal(int, int, str)
     videoDone = Signal(str)
+    progressVan = Signal(int, object)      # bij twee tegelijk: nummer van de video erbij
     done = Signal()
     failed = Signal(str)
 
-    def __init__(self, projects: list[Project]):
+    def __init__(self, projects: list[Project], proef_s: float = 0.0, naast_elkaar: bool = False):
         super().__init__()
         self.projects = projects
+        self.proef_s = proef_s             # > 0: alleen de eerste zoveel seconden verwerken (proefrun)
+        # Twee video's naast elkaar, elk in een eigen proces (zie tegelijk.py). Alleen met een videokaart en
+        # niet bij een proefrun.
+        self.naast_elkaar = naast_elkaar and len(projects) > 1 and not proef_s
         self.stop = False
         self.device = ""
 
     def run(self):
         try:
+            if self.naast_elkaar:
+                n = len(self.projects)
+                self.device = "videokaart"
+                self.device = tegelijk.run_many(
+                    self.projects, self.progressVan.emit, lambda: self.stop,
+                    lambda i, p: self.videoStarted.emit(i + 1, n, Path(p.video).name),
+                    lambda i, p: self.videoDone.emit(p.video)) or self.device
+                self.done.emit()
+                return
             detectors: dict[str, Detector] = {}
             try:
                 classifier = Classifier()
@@ -220,7 +432,9 @@ class Worker(QThread):
                     detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
                 self.device = detectors[s.model].device_label
                 self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
-                pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors)
+                grens = int(self.proef_s * (p.fps or 25.0)) if self.proef_s else None
+                pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors,
+                             max_frames=grens)
                 if classifier is not None and not self.stop:
                     try:
                         # Twijfelgevallen en een kleine steekproef klaarzetten om na te kijken (tabblad 4. Leren).
@@ -233,133 +447,196 @@ class Worker(QThread):
             self.failed.emit(str(e))
 
 
-class ClipPlayer(QLabel):
-    """Speelt in een lus de paar seconden video rond een telling af."""
+class ProefDraad(QThread):
+    """Kijkt op proefbeelden of er verkeer langs een lijneinde rijdt, zonder het venster vast te zetten."""
+    klaar = Signal(str, object)            # video, Proef (of een foutmelding als tekst)
 
-    def __init__(self):
-        super().__init__("Kies een telling in de lijst")
-        self.setAlignment(Qt.AlignCenter)
-        self.setMinimumSize(360, 220)
-        self.setStyleSheet("background:#202020; color:#bbb;")
-        self.cap = None
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.range = (0, 0)
-        self.pos = 0
-        self.box = None
-        self.cross = 0
+    def __init__(self, projects: list[Project], detectors: dict):
+        super().__init__()
+        self.projects, self.detectors = projects, detectors
+        self.stop = False
 
-    def open(self, video: str):
-        self.close_video()
-        self.cap = cv2.VideoCapture(video)
-
-    def close_video(self):
-        self.timer.stop()
-        if self.cap:
-            self.cap.release()
-            self.cap = None
-
-    def show_event(self, ev, fps: float):
-        if not self.cap:
-            return
-        a = max(0, min(ev.frame_start, ev.frame) - int(0.3 * fps), ev.frame - int(2.5 * fps))
-        b = min(max(ev.frame_end, ev.frame) + int(0.3 * fps), ev.frame + int(2.5 * fps))
-        self.range, self.box, self.cross = (a, max(b, a + 2)), ev.box, ev.frame
-        self._seek()
-        self.timer.start(int(1000 / max(1.0, fps)))
-
-    def _seek(self):
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, self.range[0])
-        self.pos = self.range[0]
-
-    def _tick(self):
-        if self.pos >= self.range[1]:
-            self._seek()
-        ok, frame = self.cap.read()
-        if not ok:
-            self._seek()
-            return
-        self.pos += 1
-        if self.box:
-            x1, y1, x2, y2 = (int(v) for v in self.box)
-            near = abs(self.pos - self.cross) <= 3
-            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 220, 255) if near else (150, 150, 150), 3 if near else 1)
-            # Inzoomen op het gebied rond het voertuig, zodat het ook op een laptopscherm goed te zien is.
-            h, w = frame.shape[:2]
-            side = max(x2 - x1, y2 - y1) * 4 + 200
-            cx, cy = (x1 + x2) // 2, (y1 + y2) // 2
-            cw, ch = int(min(w, side * 1.6)), int(min(h, side))
-            ax, ay = int(min(max(0, cx - cw // 2), w - cw)), int(min(max(0, cy - ch // 2), h - ch))
-            frame = frame[ay:ay + ch, ax:ax + cw]
-        pm = to_pixmap(np.ascontiguousarray(frame))
-        self.setPixmap(pm.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+    def run(self):
+        for p in self.projects:
+            if self.stop:
+                return
+            lijnen = MainWindow._sig(p)
+            try:
+                model = pipeline.model_for(p)
+                if model not in self.detectors:
+                    self.detectors[model] = Detector(model, conf=0.3)
+                uit = instelcheck.proefbeelden(instelcheck.sample_frames(p.video, 24), self.detectors[model], p.lines)
+                uit.lijnen = lijnen
+            except Exception as e:  # noqa: BLE001 - de gebruiker moet gewoon verder kunnen
+                uit = str(e)
+            self.klaar.emit(p.video, uit)
 
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        stijl.pas_toe(QApplication.instance())
         self.setWindowTitle("Verkeerstelling")
         self.resize(1360, 820)
         self.project: Project | None = None
         self.worker: Worker | None = None
         self.visible_events: list = []
         self.review_shortcuts: list = []
+        self.setup_shortcuts: list = []
 
         self.projects: dict[str, Project] = {}
         self.proef: dict[str, instelcheck.Proef] = {}   # video -> uitkomst van de controle met proefbeelden
-        self._probe_det = None
+        self._proef_det: dict = {}       # geladen modellen voor de proefbeelden
+        self._proef_draad: ProefDraad | None = None
         self._start_unknown = False
         self.follow: dict[str, str] = {}     # video -> video van dezelfde camera waarvan de tellijnen worden gevolgd
         self.tabs = QTabWidget()
+        self.tabs.setTabBar(Stappenbalk())
         split = QSplitter()
+        split.setHandleWidth(1)
+        split.setChildrenCollapsible(False)
         split.addWidget(self._build_list())
         split.addWidget(self.tabs)
-        split.setSizes([270, 1090])
+        split.setSizes([256, 1104])
+        split.setStretchFactor(1, 1)
         self.setCentralWidget(split)
         self.tabs.addTab(self._build_setup(), "1. Instellen")
         self.tabs.addTab(self._build_run(), "2. Verwerken")
-        self.tabs.addTab(self._build_review(), "3. Controleren en exporteren")
+        self.tabs.addTab(self._build_review(), "3. Controleren")
         self.leren = LerenTab()
         self.tabs.addTab(self.leren, "4. Leren")
         self.tabs.setTabEnabled(1, False)
         self.tabs.setTabEnabled(2, False)
         self.tabs.currentChanged.connect(self._tab_changed)
         self._tab_changed(0)
-        self.setStyleSheet(STYLE)
+        for knop in self.findChildren(QPushButton):
+            knop.setFocusPolicy(Qt.TabFocus)           # de blauwe rand is er voor het toetsenbord, niet na een klik
+        self.setFocusPolicy(Qt.ClickFocus)             # rustplek voor de focus als het onderdeel dat hem had verdwijnt
+        self.setFocus()
+        self.setAcceptDrops(True)
+        stijl.titelbalk(self)
         self.load_list()
 
     def _tab_changed(self, i):
         # Controleren en Leren gebruiken dezelfde sneltoetsen; alleen die van het zichtbare tabblad staan aan.
         for sc in self.review_shortcuts:
             sc.setEnabled(i == 2)
+        for sc in self.setup_shortcuts:
+            sc.setEnabled(i == 0)
         for sc in self.leren.sneltoetsen:
             sc.setEnabled(i == 3)
         if i == 3:
             self.leren.laad()
+        if not self.tabs.tabBar().hasFocus():
+            self.setFocus()
+
+    def keyPressEvent(self, e):
+        """Pijltjes werken in Controleren ook als de lijst zelf de focus niet heeft (bijvoorbeeld na een klik)."""
+        if self.tabs.currentIndex() == 2 and not self.klaar.isVisible() and not e.modifiers() & ~Qt.KeypadModifier:
+            if e.key() in (Qt.Key_Down, Qt.Key_Right):
+                return self.volgende()
+            if e.key() in (Qt.Key_Up, Qt.Key_Left):
+                return self.vorige()
+        super().keyPressEvent(e)
+
+    # ---------------------------------------------------------------- Slepen naar het venster
+    @staticmethod
+    def _gesleept(e) -> list[str]:
+        return [u.toLocalFile() for u in e.mimeData().urls() if Path(u.toLocalFile()).suffix.lower() in VIDEO_EXT]
+
+    def dragEnterEvent(self, e):
+        if self._gesleept(e) and not self.bezig():
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        self.add_videos(self._gesleept(e))
+
+    def bezig(self) -> bool:
+        """Er wordt verwerkt of gecontroleerd; de lijst en de lijnen staan dan vast."""
+        return any(d is not None and d.isRunning() for d in (self.worker, self._proef_draad))
 
     # ---------------------------------------------------------------- Lijst met video's
     def _build_list(self):
         w = QWidget()
+        w.setObjectName("zijbalk")
+        w.setAttribute(Qt.WA_StyledBackground)
+        w.setMinimumWidth(248)
         lay = QVBoxLayout(w)
-        title = QLabel("Video's")
-        title.setObjectName("big")
+        lay.setContentsMargins(12, 16, 12, 16)
+        lay.setSpacing(8)
+        title = tekstlabel("Video's", "titel")
+        title.setContentsMargins(6, 0, 0, 4)
         lay.addWidget(title)
         self.video_list = QListWidget()
-        self.video_list.setWordWrap(True)
+        self.video_list.setObjectName("kaal")
+        self.video_list.setItemDelegate(VideoRegel(self.video_list))
+        self.video_list.setMouseTracking(True)
+        self.video_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.video_list.currentItemChanged.connect(self.on_video_selected)
         lay.addWidget(self.video_list, 1)
-        add = QPushButton("Video's toevoegen…")
-        add.setObjectName("primary")
-        add.clicked.connect(self.open_video_dialog)
-        lay.addWidget(add)
-        rm = QPushButton("Uit de lijst halen")
-        rm.clicked.connect(self.remove_video)
-        lay.addWidget(rm)
-        self.run_all_btn = QPushButton("Verwerk alle klaarstaande video's")
-        self.run_all_btn.setObjectName("primary")
+        self.video_list.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.video_list.customContextMenuRequested.connect(self._lijstmenu)
+        self.run_all_btn = QPushButton("")
+        stijl.knopicoon(self.run_all_btn, "start")
+        self.run_all_btn.setToolTip("Verwerkt alle video's met een tellijn, na elkaar.")
         self.run_all_btn.clicked.connect(self.start_all)
         lay.addWidget(self.run_all_btn)
+        self.tegelijk = Schakelaar("Twee tegelijk")
+        self.tegelijk.setToolTip("Verwerkt twee video's naast elkaar op de videokaart. Gemeten op een RTX 3090 Ti: "
+                                 "de hele lijst is ongeveer 18% eerder klaar, de telling blijft precies gelijk.\n"
+                                 "Nieuw en nog niet op veel pc's geprobeerd: gaat er iets mis, zet dit dan uit.")
+        self.tegelijk.setChecked(bool(self._instelling("tegelijk", False)))
+        self.tegelijk.toggled.connect(lambda aan: self._instelling_zet("tegelijk", aan))
+        self._gpu = None                   # pas opvragen als het nodig is
+        self.tegelijk.hide()
+        lay.addWidget(self.tegelijk)
+        onder = QHBoxLayout()
+        onder.setSpacing(8)
+        self.add_btn = QPushButton("Toevoegen")
+        stijl.knopicoon(self.add_btn, "plus")
+        self.add_btn.clicked.connect(self.open_video_dialog)
+        onder.addWidget(self.add_btn, 1)
+        self.rm_btn = QPushButton()
+        self.rm_btn.setObjectName("smal")
+        self.rm_btn.setFixedWidth(36)
+        stijl.knopicoon(self.rm_btn, "min")
+        self.rm_btn.setAccessibleName("Uit de lijst halen")
+        self.rm_btn.setToolTip("Haal de gekozen video uit de lijst. De video en de telling blijven bewaard.")
+        self.rm_btn.clicked.connect(self.remove_video)
+        onder.addWidget(self.rm_btn)
+        lay.addLayout(onder)
         return w
+
+    def _lijstmenu(self, pos):
+        it = self.video_list.itemAt(pos)
+        if not it or self.bezig():
+            return
+        self.video_list.setCurrentItem(it)
+        p = self.projects[it.data(Qt.UserRole)]
+        menu = QMenu(self)
+        if p.lines and p.processed:
+            menu.addAction("Opnieuw verwerken", self.start_processing)
+        menu.addAction("Map openen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(p.video).parent))))
+        menu.addAction("Uit de lijst halen", self.remove_video)
+        menu.exec(self.video_list.viewport().mapToGlobal(pos))
+
+    @staticmethod
+    def _instelling(naam: str, standaard):
+        """Een keuze van de gebruiker die tussen sessies bewaard blijft (instellingen.json naast de videolijst)."""
+        try:
+            return json.loads((MainWindow._list_file().parent / "instellingen.json").read_text(encoding="utf-8")).get(naam, standaard)
+        except (OSError, ValueError):
+            return standaard
+
+    @staticmethod
+    def _instelling_zet(naam: str, waarde):
+        f = MainWindow._list_file().parent / "instellingen.json"
+        try:
+            alles = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+            alles[naam] = waarde
+            f.write_text(json.dumps(alles), encoding="utf-8")
+        except (OSError, ValueError):
+            pass
 
     @staticmethod
     def _list_file() -> Path:
@@ -379,28 +656,38 @@ class MainWindow(QMainWindow):
     @staticmethod
     def status_of(p: Project) -> str:
         if p.processed:
-            todo = sum(1 for e in p.events if e.doubt and e.status == "auto")
+            todo = sum(1 for e in p.events if e.open_twijfel)
             n = sum(1 for e in p.events if e.counted)
-            return f"Verwerkt: {n} geteld, {todo} te controleren" if todo else f"Klaar: {n} geteld, alles gecontroleerd"
+            proef = f"Proef {p.proef_s / 60:.0f} min: " if p.proef_s else ""
+            return f"{proef}{n} geteld, {todo} te controleren" if todo else f"{proef}{n} geteld, alles gecontroleerd"
         return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
 
     def refresh_list(self):
         self.video_list.blockSignals(True)
         current = self.project.video if self.project else None
         self.video_list.clear()
-        busy = getattr(self, "_busy", None) if self.worker and self.worker.isRunning() else None
+        running = bool(self.worker and self.worker.isRunning())
+        busy = getattr(self, "_busy", None) if running else None
+        waiting = {q.video for q in self.worker.projects if not q.processed} if running else set()
         for path, p in self.projects.items():
-            status = "Bezig met verwerken…" if path == busy else self.status_of(p)
+            status = (getattr(self, "_busy_tekst", "") or "Bezig met verwerken…" if path == busy
+                      else "Wacht op zijn beurt…" if path in waiting
+                      else self.status_of(p))
             it = QListWidgetItem(f"{Path(path).name}\n{status}")
             it.setData(Qt.UserRole, path)
-            it.setForeground(QColor("#1a7f37") if p.processed else QColor("#9a6700") if p.lines else QColor("#b00020"))
+            it.setData(KLEUR_ROL, stijl.ACCENT if path == busy else "#30a14e" if p.processed else "#ff9f0a" if p.lines else "#a9a9af")
+            it.setToolTip(f"{Path(path).name}\n{status}")
             self.video_list.addItem(it)
             if path == current:
                 self.video_list.setCurrentItem(it)
         self.video_list.blockSignals(False)
         ready = sum(1 for p in self.projects.values() if p.lines and not p.processed)
-        self.run_all_btn.setText(f"Verwerk alle klaarstaande video's ({ready})")
-        self.run_all_btn.setEnabled(ready > 0 and not (self.worker and self.worker.isRunning()))
+        self.run_all_btn.setText(f"Verwerk alle {ready}")
+        self.run_all_btn.setVisible(ready > 1 and not self.bezig())
+        if ready > 1 and self._gpu is None:
+            self._gpu = tegelijk.gpu_available()
+        self.tegelijk.setVisible(ready > 1 and not self.bezig() and bool(self._gpu))
+        self.rm_btn.setEnabled(self.project is not None and not self.bezig())
 
     @staticmethod
     def _camera(path: str) -> str:
@@ -414,25 +701,35 @@ class MainWindow(QMainWindow):
             cap = cv2.VideoCapture(path)
             ok = cap.isOpened() and cap.get(cv2.CAP_PROP_FRAME_COUNT) > 0
             fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+            beeld = None
+            if ok:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, int(fps))
+                gelezen, beeld = cap.read()
+                beeld = beeld if gelezen else None
             cap.release()
             if not ok:
-                QMessageBox.warning(self, "Video", f"Deze video kan niet worden geopend:\n{path}")
+                melding(self, "Deze video gaat niet open", f"{Path(path).name} is beschadigd of heeft een indeling die "
+                        "het programma niet kent.")
                 return
             p = Project.for_video(path)
             p.fps = fps
-            cam = self._camera(path)
+            if not p.camera:
+                p.camera = camera_uit_naam(path) or (klok.camera(beeld) if beeld is not None else "")
+            cam = p.camera
             if not p.lines and not p.processed and cam:
                 # Zelfde camera als een andere video in de lijst: die video volgen. De tellijnen en instellingen
                 # worden overgenomen, ook als ze daar pas later worden getekend of aangepast.
                 for other in self.projects.values():
-                    if self._camera(other.video) == cam and (other.lines or other.video not in self.follow):
+                    if other.camera == cam and (other.lines or other.video not in self.follow):
                         self.follow[path] = self.follow.get(other.video, other.video)
                         if other.lines:
                             self.copy_setup(other, p)
                         break
             self.projects[path] = p
             self.save_list()
-        if select:
+        if select and self.worker and self.worker.isRunning():
+            self.refresh_list()         # tijdens het verwerken alleen in de lijst zetten; instellen kan daarna
+        elif select:
             self.refresh_list()
             self.open_video(path)
 
@@ -440,12 +737,15 @@ class MainWindow(QMainWindow):
     def copy_setup(src: Project, dst: Project):
         dst.lines = [CountLine(l.name, l.p1, l.p2) for l in src.lines]
         dst.settings = type(src.settings)(**src.settings.__dict__)
+        dst.telkeuze = telkeuze.Telkeuze.from_dict(src.telkeuze.to_dict())
         dst.ijking = snelheid.Ijking.from_dict(src.ijking.to_dict()) if src.ijking else None
+        # Zelfde camerastandpunt, dus ook dezelfde locatie en camera, tenzij daar al iets anders is ingevuld.
+        dst.locatie, dst.camera = dst.locatie or src.locatie, dst.camera or src.camera
 
     def sync_followers(self):
         """Geeft de tellijnen en instellingen van de huidige video door aan de video's die hem volgen."""
         p = self.project
-        if not p:
+        if not p or self.bezig():          # tijdens het verwerken blijven de video's in de wachtrij zoals ze zijn
             return
         for path, leader in self.follow.items():
             q = self.projects.get(path)
@@ -456,7 +756,7 @@ class MainWindow(QMainWindow):
 
     def remove_video(self):
         it = self.video_list.currentItem()
-        if not it or (self.worker and self.worker.isRunning()):
+        if not it or self.bezig():
             return
         path = it.data(Qt.UserRole)
         self.projects.pop(path, None)
@@ -464,190 +764,336 @@ class MainWindow(QMainWindow):
         self.save_list()
         if self.project and self.project.video == path:
             self.project = None
-            self.canvas.pix = None
-            self.canvas.lines = []
-            self.canvas.update()
-            self.video_label.setText("Nog geen video gekozen")
             self.tabs.setTabEnabled(2, False)
             self.tabs.setCurrentIndex(0)
+            self.player.close_video()
+            rest = list(self.projects)
+            if rest:                       # meteen de volgende tonen in plaats van een leeg scherm
+                self.open_video(rest[0])
+            else:
+                self.canvas.leeg()
+                self._toon_leeg(True)
         self.refresh_list()
 
     def on_video_selected(self, item, _prev=None):
-        if item and not (self.worker and self.worker.isRunning()):
-            path = item.data(Qt.UserRole)
-            if not self.project or self.project.video != path:
-                self.store_setup()
-                self.open_video(path)
+        if not item:
+            return
+        path = item.data(Qt.UserRole)
+        if self.worker and self.worker.isRunning():
+            # Tijdens het verwerken: een video die al klaar is kun je nakijken, de rest toont de voortgang.
+            p = self.projects.get(path)
+            if p is not None and p.processed and path != getattr(self, "_busy", None):
+                if not self.project or self.project.video != path or not self.tabs.isTabEnabled(2):
+                    self.open_video(path)
+                self.tabs.setTabEnabled(2, True)
+                self.tabs.setCurrentIndex(2)
+            else:
+                self.tabs.setCurrentIndex(1)
+            return
+        if self.bezig():
+            return
+        if not self.project or self.project.video != path:
+            self.store_setup()
+            self.open_video(path)
 
     # ---------------------------------------------------------------- 1. Instellen
     def _build_setup(self):
         w = QWidget()
-        lay = QHBoxLayout(w)
+        lay = self.setup_lay = QHBoxLayout(w)
+        lay.setSpacing(20)
         left = QVBoxLayout()
-        top = QHBoxLayout()
-        self.video_label = QLabel("Voeg links een video toe om te beginnen")
+        left.setSpacing(12)
+        self.setup_kop = QWidget()
+        top = QHBoxLayout(self.setup_kop)
+        top.setContentsMargins(0, 0, 0, 0)
+        namen = QVBoxLayout()
+        namen.setSpacing(2)
+        self.video_label = tekstlabel("", "titel")
         self.video_label.setMinimumWidth(50)
-        top.addWidget(self.video_label, 1)
-        self.copy_btn = QPushButton("Tellijnen overnemen van…")
+        namen.addWidget(self.video_label)
+        regel = QHBoxLayout()
+        regel.setSpacing(4)
+        self.hint = tekstlabel("", "uitleg")
+        self.hint_info = InfoKnop()
+        regel.addWidget(self.hint)
+        regel.addWidget(self.hint_info)
+        regel.addStretch(1)
+        namen.addLayout(regel)
+        top.addLayout(namen, 1)
+        self.copy_btn = QPushButton("Lijnen overnemen van…")
         self.copy_btn.setToolTip("Neem de tellijnen en instellingen over van een andere video van dezelfde camera.")
         self.copy_btn.clicked.connect(self.copy_from_menu)
-        top.addWidget(self.copy_btn)
-        left.addLayout(top)
+        top.addWidget(self.copy_btn, 0, Qt.AlignVCenter)
+        left.addWidget(self.setup_kop)
         self.canvas = LineCanvas()
         self.canvas.lineDrawn.connect(self.add_line)
         self.canvas.ijkDrawn.connect(self.add_ijk)
+        self.canvas.lineMoved.connect(self._lijn_versleept)
+        self.canvas.lineClicked.connect(self.kies_lijn)
+        self.canvas.toevoegen.clicked.connect(self.open_video_dialog)
         left.addWidget(self.canvas, 1)
-        hint = self.hint = QLabel("")
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        left.addWidget(hint)
+        # Aandachtspunten staan onder het beeld, zodat ze altijd zichtbaar zijn.
+        self.checks_box = QFrame()
+        self.checks_box.setObjectName("kaart")
+        self.checks = QVBoxLayout(self.checks_box)
+        self.checks.setContentsMargins(16, 7, 10, 7)
+        self.checks.setSpacing(0)
+        self.checks_box.hide()
+        left.addWidget(self.checks_box)
+        left.addStretch(0)
         lay.addLayout(left, 1)
 
         panel = QWidget()
+        panel.setObjectName("doorzichtig")
         right = QVBoxLayout(panel)
-        right.setContentsMargins(0, 0, 6, 0)
-        scroll = QScrollArea()
+        right.setContentsMargins(0, 0, 12, 0)
+        right.setSpacing(4)
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         scroll.setWidget(panel)
-        side = QWidget()
-        side.setFixedWidth(380)
+        side = self.setup_side = QWidget()
+        side.setFixedWidth(348)
         sv = QVBoxLayout(side)
         sv.setContentsMargins(0, 0, 0, 0)
+        sv.setSpacing(12)
         sv.addWidget(scroll, 1)
+
         g = QGroupBox("Tellijnen")
         gl = QVBoxLayout(g)
+        gl.setSpacing(10)
+        self.geen_lijn = tekstlabel("Nog geen tellijn", "uitleg")
+        gl.addWidget(self.geen_lijn)
         self.line_list = QListWidget()
-        self.line_list.setMaximumHeight(90)
+        self.line_list.setObjectName("kaal")
+        self.line_list.setEditTriggers(QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed)
+        self.line_list.itemSelectionChanged.connect(self._lijn_gekozen)
+        self.line_list.itemChanged.connect(self._lijn_hernoemd)
         gl.addWidget(self.line_list)
-        row = QHBoxLayout()
-        for text, fn in (("Naam wijzigen", self.rename_line), ("Omdraaien", self.flip_line), ("Verwijderen", self.delete_line)):
+        self.line_row = QWidget()
+        row = QHBoxLayout(self.line_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        self.line_btns = []
+        for text, fn in (("Hernoemen", self.rename_line), ("Omdraaien", self.flip_line), ("Verwijderen", self.delete_line)):
             bb = QPushButton(text)
+            bb.setObjectName("smal")
             bb.clicked.connect(fn)
+            self.line_btns.append(bb)
             row.addWidget(bb)
-        gl.addLayout(row)
-        self.junction = QCheckBox("Kruispunt of rotonde (afslagbewegingen)")
-        self.junction.setToolTip(
-            "Teken op elke arm één lijn, dwars over alle rijstroken in beide richtingen, en geef hem de naam van "
-            "de arm (bijvoorbeeld de straatnaam of Noord). Leg de lijn een stukje van het midden af, op een plek "
-            "waar de voertuigen goed zichtbaar zijn, en niet vlak naast de lijn van een andere arm.\n\n"
-            "Een voertuig dat het kruispunt via arm A oprijdt en via arm B verlaat telt als ‘A → B’. Raakt het "
-            "onderweg even uit beeld, dan worden de stukken aan elkaar geknoopt. Kwam het pas midden op het "
-            "kruispunt in beeld, dan wordt de herkomst geschat en krijgt de telling een twijfelvlag.\n\n"
-            "In Excel komt er een tabblad ‘Afslagbewegingen’ bij met de herkomst-bestemmingstabel.")
+        gl.addWidget(self.line_row)
+        self.setup_shortcuts.append(QShortcut(QKeySequence(Qt.Key_Delete), w, activated=self.delete_line))
+        self.junction = Schakelaar("Kruispunt of rotonde")
+        self.junction.setToolTip("Aan: je tekent op elke arm een lijn en het programma telt van arm naar arm.")
         self.junction.toggled.connect(self.on_junction)
-        gl.addWidget(self.junction)
-        self.motorway = QCheckBox("Autosnelweg (geen fiets, brommer, voetganger)")
-        self.motorway.setToolTip("Aanvinken bij een weg waar alleen snelverkeer rijdt. Een tweewieler telt dan "
-                                 "altijd als motor, nooit als brommer of fiets.")
-        gl.addWidget(self.motorway)
-        self.probe_btn = QPushButton("Controleer met proefbeelden")
-        self.probe_btn.setToolTip("Herkent voertuigen op een aantal beelden uit de video en laat met oranje stippen "
-                                  "zien waar verkeer langs het einde van een lijn rijdt. Dat verkeer zou niet geteld "
-                                  "worden.")
-        self.probe_btn.clicked.connect(self.run_probe)
-        gl.addWidget(self.probe_btn)
+        gl.addLayout(met_info(self.junction, *UITLEG["kruispunt"]))
+        self.motorway = Schakelaar("Autosnelweg")
+        self.motorway.setToolTip("Aan: een tweewieler telt altijd als motor, nooit als fiets of brommer.")
+        gl.addLayout(met_info(self.motorway, *UITLEG["snelweg"]))
+        self.keuze_btn = QPushButton("Wat telt mee?")
+        self.keuze_btn.setToolTip(KEUZE_TIP)
+        self.keuze_btn.clicked.connect(self.kies_wat_telt)
+        gl.addLayout(met_info(self.keuze_btn, "Wat telt mee?", KEUZE_TIP))
         right.addWidget(g)
 
-        gs = QGroupBox("Snelheid meten")
-        sl = QVBoxLayout(gs)
-        self.ijk_btn = QPushButton("IJklijn tekenen langs wegmarkering")
-        self.ijk_btn.setCheckable(True)
-        self.ijk_btn.setToolTip("Sleep langs een onderbroken streep op de weg, van dichtbij naar veraf, zo lang "
-                                "mogelijk. Doe daarna hetzelfde op een tweede lijn die er evenwijdig naast ligt "
-                                "(onderbroken of doorgetrokken). De streepjes worden zelf gevonden.")
-        self.ijk_btn.toggled.connect(self.toggle_ijk)
-        self.ijk_btn.toggled.connect(lambda _: self.update_hint())
-        sl.addWidget(self.ijk_btn)
-        self.ijk_patroon = QComboBox()
-        for name, (a, b) in snelheid.PATRONEN.items():
-            self.ijk_patroon.addItem(name, (a, b))
-        self.ijk_patroon.addItem("Doorgetrokken lijn (alleen dwarsafstand)", (0.0, 0.0))
-        self.ijk_patroon.addItem("Eigen maat…", None)
-        sl.addWidget(self.ijk_patroon)
-        rowi = QHBoxLayout()
-        wis = QPushButton("IJking wissen")
-        wis.clicked.connect(self.clear_ijk)
-        rowi.addWidget(wis)
-        rowi.addStretch(1)
-        sl.addLayout(rowi)
-        self.ijk_status = QLabel("Geen snelheid: teken twee ijklijnen.")
-        self.ijk_status.setObjectName("hint")
-        self.ijk_status.setWordWrap(True)
-        sl.addWidget(self.ijk_status)
-        right.addWidget(gs)
-
         g2 = QGroupBox("Opname")
-        f = QFormLayout(g2)
+        f = self.opname = self._formulier(g2)
         self.start_edit = QDateTimeEdit()
         self.start_edit.setDisplayFormat("dd-MM-yyyy HH:mm:ss")
         self.start_edit.setCalendarPopup(True)
         self.start_edit.dateTimeChanged.connect(self.on_start_edited)
-        f.addRow("Begin van de opname", self.start_edit)
+        f.addRow("Begintijd", rij_met_info(self.start_edit, *UITLEG["tijd"]))
         self.clock_img = QLabel()
         self.clock_img.setToolTip("De klok uit de video, om de begintijd mee te vergelijken.")
         f.addRow("Klok in beeld", self.clock_img)
-        self.interval = QComboBox()
+        self.locatie_edit = QLineEdit()
+        self.locatie_edit.setPlaceholderText("Bijvoorbeeld Dorpsstraat – Kerklaan")
+        self.locatie_edit.setToolTip("Naam van het kruispunt of wegvak. Komt als kolom in Excel en in het bestand met "
+                                     "alle video's, zodat je per locatie kunt optellen.")
+        f.addRow("Locatie", self.locatie_edit)
+        self.camera_edit = QLineEdit()
+        self.camera_edit.setPlaceholderText("Bijvoorbeeld 130 of Noord")
+        self.camera_edit.setToolTip("Naam of nummer van de camera. Wordt voorgesteld uit de tekst in beeld of de "
+                                    "bestandsnaam. Video's met dezelfde camera krijgen vanzelf dezelfde tellijnen.")
+        f.addRow("Camera", self.camera_edit)
+        right.addWidget(g2)
+
+        # Alles wat vanzelf al goed staat, zit dichtgeklapt.
+        gs = QFrame()
+        gs.setObjectName("kaart")
+        sl = QVBoxLayout(gs)
+        sl.setContentsMargins(14, 12, 10, 12)
+        sl.setSpacing(10)
+        self.ijk_patroon = keuzelijst()
+        for name, (a, b) in snelheid.PATRONEN.items():
+            self.ijk_patroon.addItem(name, (a, b))
+        self.ijk_patroon.addItem("Doorgetrokken lijn (alleen dwarsafstand)", (0.0, 0.0))
+        self.ijk_patroon.addItem("Eigen maat…", None)
+        self.ijk_patroon.setToolTip("Maat van de onderbroken streep waarlangs je de ijklijn tekent.")
+        sl.addLayout(met_info(self.ijk_patroon, *UITLEG["ijk"]))
+        rowi = QHBoxLayout()
+        rowi.setSpacing(6)
+        self.ijk_btn = QPushButton("IJklijn tekenen")
+        self.ijk_btn.setToolTip("Sleep daarna in het beeld een lijn over een onderbroken streep op de weg.")
+        self.start_edit.setToolTip("Het tijdstip waarop de opname begint.")
+        self.ijk_btn.setCheckable(True)
+        self.ijk_btn.toggled.connect(self.toggle_ijk)
+        self.ijk_btn.toggled.connect(lambda _: self.update_hint())
+        self.ijk_wis = QPushButton("Wissen")
+        self.ijk_wis.setToolTip("Haalt de ijklijnen weg; er wordt dan geen snelheid gemeten.")
+        self.ijk_wis.clicked.connect(self.clear_ijk)
+        rowi.addWidget(self.ijk_btn, 1)
+        rowi.addWidget(self.ijk_wis)
+        sl.addLayout(rowi)
+        rowt = QHBoxLayout()
+        rowt.setSpacing(6)
+        self.ijk_status = tekstlabel("", "hint")
+        self.ijk_status.setWordWrap(True)
+        self.ijk_info = InfoKnop()
+        rowt.addWidget(self.ijk_status, 1)
+        rowt.addWidget(self.ijk_info, 0, Qt.AlignTop)
+        sl.addLayout(rowt)
+        right.addSpacing(6)
+        self.ijk_kop = UitklapKop("Snelheid meten", gs)
+        right.addWidget(self.ijk_kop)
+        right.addWidget(gs)
+
+        g3 = QFrame()
+        g3.setObjectName("kaart")
+        f3 = self._formulier(g3)
+        f3.setContentsMargins(14, 12, 14, 14)
+        self.interval = keuzelijst()
         for m in (5, 15, 30, 60):
             self.interval.addItem(f"{m} minuten", m)
         self.interval.setCurrentIndex(1)
-        f.addRow("Tellen per", self.interval)
-        right.addWidget(g2)
-
-        g3 = QGroupBox("Verwerking")
-        f3 = QFormLayout(g3)
-        self.model = QComboBox()
+        self.interval.setToolTip("De tijd per rij in Excel. De ruwe data houdt altijd elke passage apart.")
+        f3.addRow("Tellen per", self.interval)
+        self.model = keuzelijst()
         for key, label in MODEL_LABELS.items():
             self.model.addItem(label, key)
+            self.model.setItemData(self.model.count() - 1, MODEL_UITLEG[key], Qt.ToolTipRole)
         f3.addRow("Model", self.model)
-        self.stride = QComboBox()
+        self.model_uitleg = tekstlabel("", "hint")
+        self.model_uitleg.setWordWrap(True)
+        self.model.currentIndexChanged.connect(self._toon_model)
+        f3.addRow(self.model_uitleg)
+        self._toon_model()
+        self.stride = keuzelijst()
         self.stride.addItem("Automatisch (aanbevolen)", 0)
-        self.stride.setToolTip("Automatisch: overdag elk beeld (mist het minst), in het donker ca. 10 per seconde.")
         self.stride.addItem("Elk beeld", 1)
         self.stride.addItem("Elk 2e beeld (kan missen)", 2)
         self.stride.addItem("Elk 3e beeld", 3)
         self.stride.addItem("Elk 5e beeld (mist het meest)", 5)
-        f3.addRow("Beelden analyseren", self.stride)
+        self.stride.setToolTip("Hoeveel beelden het programma bekijkt. Automatisch bekijkt overdag elk beeld en in het "
+                               "donker ongeveer tien per seconde. Overslaan gaat sneller, maar mist voertuigen.")
+        f3.addRow("Analyse", self.stride)
         self.doubt = QSlider(Qt.Horizontal)
         self.doubt.setRange(30, 90)
         self.doubt.setValue(70)
         self.doubt_label = QLabel()
-        self.doubt.valueChanged.connect(lambda v: self.doubt_label.setText(f"onder {v}% zekerheid"))
+        self.doubt.valueChanged.connect(lambda v: self.doubt_label.setText(f"onder {v}%"))
         self.doubt.valueChanged.emit(70)
         dr = QHBoxLayout()
+        dr.setSpacing(12)
         dr.addWidget(self.doubt)
         dr.addWidget(self.doubt_label)
-        f3.addRow("Twijfelgeval", dr)
+        self.doubt.setToolTip("Is het programma minder zeker van de soort dan dit, dan zet het de telling bij de "
+                              "twijfelgevallen. Hoger = meer nakijken, minder fouten.")
+        f3.addRow("Twijfel", dr)
+        self.probe_btn = QPushButton("Controleer de tellijn nu")
+        self.probe_btn.setToolTip("Dit gebeurt ook vanzelf vlak voor het verwerken.")
+        self.probe_btn.clicked.connect(self.run_probe)
+        f3.addRow(self.probe_btn)
+        self.meer_kop = UitklapKop("Meer opties", g3)
+        right.addLayout(met_info(self.meer_kop, *UITLEG["opties"]))
         right.addWidget(g3)
+        for kop, inhoud in ((self.ijk_kop, gs), (self.meer_kop, g3)):
+            # Meteen naar het opengeklapte deel schuiven, anders lijkt er op een laag scherm niets te gebeuren.
+            kop.toggled.connect(lambda aan, i=inhoud: aan and QTimer.singleShot(30, lambda: self.scroll.ensureWidgetVisible(i, 0, 8)))
         right.addStretch(1)
         for combo in panel.findChildren(QComboBox):
             combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(12)
-        # Aandachtspunten en de startknop blijven altijd in beeld, onder het schuifpaneel.
-        self.checks = QLabel("")
-        self.checks.setWordWrap(True)
-        self.checks.setTextFormat(Qt.RichText)
-        self.checks_box = QScrollArea()
-        self.checks_box.setWidgetResizable(True)
-        self.checks_box.setFrameShape(QScrollArea.NoFrame)
-        self.checks_box.setWidget(self.checks)
-        self.checks_box.setMaximumHeight(170)
-        sv.addWidget(self.checks_box)
-        self.start_btn = QPushButton("Verwerk deze video")
+        # De startknop blijft altijd in beeld, onder het schuifpaneel.
+        self.start_btn = QPushButton("Verwerk video")
         self.start_btn.setObjectName("primary")
         self.start_btn.setEnabled(False)
         self.start_btn.clicked.connect(self.start_processing)
-        sv.addWidget(self.start_btn)
+        self.start_btn.setToolTip("Telt de hele video. Daarna kijk je de twijfelgevallen na.")
+        self.proef_btn = QPushButton("Proef: eerste 5 minuten")
+        self.proef_btn.setEnabled(False)
+        self.proef_btn.setToolTip("Verwerkt alleen de eerste 5 minuten. Daarna zie je de uitkomst en kun je een "
+                                  "controlevideo maken met de teller in beeld, om zelf mee te tellen voordat je de hele "
+                                  "video verwerkt.")
+        self.proef_btn.clicked.connect(lambda: self.start_processing(proef=True))
+        knop = QVBoxLayout()
+        knop.setContentsMargins(0, 0, 12, 0)
+        knop.setSpacing(6)
+        knop.addWidget(self.start_btn)
+        knop.addWidget(self.proef_btn)
+        sv.addLayout(knop)
         lay.addWidget(side, 0)
+        self._toon_leeg(True)
+        self._toon_lijnen()
         self.update_hint()
         return w
 
+    def _toon_model(self):
+        self.model_uitleg.setText(MODEL_UITLEG.get(self.model.currentData(), ""))
+
+    def _toon_leeg(self, leeg: bool):
+        """Zonder video alleen de uitnodiging tonen; de instellingen zeggen dan nog niets."""
+        self.setup_side.setVisible(not leeg)
+        self.setup_kop.setVisible(not leeg)
+        self.setup_lay.setContentsMargins(24, 4, 24 if leeg else 12, 20)
+        if leeg:
+            self.checks_box.hide()
+
+    @staticmethod
+    def _formulier(kaart) -> QFormLayout:
+        f = QFormLayout(kaart)
+        f.setVerticalSpacing(10)
+        f.setHorizontalSpacing(14)
+        f.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        f.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        return f
+
     def open_video_dialog(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Video's kiezen", "", "Video (*.mp4 *.m4v *.avi *.mov *.mkv *.ts);;Alle bestanden (*)")
-        for i, path in enumerate(paths):
-            self.add_video(path, select=(i == len(paths) - 1))
-        self.refresh_list()
+        self.add_videos(paths)
+
+    def add_videos(self, paths: list[str]):
+        """Voegt video's toe en opent de eerste, zodat je van boven naar beneden kunt werken."""
+        if self.bezig() or not paths:
+            return
+        self.store_setup()
+        self.canvas.toon_openen(Path(paths[0]).stem if len(paths) == 1 else f"{len(paths)} video's")
+        QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
+        try:
+            nieuw = [str(Path(q)) for q in paths if str(Path(q)) not in self.projects]
+            for path in paths:
+                self.add_video(path, select=False)
+            self._zelfde_standpunt([q for q in nieuw if q in self.projects])
+            self.refresh_list()
+            eerste = str(Path(paths[0]))
+            if eerste in self.projects:
+                self.open_video(eerste)
+        finally:
+            self.canvas.toon_openen("")
+
+    def _zelfde_standpunt(self, nieuw: list[str]):
+        """Meerdere video's tegelijk toegevoegd zonder dat de camera te herkennen is: één keer vragen of ze op
+        hetzelfde standpunt staan. Dan teken je de tellijnen bij de eerste en krijgen de andere ze vanzelf."""
+        los = [q for q in nieuw if q not in self.follow and not self.projects[q].lines and not self.projects[q].processed
+               and q not in self.follow.values()]
+        if len(los) < 2:
+            return
+        if vraag(self, f"Staan deze {len(los)} video's op hetzelfde standpunt?",
+                 "Dan teken je de tellijnen één keer, bij de eerste video. De andere krijgen dezelfde lijnen en "
+                 "instellingen. Je kunt ze per video nog aanpassen.", "Ja, zelfde lijnen", "Nee, elk apart"):
+            for q in los[1:]:
+                self.follow[q] = los[0]
 
     def copy_from_menu(self):
         if not self.project:
@@ -656,8 +1102,6 @@ class MainWindow(QMainWindow):
         for path, p in self.projects.items():
             if p.lines and p is not self.project:
                 menu.addAction(Path(path).name, lambda p=p: self._copy_from(p))
-        if menu.isEmpty():
-            menu.addAction("Er is nog geen andere video met tellijnen").setEnabled(False)
         menu.exec(self.copy_btn.mapToGlobal(self.copy_btn.rect().bottomLeft()))
 
     def _copy_from(self, src: Project):
@@ -667,13 +1111,14 @@ class MainWindow(QMainWindow):
     def store_setup(self):
         """Neemt de instellingen uit het scherm over in het huidige project en bewaart ze."""
         p = self.project
-        if not p or (self.worker and self.worker.isRunning()):
+        if not p or self.bezig():
             return
         s = p.settings
         s.model, s.frame_stride = self.model.currentData(), self.stride.currentData()
         s.interval_min, s.junction = self.interval.currentData(), self.junction.isChecked()
         s.motorway = self.motorway.isChecked()
         s.doubt_threshold = self.doubt.value() / 100
+        p.locatie, p.camera = self.locatie_edit.text().strip(), self.camera_edit.text().strip()
         if not self._start_unknown:
             p.start = self.start_edit.dateTime().toPython().isoformat()
         if p.lines or p.file.exists():
@@ -692,13 +1137,16 @@ class MainWindow(QMainWindow):
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         cap.release()
         if not ok:
-            QMessageBox.warning(self, "Video", "Deze video kan niet worden geopend.")
+            melding(self, "Deze video gaat niet open", f"{Path(path).name} is verplaatst, verwijderd of beschadigd.")
             return
+        self._toon_leeg(False)
         self.project = self.projects[path]
         p = self.project
+        self.canvas.gekozen = -1
         secs = n / fps
         length = f"{secs / 60:.0f} min" if secs >= 90 else f"{secs:.0f} s"
-        self.video_label.setText(f"{Path(path).name}   ({length}, {frame.shape[1]}×{frame.shape[0]})")
+        self.video_label.setText(Path(path).stem)
+        self.video_label.setToolTip(f"{path}\n{length}, {frame.shape[1]} × {frame.shape[0]} beeldpunten")
         self.canvas.set_frame(frame)
         self.canvas.lines = p.lines
         self._bg = None
@@ -712,6 +1160,10 @@ class MainWindow(QMainWindow):
         self.stride.setCurrentIndex(max(0, self.stride.findData(p.settings.frame_stride)))
         self.interval.setCurrentIndex(max(0, self.interval.findData(p.settings.interval_min)))
         self.doubt.setValue(int(p.settings.doubt_threshold * 100))
+        if not p.camera:
+            p.camera = camera_uit_naam(path) or klok.camera(frame)      # voorstel; de gebruiker kan het aanpassen
+        self.locatie_edit.setText(p.locatie)
+        self.camera_edit.setText(p.camera)
         self._start_unknown = not p.start
         dt = p.start_dt() or datetime.now().replace(microsecond=0)
         self.start_edit.blockSignals(True)
@@ -725,8 +1177,10 @@ class MainWindow(QMainWindow):
             self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(20, Qt.SmoothTransformation))
         else:
             self.clock_img.setPixmap(QPixmap())
-            self.clock_img.setText("geen klok gevonden")
+        # Uit de klok gelezen: dan valt er niets te vergelijken.
+        self.opname.setRowVisible(self.clock_img, box is not None and p.start_bron != "klok")
         self.start_edit.setToolTip({"klok": "Gelezen uit de klok in beeld.",
+                                    "bestandsnaam+jaar": "Uit de bestandsnaam.",
                                     "bestandsnaam": "Uit de bestandsnaam; het jaar staat daar niet in en is geschat."}
                                    .get(p.start_bron, ""))
         self.frame_size = (frame.shape[1], frame.shape[0])
@@ -743,60 +1197,109 @@ class MainWindow(QMainWindow):
         self.refresh_list()
 
     def refresh_lines(self):
+        kies = self.canvas.gekozen
+        self.line_list.blockSignals(True)
         self.line_list.clear()
-        for l in self.project.lines:
-            self.line_list.addItem(l.name)
-        self.canvas.update()
+        for i, l in enumerate(self.project.lines):
+            it = QListWidgetItem(stijl.stip(LINE_COLORS[i % len(LINE_COLORS)]), l.name)
+            it.setFlags(it.flags() | Qt.ItemIsEditable)
+            it.setToolTip("Dubbelklik om de naam te wijzigen")
+            self.line_list.addItem(it)
+        n = len(self.project.lines)
+        self.line_list.setFixedHeight(min(4, max(1, n)) * max(30, self.line_list.sizeHintForRow(0)) + 2)
+        if 0 <= kies < n:
+            self.line_list.setCurrentRow(kies)
+        self.line_list.blockSignals(False)
         self.start_btn.setEnabled(bool(self.project.lines))
+        self.proef_btn.setEnabled(bool(self.project.lines))
+        klaar = self.project.processed and not self.project.proef_s
+        self.start_btn.setText("Opnieuw verwerken" if klaar else "Verwerk hele video" if self.project.processed else "Verwerk video")
         self.canvas.langs = self._langs(self.project)
+        self.copy_btn.setVisible(not self.project.lines and any(p.lines for p in self.projects.values() if p is not self.project))
+        self._lijn_gekozen()
+        self._toon_lijnen()
+        self.update_hint()
         self.sync_followers()
         self.refresh_list()
         self.refresh_checks()
+
+    def _toon_lijnen(self):
+        heeft = bool(self.project and self.project.lines)
+        self.geen_lijn.setVisible(not heeft)
+        self.line_list.setVisible(heeft)
+
+    def _lijnen_gewijzigd(self):
+        """De gebruiker heeft de lijnen van deze video aangepast: niet langer een andere video volgen."""
+        self.follow.pop(self.project.video, None)
+        self.refresh_lines()
 
     def add_line(self, a, b):
         if not self.project:
             return
         used = {l.name for l in self.project.lines}
-        name = next(f"Lijn {c}" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if f"Lijn {c}" not in used)
         if self.junction.isChecked():
             name = next(f"Arm {k}" for k in range(1, 99) if f"Arm {k}" not in used)
-            new, ok = QInputDialog.getText(self, "Arm van het kruispunt",
-                                           "Naam van deze arm (straatnaam, of Noord/Oost/Zuid/West):", text=name)
-            if ok and new.strip() and new.strip() not in used:
-                name = new.strip()
-        self.follow.pop(self.project.video, None)
+        else:
+            name = next(f"Lijn {c}" for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if f"Lijn {c}" not in used)
         self.project.lines.append(CountLine(name, a, b))
-        self.refresh_lines()
+        self.canvas.gekozen = len(self.project.lines) - 1
+        self._lijnen_gewijzigd()
+        if self.junction.isChecked():
+            self.rename_line()             # meteen de naam van de arm laten typen
+
+    def kies_lijn(self, i: int):
+        if i < 0:
+            self.line_list.clearSelection()
+            self.line_list.setCurrentRow(-1)
+        else:
+            self.line_list.setCurrentRow(i)
+
+    def _lijn_gekozen(self):
+        gekozen = bool(self.line_list.selectedItems())
+        self.canvas.gekozen = self.line_list.currentRow() if gekozen else -1
+        self.canvas.update()
+        self.line_row.setVisible(gekozen)
+        for b in self.line_btns:
+            b.setEnabled(gekozen)
+
+    def _lijn_versleept(self, _i: int):
+        self._lijnen_gewijzigd()
 
     def _sel_line(self):
-        i = self.line_list.currentRow()
-        return i if self.project and 0 <= i < len(self.project.lines) else None
+        i = self.canvas.gekozen
+        return i if self.project and 0 <= i < len(self.project.lines) and not self.bezig() else None
 
     def rename_line(self):
         i = self._sel_line()
-        if i is None:
+        if i is not None:
+            self.line_list.setFocus()
+            self.line_list.editItem(self.line_list.item(i))
+
+    def _lijn_hernoemd(self, it):
+        i = self.line_list.row(it)
+        naam = it.text().strip()
+        l = self.project.lines[i]
+        if naam == l.name:
             return
-        name, ok = QInputDialog.getText(self, "Tellijn", "Naam (bijvoorbeeld ‘Noord’ of ‘Dorpsstraat’):",
-                                        text=self.project.lines[i].name)
-        if ok and name.strip():
-            self.project.lines[i].name = name.strip()
-            self.follow.pop(self.project.video, None)
-            self.refresh_lines()
+        if naam and naam not in {x.name for x in self.project.lines}:       # leeg of dubbel: oude naam blijft staan
+            self.project.telkeuze.hernoem_lijn(l.name, naam)
+            l.name = naam
+        QTimer.singleShot(0, self._lijnen_gewijzigd)     # pas na het sluiten van het invulveld de lijst verversen
 
     def flip_line(self):
         i = self._sel_line()
         if i is not None:
             l = self.project.lines[i]
             l.p1, l.p2 = l.p2, l.p1
-            self.follow.pop(self.project.video, None)
-            self.refresh_lines()
+            self.project.telkeuze.keer_lijn_om(l.name)
+            self._lijnen_gewijzigd()
 
     def delete_line(self):
         i = self._sel_line()
         if i is not None:
             del self.project.lines[i]
-            self.follow.pop(self.project.video, None)
-            self.refresh_lines()
+            self.canvas.gekozen = -1
+            self._lijnen_gewijzigd()
 
     # ---------------------------------------------------------------- Snelheid
     def toggle_ijk(self, on):
@@ -823,17 +1326,19 @@ class MainWindow(QMainWindow):
             return
         pat = self.ijk_patroon.currentData()
         if pat is None:
-            st, ok1 = QInputDialog.getDouble(self, "Eigen maat", "Lengte van een streep (m):", 3.0, 0.1, 50, 2)
-            gp, ok2 = QInputDialog.getDouble(self, "Eigen maat", "Tussenruimte tussen twee strepen (m):", 9.0, 0.1, 100, 2)
-            if not (ok1 and ok2):
+            st, ok = QInputDialog.getDouble(self, "Eigen maat", "Lengte van een streep, in meter", 3.0, 0.1, 50, 2)
+            if not ok:
+                return
+            gp, ok = QInputDialog.getDouble(self, "Eigen maat", "Ruimte tussen twee strepen, in meter", 9.0, 0.1, 100, 2)
+            if not ok:
                 return
             pat = (st, gp)
         lijnen = self.canvas.ijklijnen
         lat = 0.0
         if lijnen:
             lat, ok = QInputDialog.getDouble(
-                self, "IJklijn", "Afstand dwars op de weg tot de eerste ijklijn, in meter (rijstrook op de autosnelweg: "
-                "3,5 m; negatief = aan de andere kant). Voor de snelheid hoeft dit niet precies te kloppen.",
+                self, "Tweede ijklijn", "Afstand tot de eerste ijklijn, in meter.\nEen rijstrook op de snelweg is 3,5 meter.\n"
+                "Ligt hij aan de andere kant, typ dan een min ervoor.",
                 3.5 * len(lijnen), -60, 60, 2)
             if not ok:
                 return
@@ -843,8 +1348,9 @@ class MainWindow(QMainWindow):
         else:
             lijn.punten = snelheid.zoek_strepen(self._background(), lijn)
             if len(lijn.punten) < 8:
-                self.ijk_status.setText("Langs deze lijn zijn geen vier of meer streepjes gevonden. Teken precies over "
-                                        "de onderbroken streep en zo lang mogelijk (tot ver in beeld).")
+                self._ijk_tekst(f"<span style='color:{stijl.ROOD}'>Geen streepjes gevonden</span>", "Geen streepjes gevonden",
+                                "Er zijn minstens vier streepjes nodig. Teken precies over de onderbroken streep, en zo "
+                                "lang mogelijk: van dichtbij tot ver in beeld.")
                 return
         lijnen.append(lijn)
         self.project.ijking = None
@@ -858,7 +1364,7 @@ class MainWindow(QMainWindow):
         self.follow.pop(self.project.video, None)
         self.show_ijk_status()
         if fout:
-            self.ijk_status.setText(f"<span style='color:#b00020'>Geen snelheid: {fout}</span>")
+            self._ijk_tekst(f"<span style='color:{stijl.ROOD}'>De ijking lukt niet</span>", "De ijking lukt niet", fout)
         self.canvas.update()
         if self.project.lines or self.project.file.exists():
             self.project.save()
@@ -876,38 +1382,38 @@ class MainWindow(QMainWindow):
             self.project.save()
         self.sync_followers()
 
+    def _ijk_tekst(self, kort: str, titel: str = "", uitleg: str = ""):
+        self.ijk_status.setText(kort)
+        self.ijk_info.zet(titel, uitleg)
+        self.ijk_info.setVisible(bool(uitleg))
+
     def show_ijk_status(self):
         self.refresh_checks()
-        self.ijk_status.setToolTip("")
         c = self.project.ijking if self.project else None
         n = len(self.canvas.ijklijnen)
+        self.ijk_wis.setEnabled(n > 0)
         if c is None:
-            self.ijk_status.setText("Geen snelheid: teken twee onderbroken ijklijnen." if n == 0 else
-                                    f"{n} ijklijn(en) getekend. Nodig: twee onderbroken lijnen langs de weg (de tweede "
-                                    f"mag op de andere rijbaan liggen).")
+            self._ijk_tekst(f"{min(n, 2)} van 2 ijklijnen getekend" if n else "Teken twee ijklijnen langs de weg.")
             return
-        self.ijk_status.setText(
-            f"<span style='color:#1a7f37'>Snelheid wordt gemeten</span> op {c.y_max - c.y_min:.0f} m weg "
-            f"(±{nl(c.rel_fout * 196)}%). Klopt het gele raster met de weg (vakjes van 6 m lang, 3,5 m breed)? "
-            f"Dan is de ijking goed.")
-        self.ijk_status.setToolTip(
-            f"Controle: {c.controle}. Restfout {nl(c.rest_px)} beeldpunt. Onzekerheid van de schaal "
-            f"±{nl(c.rel_fout * 196)}% (95%). Snelheid wordt alleen op dit stuk gemeten, tot ca. 12 m naast de "
-            f"buitenste ijklijn.")
+        self._ijk_tekst(
+            f"<span style='color:{stijl.GROEN}'>✓ Snelheid wordt gemeten</span>", "Snelheid wordt gemeten",
+            f"Op {c.y_max - c.y_min:.0f} meter weg, met een marge van {nl(c.rel_fout * 196)}%. Klopt het gele raster met "
+            f"de weg, dan is de ijking goed.<br><br>Controle: {c.controle}. Restfout {nl(c.rest_px)} beeldpunt. Buiten dit "
+            f"stuk, en verder dan ongeveer 12 meter naast de buitenste ijklijn, wordt geen snelheid gemeten.")
 
     # ---------------------------------------------------------------- Hulp bij het instellen
     def update_hint(self):
+        heeft = bool(self.project and self.project.lines)
         if self.ijk_btn.isChecked():
-            t = ("<b>IJklijn:</b> sleep precies over een onderbroken streep, van dichtbij tot zo ver mogelijk in "
-                 "beeld. Teken daarna een tweede lijn over de streep ernaast (mag op de andere rijbaan).")
+            t, info = "Sleep over een onderbroken streep, van dichtbij tot veraf.", "ijk"
         elif self.junction.isChecked():
-            t = ("<b>Kruispunt:</b> teken op élke arm één lijn dwars over alle rijstroken, een stukje van het "
-                 "midden af. Laat de lijnen van naast elkaar liggende armen op elkaar aansluiten, zodat er geen "
-                 "gat is waar verkeer tussendoor kan.")
+            t, info = "Sleep op elke arm een lijn dwars over de weg.", "kruispunt"
+        elif heeft:
+            t, info = "De pijl wijst de richting ‘heen’ aan.", "tellijn"
         else:
-            t = ("<b>Tellijn:</b> sleep dwars over de hele weg, van berm tot berm, liefst midden in beeld. "
-                 "De pijl wijst de richting ‘heen’ aan. Twijfel? Klik op ‘Controleer met proefbeelden’.")
+            t, info = "Sleep een lijn dwars over de weg.", "tellijn"
         self.hint.setText(t)
+        self.hint_info.zet(*UITLEG[info])
 
     def on_junction(self, on):
         self.canvas.junction = on
@@ -950,173 +1456,303 @@ class MainWindow(QMainWindow):
         if pr is not None:
             out += instelcheck.proef_punten(pr)
         if p is self.project and self._start_unknown:
-            out.append(instelcheck.Punt(1, "Vul de begintijd van de opname in (vergelijk met de klok in beeld). "
-                                           "Anders kloppen de tijden in Excel niet."))
+            out.append(instelcheck.Punt(1, "Er is geen begintijd gevonden. Vul rechts in wanneer de opname "
+                                           "begint, anders kloppen de tijden in Excel niet.", "Vul de begintijd in"))
+        naam, met_jaar = start_from_filename(p.video)
+        if p.start_bron == "hand" and naam is not None and met_jaar and p.start_dt() \
+                and abs((p.start_dt() - naam).total_seconds()) > 60:
+            out.append(instelcheck.Punt(1, f"De ingevulde begintijd ({p.start_dt():%d-%m-%Y %H:%M:%S}) wijkt af van de "
+                                           f"bestandsnaam ({naam:%d-%m-%Y %H:%M:%S}). Controleer welke klopt.",
+                                        "Klopt de begintijd?"))
         elif p.start_bron == "bestandsnaam":
             out.append(instelcheck.Punt(1, "De begintijd komt uit de bestandsnaam; het jaar staat daar niet in en is "
-                                           "geschat. Vergelijk met de klok in beeld."))
+                                           "geschat. Vergelijk met de klok in beeld.", "Klopt de begintijd?"))
         return out
 
     def refresh_checks(self):
+        """Per aandachtspunt één korte regel, met de volledige uitleg achter de info-knop."""
         if not hasattr(self, "checks"):
             return
-        self._refresh_checks()
-        self.checks_box.setVisible(bool(self.checks.text()))
-        if self.checks.text():
-            self.checks_box.setFixedHeight(min(190, self.checks.heightForWidth(self.checks_box.width() - 16) + 8))
-
-    def _refresh_checks(self):
+        while self.checks.count():
+            oud = self.checks.takeAt(0).widget()
+            oud.hide()
+            oud.deleteLater()
         p = self.project
-        if not p or not p.lines and not getattr(self, "frame_size", None):
-            self.checks.setText("")
+        if not p or not p.lines or p.processed:
+            self.checks_box.hide()
             return
-        pts = self.check_points(p, getattr(self, "frame_size", None))
-        pr = self._proef(p)
-        if not pts:
-            ok = "Gecontroleerd met proefbeelden: geen verkeer langs de lijneinden." if pr else \
-                 "Geen aandachtspunten. Klik eventueel op ‘Controleer met proefbeelden’."
-            self.checks.setText(f"<span style='color:#1a7f37'>✔ {ok}</span>")
-            return
-        rows = "".join(f"<li style='color:{'#b00020' if q.ernst > 1 else '#9a6700'}'>{q.tekst}</li>" for q in pts)
-        self.checks.setText(f"<b>Aandachtspunten</b><ul style='margin-left:-20px'>{rows}</ul>")
+        pts = sorted(self.check_points(p, getattr(self, "frame_size", None)), key=lambda q: -q.ernst)
+        regels = [(stijl.ROOD if q.ernst > 1 else "#ff9f0a", q.kort or q.tekst, q.tekst) for q in pts[:3]]
+        if len(pts) > 3:
+            regels.append(("#a9a9af", f"Nog {len(pts) - 3}", "<br><br>".join(q.tekst for q in pts[3:])))
+        if not pts and self._proef(p):
+            regels = [("#30a14e", "De tellijn ligt goed", "Op de proefbeelden reed er geen verkeer langs de uiteinden van de lijn.")]
+        for kleur, kort, lang in regels:
+            rij = QWidget()
+            rl = QHBoxLayout(rij)
+            rl.setContentsMargins(0, 3, 0, 3)
+            rl.setSpacing(8)
+            stip = QLabel()
+            stip.setPixmap(stijl.stip(kleur).pixmap(QSize(14, 14)))
+            rl.addWidget(stip)
+            rl.addWidget(tekstlabel(kort, "vaknaam"))
+            rl.addWidget(InfoKnop(kort, lang))
+            rl.addStretch(1)
+            self.checks.addWidget(rij)
+        self.checks_box.setVisible(bool(regels))
 
     def run_probe(self):
-        p = self.project
-        if not p or not p.lines:
+        if self.project and self.project.lines:
+            self.store_setup()
+            self._controleer([self.project], None)
+
+    def _controleer(self, projects: list[Project], daarna):
+        """Kijkt op proefbeelden of de tellijnen goed liggen en roept daarna `daarna` aan."""
+        if self.bezig():
             return
-        self.store_setup()
-        self.probe_btn.setEnabled(False)
-        self.probe_btn.setText("Bezig met proefbeelden…")
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        QApplication.processEvents()
-        try:
-            model = pipeline.model_for(p)
-            if self._probe_det is None or self._probe_det[0] != model:
-                self._probe_det = (model, Detector(model, conf=0.3))
-            frames = instelcheck.sample_frames(p.video, 24)
-            pr = instelcheck.proefbeelden(frames, self._probe_det[1], p.lines)
-        except Exception as e:  # noqa: BLE001 - de gebruiker moet gewoon verder kunnen
-            QMessageBox.warning(self, "Controle", f"De controle met proefbeelden lukte niet:\n{e}")
+        todo = [p for p in projects if self._proef(p) is None]
+        if not todo:
+            if daarna:
+                daarna()
             return
-        finally:
-            QApplication.restoreOverrideCursor()
-            self.probe_btn.setEnabled(True)
-            self.probe_btn.setText("Controleer met proefbeelden")
-        pr.lijnen = self._sig(p)
-        self.proef[p.video] = pr
-        self.canvas.langs = self._langs(p)
-        self.canvas.update()
-        self.refresh_checks()
+        self._zet_vast(True)
+        self.start_btn.setText("Tellijn controleren…")
+        self._proef_draad = ProefDraad(todo, self._proef_det)
+        self._proef_draad.klaar.connect(self._proef_klaar)
+        self._proef_draad.finished.connect(lambda: self._controle_klaar(daarna))
+        self._proef_draad.start()
+
+    def _proef_klaar(self, video: str, uit):
+        if isinstance(uit, instelcheck.Proef):       # lukt de controle niet, dan gaat het verwerken gewoon door
+            self.proef[video] = uit
+
+    def _controle_klaar(self, daarna):
+        gestopt = self._proef_draad.stop
+        self._proef_draad = None
+        self._zet_vast(False)
+        if gestopt:
+            return
+        self.refresh_lines()
+        if daarna:
+            daarna()
+
+    def _zet_vast(self, vast: bool):
+        self.setFocus()  # anders springt de focus naar het eerstvolgende onderdeel dat nog aan staat
+        for onderdeel in (self.canvas, self.scroll, self.start_btn, self.video_list, self.add_btn, self.rm_btn, self.copy_btn):
+            onderdeel.setEnabled(not vast)
+        self.tabs.tabBar().setEnabled(not vast)
 
     def confirm_start(self, projects: list[Project]) -> bool:
-        """Waarschuwt vóór het verwerken als de instelling tellingen kan missen."""
-        lines = []
+        """Vraagt vóór het verwerken alleen iets als de instelling tellingen kan missen."""
+        punten = []
         for p in projects:
-            ernstig = [q.tekst for q in self.check_points(p, getattr(self, "frame_size", None) if p is self.project else None)
-                       if q.ernst > 1]
-            if ernstig:
-                lines.append(f"{Path(p.video).name}:\n  • " + "\n  • ".join(ernstig))
-        if not lines:
+            maat = getattr(self, "frame_size", None) if p is self.project else None
+            punten += [(p, q) for q in self.check_points(p, maat) if q.ernst > 1]
+        if not punten:
             return True
-        return QMessageBox.question(
-            self, "Instelling controleren",
-            "Er zijn aandachtspunten waardoor voertuigen gemist kunnen worden:\n\n" + "\n\n".join(lines[:5])
-            + ("\n\n…" if len(lines) > 5 else "") + "\n\nToch verwerken?") == QMessageBox.Yes
+        if len(projects) == 1:
+            kop, tekst = punten[0][1].kort, "<br><br>".join(q.tekst for _, q in punten[:3])
+        else:
+            namen = list(dict.fromkeys(Path(p.video).name for p, _ in punten))
+            kop = f"Bij {len(namen)} {'video' if len(namen) == 1 else 'videos'} klopt de tellijn misschien niet".replace("videos", "video's")
+            tekst = "<br>".join(namen[:5]) + ("<br>…" if len(namen) > 5 else "") + "<br><br>Daar kunnen voertuigen gemist worden."
+        return vraag(self, kop, tekst, "Toch verwerken", "Lijn aanpassen", gevaar=True)
 
     # ---------------------------------------------------------------- 2. Verwerken
     def _build_run(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.run_status = QLabel("")
-        self.run_status.setObjectName("big")
-        lay.addWidget(self.run_status)
-        self.bar = QProgressBar()
-        lay.addWidget(self.bar)
-        self.run_detail = QLabel("")
-        lay.addWidget(self.run_detail)
-        self.preview = QLabel()
-        self.preview.setAlignment(Qt.AlignCenter)
-        self.preview.setStyleSheet("background:#202020;")
-        self.preview.setMinimumHeight(360)
-        lay.addWidget(self.preview, 1)
+        lay.setContentsMargins(24, 4, 24, 20)
+        lay.setSpacing(12)
+        kop = QHBoxLayout()
+        tekst = QVBoxLayout()
+        tekst.setSpacing(2)
+        self.run_status = tekstlabel("", "titel")
+        tekst.addWidget(self.run_status)
+        regel = QHBoxLayout()
+        regel.setSpacing(4)
+        self.run_detail = tekstlabel("", "uitleg")
+        self.run_info = InfoKnop()
+        regel.addWidget(self.run_detail)
+        regel.addWidget(self.run_info)
+        regel.addStretch(1)
+        tekst.addLayout(regel)
+        kop.addLayout(tekst, 1)
         self.stop_btn = QPushButton("Stoppen")
         self.stop_btn.setObjectName("danger")
         self.stop_btn.clicked.connect(self.stop_processing)
-        lay.addWidget(self.stop_btn, 0, Qt.AlignRight)
+        kop.addWidget(self.stop_btn, 0, Qt.AlignVCenter)
+        lay.addLayout(kop)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        lay.addWidget(self.bar)
+        self.preview = BeeldVlak(omlijst=False)
+        self.preview.setAlignment(Qt.AlignCenter)
+        self.preview.setMinimumHeight(240)
+        self.preview.setFocusPolicy(Qt.ClickFocus)
+        lay.addWidget(self.preview, 1)
         return w
 
-    def start_processing(self):
+    def start_processing(self, proef: bool = False):
         p = self.project
-        if p.processed and any(e.status not in ("auto", BESIDE) for e in p.events):
-            if QMessageBox.question(self, "Opnieuw verwerken", "Deze video is al verwerkt en er zijn tellingen "
-                                    "gecontroleerd. Opnieuw verwerken wist die controles. Doorgaan?") != QMessageBox.Yes:
+        if self.bezig() or not p or not p.lines:
+            return
+        if p.processed and not p.proef_s and any(e.status not in ("auto", BESIDE) for e in p.events):
+            if not vraag(self, "Opnieuw verwerken?", "Je hebt tellingen van deze video gecontroleerd. Die controles gaan verloren.",
+                         "Opnieuw verwerken", gevaar=True):
                 return
         self.store_setup()
-        if not self.confirm_start([p]):
-            return
-        self._start([p])
+        self._controleer([p], lambda: self.confirm_start([p]) and self._start([p], PROEF_S if proef else 0.0))
 
     def start_all(self):
+        if self.bezig():
+            return
         self.store_setup()
         todo = [p for p in self.projects.values() if p.lines and not p.processed]
-        if todo and self.confirm_start(todo):
-            self._start(todo)
+        if todo:
+            self._controleer(todo, lambda: self.confirm_start(todo) and self._start(todo))
 
-    def _start(self, projects: list[Project]):
+    def _start(self, projects: list[Project], proef_s: float = 0.0):
         for p in projects:
             p.processed = False
+            p.proef_s = proef_s
             p.save()
-        self.player.timer.stop()
+        # Een al verwerkte video die nu niet opnieuw wordt verwerkt, blijft na te kijken tijdens het verwerken.
+        review = bool(self.project and self.project.processed)
+        if not review:
+            self.player.timer.stop()
+        self.setFocus()
         self.tabs.setTabEnabled(1, True)
         self.tabs.setTabEnabled(0, False)
-        self.tabs.setTabEnabled(2, False)
+        self.tabs.setTabEnabled(2, review)
         self.tabs.setCurrentIndex(1)
-        self.video_list.setEnabled(False)
-        self.run_title = ""
-        self.run_status.setText("Modellen laden…")
-        self.bar.setValue(0)
+        self.add_btn.setEnabled(False)
+        self._run_naam = ""
+        self._busy = None
+        self.run_detail.setText("Dit duurt even")
+        self.run_info.hide()
+        if projects[0] is self.project and self.canvas.pix:
+            self.preview.toon(self.canvas.pix)         # het beeld staat stil tot het tellen begint
+        else:
+            self.preview.setPixmap(QPixmap())
+        self.run_status.setText("Voorbereiden…")
+        self.bar.setRange(0, 0)
         self.stop_btn.setEnabled(True)
-        self.worker = Worker(projects)
+        self.preview.setFocus()                        # niet op Stoppen: een spatie zou het verwerken afbreken
+        self.worker = Worker(projects, proef_s, self.tegelijk.isChecked() and bool(self._gpu))
         self.worker.progress.connect(self.on_progress)
+        self.worker.progressVan.connect(self.on_progress_van)
+        self._lopend = set()
         self.worker.videoStarted.connect(self.on_video_started)
-        self.worker.videoDone.connect(lambda _: self.refresh_list())
+        self.worker.videoDone.connect(self.on_video_done)
         self.worker.done.connect(self.on_done)
         self.worker.failed.connect(self.on_failed)
         self.worker.start()
         self.refresh_list()
 
     def on_video_started(self, i, n, name):
-        self.run_title = f"Video {i} van {n}: {name}" if n > 1 else name
+        if self.worker and self.worker.naast_elkaar:
+            # Twee tegelijk: het grote beeld volgt de eerste die loopt, de lijst links toont ze allebei.
+            self._lopend.add(i - 1)
+            self._lijst_status(self.worker.projects[i - 1].video, "Voorbereiden…")
+            if i - 1 != min(self._lopend):
+                return
+        self._run_naam = f"Video {i} van {n}   ·   " if n > 1 else ""
+        self.run_status.setText("Voorbereiden…")
+        self.run_detail.setText(f"{self._run_naam}{name}")
+        self.run_info.hide()
+        self.bar.setRange(0, 0)
         self._busy = self.worker.projects[i - 1].video if self.worker else None
+        self._busy_tekst = ""
         self.refresh_list()
 
     def stop_processing(self):
-        if self.worker:
+        if self.worker and vraag(self, "Stoppen met verwerken?", "Wat tot nu toe is geteld, blijft bewaard. De rest van de "
+                                 "video telt niet mee.", "Stoppen", "Doorgaan", gevaar=True) and self.worker.isRunning():
             self.worker.stop = True
             self.stop_btn.setEnabled(False)
+            self.run_detail.setText("Bezig met stoppen…")
 
     def on_progress(self, pr):
-        self.bar.setMaximum(max(1, pr.total))
-        self.bar.setValue(pr.frame)
-        if pr.phase == "categorie":
-            self.run_status.setText(f"{self.run_title}: categorieën bepalen ({pr.frame} van {pr.total})")
+        if self.worker is None or self.worker.stop:
             return
-        fps = self.worker.projects[0].fps if self.worker else 25.0
+        if pr.phase in ("klok", "proef"):
+            # Voorbereiding per video. Bij een video op een netwerk- of cloudmap kan dit minuten duren.
+            self.run_status.setText("Voorbereiden…")
+            wat = "De klok in beeld lezen" if pr.phase == "klok" else f"Het beeld beoordelen ({pr.frame} van {pr.total})"
+            self.run_detail.setText(f"{self._run_naam}{wat}")
+            self.run_info.zet("Voorbereiden", "Voor het tellen leest het programma de klok in beeld en bekijkt het een "
+                              "aantal plekken in de video. Staat de video op een netwerk- of cloudmap, zoals Google "
+                              "Drive, dan kan dat enkele minuten duren. Bij een volgende keer met dezelfde video wordt "
+                              "deze stap overgeslagen.")
+            self.run_info.show()
+            return
+        if pr.frame == 0 and pr.phase != "categorie":
+            return                         # nog geen snelheid bekend, dus ook geen resterende tijd
+        self.bar.setRange(0, max(1, pr.total))
+        self.bar.setValue(pr.frame)
+        # Ook in de lijst links, zodat de voortgang te zien is terwijl je een andere video nakijkt.
+        deel = int(100 * pr.frame / max(1, pr.total))
+        tekst = "Soorten bepalen…" if pr.phase == "categorie" else f"Bezig: {deel}%, {pr.counted} geteld"
+        if tekst != getattr(self, "_busy_tekst", ""):
+            self._busy_tekst = tekst
+            self._lijst_status(getattr(self, "_busy", None), tekst)
+        if pr.phase == "categorie":
+            self.run_status.setText("Voertuigsoorten bepalen")
+            self.run_detail.setText(f"{self._run_naam}{pr.frame} van {pr.total}")
+            self.run_info.hide()
+            return
+        fps = self.worker.projects[0].fps or 25.0
         left = (pr.total - pr.frame) / max(pr.fps, 1e-6)
-        self.run_status.setText(f"{self.run_title}: {pr.counted} {'voertuig' if pr.counted == 1 else 'voertuigen'} geteld")
-        night = f" · donker beeld, model {MODEL_LABELS.get(pr.model, pr.model)}" if pr.dark and pr.model else ""
-        self.run_detail.setText(f"{self.worker.device}{night}   |   {nl(pr.fps / fps)}× afspeelsnelheid "
-                                f"({pr.fps:.0f} beelden per seconde)   |   nog ongeveer {int(left // 60)} min {int(left % 60)} s")
+        self.run_status.setText(f"{pr.counted} geteld")
+        self.run_detail.setText(self._run_naam + resttijd(left))
+        nacht = f"<br>Donker beeld, model {MODEL_LABELS.get(pr.model, pr.model)}." if pr.dark and pr.model else ""
+        self.run_info.zet("Zo snel gaat het", f"Rekent op: {self.worker.device}.<br>{nl(pr.fps / fps)}× afspeelsnelheid "
+                          f"({pr.fps:.0f} beelden per seconde).{nacht}")
+        self.run_info.show()
         if pr.preview is not None:
-            self.preview.setPixmap(to_pixmap(pr.preview).scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            self.preview.toon(to_pixmap(pr.preview))
+
+    def on_video_done(self, video):
+        if self.worker and self.worker.naast_elkaar:
+            self._lopend -= {i for i, p in enumerate(self.worker.projects) if p.video == video}
+        self.refresh_list()
+
+    def on_progress_van(self, i, pr):
+        """Voortgang van één van de video's die naast elkaar lopen."""
+        if self.worker is None or self.worker.stop or i >= len(self.worker.projects):
+            return
+        video = self.worker.projects[i].video
+        deel = int(100 * pr.frame / max(1, pr.total))
+        tekst = ("Voorbereiden…" if pr.phase in ("klok", "proef", "laden") or (pr.frame == 0 and pr.phase != "categorie")
+                 else "Soorten bepalen…" if pr.phase == "categorie" else f"Bezig: {deel}%, {pr.counted} geteld")
+        self._lijst_status(video, tekst)
+        if self._lopend and i == min(self._lopend):
+            if self._busy != video:
+                n = len(self.worker.projects)
+                self._run_naam = f"Video {i + 1} van {n}, twee tegelijk   ·   "
+            self._busy, self._busy_tekst = video, tekst
+            self.on_progress(pr)
+
+    def _lijst_status(self, video, tekst: str):
+        for i in range(self.video_list.count()):
+            it = self.video_list.item(i)
+            if it.data(Qt.UserRole) == video:
+                it.setText(f"{Path(video).name}\n{tekst}")
 
     def _after_run(self):
+        self.worker.wait()                 # de draad is klaar met rekenen; na dit punt mag alles weer
+        self.setFocus()
         self.tabs.setTabEnabled(0, True)
-        self.video_list.setEnabled(True)
+        self.tabs.setTabEnabled(1, False)
+        self.add_btn.setEnabled(True)
         self.refresh_list()
 
     def on_done(self):
+        reviewing = self.tabs.currentIndex() == 2 and self.project is not None and self.project.processed
         self._after_run()
+        if reviewing:
+            return              # de gebruiker kijkt een andere video na: daar blijven
         target = self.project if (self.project and self.project.processed) else next(
             (p for p in self.worker.projects if p.processed), None)
         if target:
@@ -1128,155 +1764,429 @@ class MainWindow(QMainWindow):
     def on_failed(self, msg):
         self._after_run()
         self.tabs.setCurrentIndex(0)
-        QMessageBox.critical(self, "Verwerken mislukt", msg)
+        melding(self, "Het verwerken is niet gelukt", msg)
 
     # ---------------------------------------------------------------- 3. Controleren
     def _build_review(self):
         w = QWidget()
         lay = QVBoxLayout(w)
-        self.review_status = QLabel("")
-        self.review_status.setObjectName("big")
-        lay.addWidget(self.review_status)
+        lay.setContentsMargins(24, 4, 24, 20)
+        lay.setSpacing(14)
         top = QHBoxLayout()
-        self.filter = QComboBox()
-        self.filter.addItem("Twijfelgevallen (nog te controleren)", "todo")
-        self.filter.addItem("Alle tellingen", "all")
-        self.filter.addItem("Gecorrigeerd of verwijderd", "changed")
-        self.filter.addItem("Langs het einde van een tellijn", "beside")
-        for c in CATEGORIES:
-            self.filter.addItem(f"Alleen: {c}", c)
+        top.setSpacing(8)
+        kop = QVBoxLayout()
+        kop.setSpacing(2)
+        self.review_status = tekstlabel("", "titel")
+        kop.addWidget(self.review_status)
+        regel = QHBoxLayout()
+        regel.setSpacing(4)
+        self.review_sub = tekstlabel("", "uitleg")
+        self.review_info = InfoKnop(*UITLEG["toetsen"])
+        regel.addWidget(self.review_sub)
+        regel.addWidget(self.review_info)
+        regel.addStretch(1)
+        kop.addLayout(regel)
+        top.addLayout(kop, 1)
+        self.filter = keuzelijst()
+        self.filter.setMaxVisibleItems(24)
         self.filter.currentIndexChanged.connect(lambda _: self.fill_table())
-        top.addWidget(QLabel("Toon:"))
-        top.addWidget(self.filter)
-        top.addStretch(1)
+        self.export_btn = QPushButton("Exporteren")
+        stijl.knopicoon(self.export_btn, "export")
+        menu = QMenu(self.export_btn)
+        menu.setToolTipsVisible(True)
         for text, fn, tip in (
-                ("Exporteer Excel", self.do_export_excel, "Tabellen van deze video, plus het tabblad Ruwe data (één rij per passage)."),
-                ("Exporteer CSV", self.do_export_csv, "Ruwe data van deze video: één rij per passage, voor draaitabellen."),
-                ("Ruwe data alle video's", self.do_export_all, "Eén totaalbestand (Excel of CSV) met de ruwe data van alle verwerkte video's in de lijst.")):
-            b = QPushButton(text)
-            b.setObjectName("primary")
-            b.setToolTip(tip)
-            b.clicked.connect(fn)
-            top.addWidget(b)
+                ("Excel", self.do_export_excel, "Tabellen van deze video, plus een tabblad met alle passages."),
+                ("CSV", self.do_export_csv, "Eén rij per passage, voor draaitabellen."),
+                ("Alle video's in één bestand…", self.do_export_all, "De passages van alle verwerkte video's in de lijst.")):
+            self.export_all = menu.addAction(text, fn)
+            self.export_all.setToolTip(tip)
+        cv = menu.addAction("Controlevideo met teller…", self.do_controlevideo)
+        cv.setToolTip("De opname met tellijnen, kaders, voertuigsoort en een oplopende teller erin. Speel hem af en "
+                      "tel zelf mee om te zien of er niets gemist is.")
+        self.export_btn.setMenu(menu)
+        keuze = QPushButton("Wat telt mee?")
+        keuze.setToolTip(KEUZE_TIP)
+        keuze.clicked.connect(self.kies_wat_telt)
+        top.addWidget(keuze, 0, Qt.AlignVCenter)
+        top.addWidget(self.export_btn, 0, Qt.AlignVCenter)
         lay.addLayout(top)
 
         split = QSplitter()
-        self.table = QTableWidget(0, 7)
-        self.table.setHorizontalHeaderLabels(["Nr", "Tijdstip", "Stroom", "Categorie", "Zekerheid", "km/h", "Status"])
+        split.setHandleWidth(20)
+        split.setChildrenCollapsible(False)
+        links = QWidget()
+        ll = QVBoxLayout(links)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(10)
+        ll.addWidget(self.filter)
+        self.voortgang = QProgressBar()
+        self.voortgang.setTextVisible(False)
+        self.voortgang.setObjectName("groen")
+        ll.addWidget(self.voortgang)
+        self.table = ControleTabel(0, 7)
+        self.table.volgende.connect(self.volgende)
+        self.table.vorige.connect(self.vorige)
+        self.table.setHorizontalHeaderLabels(["", "Tijdstip", "Stroom", "Categorie", "Zeker", "km/h", "Status"])
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setSelectionMode(QTableWidget.SingleSelection)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().setDefaultSectionSize(38)
+        self.table.setShowGrid(False)
+        self.table.setFont(stijl.cijfers(QApplication.font()))
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.horizontalHeader().setHighlightSections(False)
+        # Kolommen zijn met de muis breder te maken; een lange stroomnaam is anders niet te lezen.
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.horizontalHeader().setMinimumSectionSize(30)
+        self.table.setTextElideMode(Qt.ElideMiddle)
         self.table.itemSelectionChanged.connect(self.on_select)
-        split.addWidget(self.table)
+        ll.addWidget(self.table, 1)
+        split.addWidget(links)
 
         right = QWidget()
         rl = QVBoxLayout(right)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(12)
         self.player = ClipPlayer()
         rl.addWidget(self.player, 1)
+        inforij = QHBoxLayout()
+        inforij.setSpacing(6)
         self.ev_info = QLabel("")
         self.ev_info.setWordWrap(True)
-        rl.addWidget(self.ev_info)
+        self.ev_uitleg = InfoKnop()
+        inforij.addWidget(self.ev_info, 1)
+        inforij.addWidget(self.ev_uitleg, 0, Qt.AlignTop)
+        rl.addLayout(inforij)
         grid = QGridLayout()
+        grid.setSpacing(6)
+        self.meer_soorten = QWidget()
+        meer = QGridLayout(self.meer_soorten)
+        meer.setContentsMargins(0, 0, 0, 0)
+        meer.setSpacing(6)
+        for g in (grid, meer):
+            for k in range(3):
+                g.setColumnStretch(k, 1)
         self.cat_buttons = []
         for i, c in enumerate(CATEGORIES):
-            b = QPushButton(f"{SHORTCUTS[i]}  {c}")
-            b.setToolTip(DESCRIPTIONS[c])
+            # De negen soorten die het meest voorkomen: grote tegels met de cijfers 1 tot en met 9.
+            b = ToetsKnop(c, SHORTCUTS[i], groot=c in VEELGEBRUIKT)
+            b.setToolTip(f"{DESCRIPTIONS[c]}\nSneltoets: {SHORTCUTS[i]}")
             b.clicked.connect(lambda _, c=c: self.set_category(c))
-            grid.addWidget(b, i // 3, i % 3)
+            if c in VEELGEBRUIKT:
+                n = VEELGEBRUIKT.index(c)
+                grid.addWidget(b, n // 3, n % 3)
+            else:
+                n = meer.count()
+                meer.addWidget(b, n // 3, n % 3)
             self.cat_buttons.append(b)
             self.review_shortcuts.append(QShortcut(QKeySequence(SHORTCUTS[i]), w, activated=lambda c=c: self.set_category(c)))
         rl.addLayout(grid)
+        self.soorten_kop = UitklapKop("Meer voertuigsoorten", self.meer_soorten)
+        rl.addWidget(self.soorten_kop)
+        rl.addWidget(self.meer_soorten)
         row = QHBoxLayout()
-        ok = QPushButton("Klopt  (Enter)")
-        ok.clicked.connect(self.confirm)
-        rm = QPushButton("Geen voertuig / dubbel  (Delete)")
-        rm.setObjectName("danger")
+        row.setSpacing(6)
+        self.foto_knop = ToetsKnop("Foto", "F", midden=True)
+        self.foto_knop.setToolTip("Wissel tussen een foto van het moment van tellen en een versneld filmpje eromheen.\n"
+                                  "Een foto is het snelst; het filmpje laat zien waar het voertuig vandaan komt.")
+        self.foto_knop.clicked.connect(self.wissel_foto)
+        self.keer_knop = ToetsKnop("Richting omdraaien", "R", midden=True)
+        self.keer_knop.setToolTip("Het voertuig reed de andere kant op dan de pijl in beeld aangeeft.")
+        self.keer_knop.clicked.connect(self.keer_om)
+        rm = ToetsKnop("Geen voertuig of dubbel", "X", gevaar=True, midden=True)
+        rm.setToolTip("Haalt deze telling weg. Sneltoets: X of Delete.")
         rm.clicked.connect(self.remove)
-        row.addWidget(ok)
-        row.addWidget(rm)
+        ok = ToetsKnop("Klopt, volgende", "↓", midden=True)
+        ok.setToolTip("Keurt deze telling goed en gaat naar de volgende.\nSneltoets: pijl omlaag, pijl rechts, Enter of spatie.")
+        ok.zet_gekozen(True)               # de hoofdknop van dit scherm
+        ok.clicked.connect(self.confirm)
+        self.keur_knoppen = [self.foto_knop, self.keer_knop, rm, ok]
+        for b, rek in zip(self.keur_knoppen, (2, 4, 5, 5)):
+            b.setMinimumHeight(40)
+            row.addWidget(b, rek)
         rl.addLayout(row)
         for key, fn in ((Qt.Key_Return, self.confirm), (Qt.Key_Enter, self.confirm), (Qt.Key_Space, self.confirm),
-                        (Qt.Key_Delete, self.remove)):
+                        (Qt.Key_Delete, self.remove), (Qt.Key_X, self.remove), (Qt.Key_R, self.keer_om),
+                        (Qt.Key_F, self.wissel_foto), (Qt.Key_Z, self.vorige)):
             self.review_shortcuts.append(QShortcut(QKeySequence(key), w, activated=fn))
-        hint = QLabel("Sneltoetsen: de letter of het cijfer op de knop kiest de categorie, Enter of spatie bevestigt, Delete verwijdert de telling. "
-                      "Daarna springt de lijst vanzelf naar de volgende. Met de pijltjes blader je zelf.")
-        hint.setObjectName("hint")
-        hint.setWordWrap(True)
-        rl.addWidget(hint)
         split.addWidget(right)
-        split.setSizes([640, 720])
+        split.setSizes([385, 655])
+        split.setStretchFactor(0, 2)
+        split.setStretchFactor(1, 3)
+        self.review_split = split
         lay.addWidget(split, 1)
+
+        # Alles nagekeken: geen lege lijst en zwart vlak, maar de uitkomst en de volgende stap.
+        self.klaar = QFrame()
+        self.klaar.setObjectName("kaart")
+        kl = QVBoxLayout(self.klaar)
+        kl.setSpacing(8)
+        kl.addStretch(2)
+        vink = QLabel()
+        vink.setPixmap(stijl.tekening("vink", stijl.GROEN, 52))
+        self.klaar_sub = tekstlabel("", "uitleg")
+        for deel in (vink, tekstlabel("Alles is gecontroleerd", "titel"), self.klaar_sub):
+            deel.setAlignment(Qt.AlignCenter)
+            kl.addWidget(deel)
+        kl.addSpacing(12)
+        self.klaar_tabel = QGridLayout()
+        self.klaar_tabel.setHorizontalSpacing(32)
+        self.klaar_tabel.setVerticalSpacing(7)
+        midden = QHBoxLayout()
+        midden.addStretch(1)
+        midden.addLayout(self.klaar_tabel)
+        midden.addStretch(1)
+        kl.addLayout(midden)
+        kl.addSpacing(18)
+        knoppen = QHBoxLayout()
+        knoppen.setSpacing(8)
+        knoppen.addStretch(1)
+        self.klaar_terug = QPushButton("Terug naar de lijst")
+        self.klaar_terug.setToolTip("Laat de gecontroleerde tellingen nog eens zien, om er een te verbeteren.")
+        self.klaar_terug.clicked.connect(lambda: self._toon_klaar(False))
+        knoppen.addWidget(self.klaar_terug)
+        self.klaar_alle = QPushButton("Alle tellingen bekijken")
+        self.klaar_alle.clicked.connect(lambda: self.filter.setCurrentIndex(self.filter.findData("all")))
+        self.klaar_excel = QPushButton("Exporteer naar Excel")
+        self.klaar_excel.setObjectName("primary")
+        self.klaar_excel.clicked.connect(self.do_export_excel)
+        for b in (self.klaar_alle, self.klaar_excel):
+            b.setMinimumHeight(22)
+            knoppen.addWidget(b)
+        knoppen.addStretch(1)
+        kl.addLayout(knoppen)
+        kl.addStretch(3)
+        self.klaar.hide()
+        lay.addWidget(self.klaar, 1)
+        # Eerste ronde: een scherm vol foto's per soort. Wat klopt is in één toets goedgekeurd.
+        self.galerij = Galerij()
+        self.galerij.verplicht.setChecked(self._instelling("galerij_verplicht", True))
+        self.galerij.verplicht.toggled.connect(lambda aan: self._instelling_zet("galerij_verplicht", aan))
+        self.galerij.pagina_klaar.connect(self._galerij_goed)
+        self.galerij.afgerond.connect(self._galerij_af)
+        self.galerij.hide()
+        lay.addWidget(self.galerij, 1)
         return w
+
+    def _toon_klaar(self, klaar: bool):
+        self.galerij.hide()
+        self.review_split.setVisible(not klaar)
+        self.klaar.setVisible(klaar)
+        if not klaar:
+            self.table.setFocus()
+            return
+        n = sum(1 for e in self.project.events if e.doubt and e.status != "auto")
+        self.klaar_terug.setVisible(bool(self.visible_events))
+        self.klaar_sub.setText(f"{n} {'twijfelgeval' if n == 1 else 'twijfelgevallen'} nagekeken. Je kunt nu exporteren."
+                               if n else "Er waren geen twijfelgevallen. Je kunt nu exporteren.")
+        while self.klaar_tabel.count():
+            self.klaar_tabel.takeAt(0).widget().deleteLater()
+        per = {}
+        for e in self.project.events:
+            if e.counted:
+                per[e.category] = per.get(e.category, 0) + 1
+        top = sorted(per.items(), key=lambda kv: -kv[1])
+        regels = top[:6] + ([("Overig", sum(n for _, n in top[6:]))] if len(top) > 6 else [])
+        for i, (naam, n) in enumerate(regels):
+            aantal = tekstlabel(str(n), "vaknaam")
+            aantal.setAlignment(Qt.AlignRight)
+            self.klaar_tabel.addWidget(tekstlabel(naam, "uitleg"), i, 0)
+            self.klaar_tabel.addWidget(aantal, i, 1)
 
     def load_review(self):
         self.player.open(self.project.video)
-        self.filter.setCurrentIndex(0)
+        # Valt er iets te controleren, dan begin je daar. Anders meteen alle tellingen.
+        self._vul_filter("todo" if any(self._matches(e, "todo") for e in self.project.events) else "all")
         self.fill_table()
+        self.start_galerij()
+
+    GALERIJ_VANAF = 6                      # bij minder twijfelgevallen is één voor één net zo snel
+
+    def galerij_tellingen(self) -> list:
+        """Twijfelgevallen voor de galerij: alleen die waar de soort de vraag is en een foto genoeg zegt. Twijfel
+        over de rijrichting en tellingen met een andere telling vlakbij (mogelijk dubbel) gaan één voor één, met
+        het filmpje en de buren in beeld."""
+        return [e for e in self.project.events
+                if e.open_twijfel and e.snapshot and pipeline.WAY_HINT not in e.reasons and not self._buren(e)
+                and (self.project.folder / e.snapshot).exists()]
+
+    def start_galerij(self):
+        ev = self.galerij_tellingen() if self.project and self.filter.currentData() == "todo" else []
+        if len(ev) < self.GALERIJ_VANAF:
+            return
+        # Per soort, de soort die het meest voorkomt eerst: op een scherm vol dezelfde soort valt een afwijker op.
+        per: dict = {}
+        for e in ev:
+            per.setdefault(e.category, []).append(e)
+        self.review_split.hide()
+        self.klaar.hide()
+        self.galerij.show()
+        QApplication.processEvents()       # eerst de maat van het vlak, dan pas de tegels verdelen
+        self.galerij.zet(sorted(per.items(), key=lambda kv: -len(kv[1])), self.project.folder)
+        self.setFocus()
+
+    def _galerij_goed(self, goed: list):
+        for e in goed:
+            self._keur(e)
+        try:
+            self.project.save()
+        except OSError:
+            log_error()
+        self.update_status()
+
+    def _galerij_af(self):
+        self.galerij.hide()
+        self.fill_table()                  # wat overblijft komt één voor één
+
+    def _vul_filter(self, kies: str):
+        """Alleen keuzes die in deze video iets opleveren."""
+        ev = self.project.events
+        keuzes = [("Te controleren", "todo"), ("Alle tellingen", "all")]
+        if kies == "changed" or any(self._matches(e, "changed") for e in ev):
+            keuzes.append(("Aangepast", "changed"))
+        if kies == "beside" or any(self._matches(e, "beside") for e in ev):
+            keuzes.append(("Langs de tellijn", "beside"))
+        if kies == "buiten" or any(self._matches(e, "buiten") for e in ev):
+            keuzes.append(("Buiten je keuze", "buiten"))
+        soorten = VEELGEBRUIKT + [c for c in CATEGORIES if c not in VEELGEBRUIKT]
+        keuzes += [(c, c) for c in soorten if c == kies or any(self._matches(e, c) for e in ev)]
+        if [self.filter.itemData(i) for i in range(self.filter.count())] != [k for _, k in keuzes] or self.filter.currentData() != kies:
+            self.filter.blockSignals(True)
+            self.filter.clear()
+            for tekst, k in keuzes:
+                self.filter.addItem(tekst, k)
+            self.filter.setCurrentIndex(self.filter.findData(kies))
+            self.filter.blockSignals(False)
 
     def _matches(self, e, mode):
         if mode == "todo":
-            return e.doubt and e.status == "auto"
+            return e.open_twijfel
         if mode == "all":
             return True
         if mode == "changed":
             return e.status in ("gecorrigeerd", "verwijderd")
         if mode == "beside":
             return e.status == BESIDE
+        if mode == "buiten":
+            return bool(e.buiten)
         return e.category == mode and e.counted
 
     def fill_table(self, keep_row: int = 0):
+        """Vult de lijst opnieuw. In 'Te controleren' blijft de lijst daarna staan zoals hij is: een beoordeelde
+        telling krijgt een groen vinkje in plaats van te verdwijnen, zodat je ziet wat je gedaan hebt."""
         if not self.project:
             return
         mode = self.filter.currentData()
         self.visible_events = [e for e in self.project.events if self._matches(e, mode)]
         self.table.blockSignals(True)
+        self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(self.visible_events))
         for r, e in enumerate(self.visible_events):
             self._fill_row(r, e)
+        self.table.setUpdatesEnabled(True)
         self.table.blockSignals(False)
+        # Kolommen die in deze lijst niets zeggen weglaten: geen snelheid gemeten, of overal dezelfde status.
+        self.table.setColumnHidden(5, all(e.kmh is None for e in self.project.events))
+        self.table.setColumnHidden(6, mode == "todo")
+        self.table.setColumnHidden(2, len({e.stream for e in self.project.events}) < 2)
+        if getattr(self, "_cols_sized", None) != self.project.video and self.visible_events:
+            self.table.resizeColumnsToContents()       # één keer per video; daarna houdt de gebruiker zijn eigen breedtes
+            self._cols_sized = self.project.video
+        self.table.setColumnWidth(0, 34)
+        # De stroom (of, bij één stroom, de categorie) krijgt alle ruimte die over is.
+        ruim = 3 if self.table.isColumnHidden(2) else 2
+        for c in (2, 3):
+            self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.Stretch if c == ruim else QHeaderView.Interactive)
+        self.player.zet_lijnen(self.project.lines)
         self.update_status()
+        self.setFocus() if mode == "todo" and not self.visible_events else self.table.setFocus()
+        self._toon_klaar(mode == "todo" and not self.visible_events)
         if self.visible_events:
             self.table.selectRow(min(keep_row, len(self.visible_events) - 1))
             self.on_select()
         else:
             self.player.timer.stop()
+            self.player.kop = ""
             self.player.setPixmap(QPixmap())
-            self.player.setText("Geen tellingen in deze lijst" if mode != "todo" else "Alle twijfelgevallen zijn gecontroleerd")
+            self.player.setText("Geen tellingen in deze lijst")
             self.ev_info.setText("")
+            self.ev_uitleg.hide()
             for b in self.cat_buttons:
-                b.setStyleSheet("")
+                b.zet_gekozen(False)
+        for b in self.cat_buttons + self.keur_knoppen:
+            b.setEnabled(bool(self.visible_events))
+
+    @staticmethod
+    def status_tekst(e) -> str:
+        if e.buiten:
+            return e.buiten[:1].upper() + e.buiten[1:]
+        if e.status == "auto":
+            return "Twijfel" if e.doubt else ""        # alleen wat opvalt; al het andere is gewoon automatisch geteld
+        return e.status[:1].upper() + e.status[1:]
 
     def _fill_row(self, r, e):
         clock = self.project.clock(e)
         kmh = f"{e.kmh:.0f}" if e.kmh is not None else ""
-        vals = [str(e.id), clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, e.status]
+        # Eerste kolom: in één oogopslag of een telling nog open staat (stip), nagekeken is (vinkje) of weg is (kruis).
+        teken = "✕" if e.status == "verwijderd" else "✓" if e.status != "auto" else "●" if e.open_twijfel else ""
+        vals = [teken, clock.split(" ")[-1], e.stream, e.category, f"{e.confidence * 100:.0f}%", kmh, self.status_tekst(e)]
+        nagekeken = e.status in ("bevestigd", "gecorrigeerd")
         for c, v in enumerate(vals):
             it = QTableWidgetItem(v)
-            if c == 1:
-                it.setToolTip(clock)
-            if not e.counted:
-                it.setForeground(QColor("#999999"))
-            elif e.doubt and e.status == "auto":
-                it.setBackground(QColor("#fff2cc"))
+            it.setToolTip(clock if c == 1 else f"Nummer {e.id}" if c == 0 else v)
+            if c == 0:
+                it.setTextAlignment(Qt.AlignCenter)
+                it.setForeground(QColor(stijl.ROOD if teken == "✕" else stijl.GROEN if teken == "✓" else stijl.ORANJE))
+            elif not e.counted:
+                it.setForeground(QColor("#97979d"))
+            elif c in (4, 6) and e.open_twijfel:
+                it.setForeground(QColor(stijl.ORANJE))        # ook bij de zekerheid: Status valt soms buiten beeld
+            elif c == 6 and e.status == "auto":
+                it.setForeground(QColor(stijl.TEKST_2))
+            elif c == 6:
+                it.setForeground(QColor(stijl.GROEN))
+            if nagekeken:
+                it.setBackground(QColor(stijl.GROEN_ZACHT))
+            elif e.status == "verwijderd":
+                it.setBackground(QColor(stijl.ROOD_ZACHT))
             self.table.setItem(r, c, it)
 
     def update_status(self):
         self.refresh_list()
         ev = self.project.events
         valid = sum(1 for e in ev if e.counted)
-        todo = sum(1 for e in ev if e.doubt and e.status == "auto")
+        todo = sum(1 for e in ev if e.open_twijfel)
         beside = sum(1 for e in ev if e.status == BESIDE)
-        text = (f"{valid} geteld   |   {todo} {'twijfelgeval' if todo == 1 else 'twijfelgevallen'} te controleren" if todo
-                else f"{valid} geteld   |   alles gecontroleerd")
+        self.review_status.setText(f"{valid} geteld" + (f" in de eerste {self.project.proef_s / 60:.0f} minuten (proef)"
+                                                        if self.project.proef_s else ""))
+        buiten = sum(1 for e in ev if e.buiten)
+        twijfel = sum(1 for e in ev if e.doubt and not e.buiten)
+        self.voortgang.setVisible(twijfel > 0)
+        self.voortgang.setRange(0, max(1, twijfel))
+        self.voortgang.setValue(twijfel - todo)
+        self.review_sub.setText((f"{twijfel - todo} van {twijfel} gecontroleerd" if todo else "Alles gecontroleerd")
+                                + (f"   ·   {buiten} buiten je keuze" if buiten else ""))
+        titel, uitleg = UITLEG["toetsen"]
         if beside:
             # Deze passages tellen niet mee. Zijn het er veel, dan is de tellijn te kort getekend.
-            text += f"   |   {beside} langs het einde van een tellijn (niet meegeteld)"
-        self.review_status.setText(text)
+            uitleg += (f"<br><br><b>Langs de tellijn: {beside}</b><br>Die reden net naast het uiteinde en tellen niet mee. "
+                       "Zijn het er veel, maak de lijn dan langer en verwerk opnieuw.")
+        self.review_info.zet(titel, uitleg)
+        self.export_all.setVisible(sum(p.processed for p in self.projects.values()) > 1)
+        # Klaar met controleren: exporteren is de volgende stap (op het eindscherm staat daar al een knop voor).
+        naam = "" if todo or self.filter.currentData() == "todo" else "primary"
+        if self.export_btn.objectName() != naam:
+            self.export_btn.setObjectName(naam)
+            stijl.knopicoon(self.export_btn, "export", "#ffffff" if naam else stijl.TEKST)
+            self.export_btn.style().unpolish(self.export_btn)
+            self.export_btn.style().polish(self.export_btn)
+        self._vul_filter(self.filter.currentData() or "all")
 
     def current(self):
+        if self.galerij.isVisible():       # in de galerij is er geen 'gekozen telling'; de sneltoetsen doen daar niets
+            return None, None
         r = self.table.currentRow()
         return (r, self.visible_events[r]) if 0 <= r < len(self.visible_events) else (None, None)
 
@@ -1284,42 +2194,131 @@ class MainWindow(QMainWindow):
         r, e = self.current()
         if e is None:
             return
-        self.player.show_event(e, self.project.fps)
-        reason = ("Reden van twijfel: " + ", ".join(e.reasons)) if e.reasons else "Geen twijfel"
-        auto = "" if e.category == e.category_auto else f" (automatisch: {e.category_auto})"
-        speed = f", {e.kmh:.0f} km/h (±{e.kmh_marge:.0f})" if e.kmh is not None else ""
-        self.ev_info.setText(f"<b>Telling {e.id}</b>: {e.category}{auto}, stroom {e.stream}, {self.project.clock(e)}{speed}<br>{reason}")
-        for b, c in zip(self.cat_buttons, CATEGORIES):
-            b.setStyleSheet("font-weight:bold; background:#cfe3ff;" if c == e.category and e.counted else "")
+        self.player.show_event(e, self.project.fps, self._buren(e))
+        self._toon_telling(e)
 
-    def _apply(self, e, r):
-        self.project.save()
-        training.record(self.project, e)
-        if self.filter.currentData() == "todo":
-            self.fill_table(keep_row=r)        # beoordeelde telling verdwijnt uit de lijst, volgende schuift op
+    BUUR_S = 3.0                           # tellingen binnen zoveel seconden op dezelfde lijn kunnen hetzelfde voertuig zijn
+
+    def _buren(self, e) -> list:
+        """Andere tellingen die meetellen, vlak voor of na deze en op dezelfde tellijn: (telling, tekst)."""
+        lijn = e.stream[:-1].rsplit(" (", 1)[0] if e.omkeerbaar else None
+        uit = []
+        for b in self.project.events:
+            if b is e or not b.counted or abs(b.time_s - e.time_s) > self.BUUR_S:
+                continue
+            if lijn is not None and not b.stream.startswith(lijn + " ("):
+                continue
+            verschil = b.time_s - e.time_s
+            wanneer = "tegelijk" if abs(verschil) < 0.5 else f"{abs(verschil):.0f} s {'later' if verschil > 0 else 'eerder'}"
+            uit.append((b, f"al geteld, {wanneer}"))
+        return uit
+
+    def _toon_telling(self, e):
+        """Tekst en knoppen bij de gekozen telling; het beeld blijft doorlopen."""
+        clock = self.project.clock(e)
+        delen = [f"<b>{e.category}</b>", e.stream, clock.split(" ")[-1]] + ([f"{e.kmh:.0f} km/h"] if e.kmh is not None else [])
+        reden = ""
+        if e.open_twijfel and e.reasons:
+            reden = f"<br><span style='color:{stijl.ORANJE}'>Twijfel: {e.reasons[0]}</span>"
+            buren = self._buren(e)
+            if buren:
+                n = len(buren)
+                reden += (f"<br><b>Let op:</b> vlak hierbij {'is' if n == 1 else 'zijn'} al {n} "
+                          f"{'voertuig' if n == 1 else 'voertuigen'} geteld (blauw kader). Is dit hetzelfde voertuig? "
+                          "Druk dan op X.")
+        elif e.status == "verwijderd":
+            reden = f"<br><span style='color:{stijl.ROOD}'>✕ Weggehaald, telt niet mee</span>"
+        elif e.status != "auto":
+            reden = f"<br><span style='color:{stijl.GROEN}'>✓ Gecontroleerd</span>"
+        self.ev_info.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(delen) + reden)
+        meer = [f"Nummer {e.id}, {clock}", f"Het programma koos {e.category_auto}, {e.confidence * 100:.0f}% zeker"]
+        if e.stroom_auto:
+            meer.append(f"Het programma koos de stroom {e.stroom_auto}; jij hebt de richting omgedraaid")
+        if e.kmh is not None:
+            meer.append(f"Snelheid {e.kmh:.0f} km/h, marge {e.kmh_marge:.0f} km/h")
+        if e.reasons:
+            meer.append("Reden van twijfel: " + ", ".join(e.reasons))
+        self.ev_uitleg.zet("Over deze telling", ".<br><br>".join(meer) + ".")
+        self.ev_uitleg.show()
+        if e.counted and e.category not in VEELGEBRUIKT:
+            self.soorten_kop.setChecked(True)          # de gekozen soort altijd laten zien
+        for b, c in zip(self.cat_buttons, CATEGORIES):
+            b.zet_gekozen(c == e.category and e.counted)
+        self.keer_knop.setEnabled(e.omkeerbaar)
+        self.player.zet_stroom(e)
+
+    def kies_wat_telt(self):
+        """Venster om te kiezen welke stroken, routes, voertuigen en beelddelen meetellen."""
+        p = self.project
+        if not p or self.canvas.frame is None or self.bezig():
+            return
+        if not p.lines:
+            melding(self, "Wat telt mee?", "Teken eerst een tellijn.")
+            return
+        self.store_setup()
+        if TelkeuzeVenster(p, self.canvas.frame, self).exec():
+            self.follow.pop(p.video, None)
+            self.sync_followers()
+            if p.processed:
+                self.fill_table()
+            self.refresh_list()
+
+    def _apply(self, e, r, verder: bool = True):
+        """Bewaart een beoordeling, kleurt de rij en gaat (meestal) naar de volgende telling."""
+        telkeuze.toepassen(self.project)       # een andere categorie of richting kan binnen of buiten de telkeuze vallen
+        # Opslaan kan mislukken (bestand in gebruik, map niet bereikbaar). Dat mag het controleren niet stilzetten.
+        try:
+            self.project.save()
+        except OSError as exc:
+            self.statusBar().showMessage(f"Opslaan lukte niet ({exc}). De beoordeling staat nog wel in het scherm; "
+                                         "bij de volgende telling wordt het opnieuw geprobeerd.", 15000)
+        self._fill_row(r, e)
+        self.update_status()
+        if not verder:
+            self._toon_telling(e)
+            return
+        todo = self.filter.currentData() == "todo"
+        if todo and not any(x.open_twijfel for x in self.visible_events):
+            self._toon_klaar(True)             # de laatste is nagekeken: dat mag gezien worden
+            self.setFocus()
+            return
+        doel = r + 1
+        if todo:
+            # Naar de eerstvolgende die nog open staat; onderaan de lijst verder zoeken vanaf het begin.
+            n = len(self.visible_events)
+            doel = next((k % n for k in range(r + 1, r + 1 + n) if self.visible_events[k % n].open_twijfel), r)
+        if doel < len(self.visible_events) and doel != r:
+            self.table.selectRow(doel)
         else:
-            self._fill_row(r, e)
-            self.update_status()
-            if r + 1 < len(self.visible_events):
-                self.table.selectRow(r + 1)
-            else:
-                self.on_select()
+            self._toon_telling(e)
+
+    def _keur(self, e):
+        e.status = "bevestigd" if e.category == e.category_auto and not e.stroom_auto else "gecorrigeerd"
+        self._leer(e)
+
+    def _leer(self, e):
+        try:
+            training.record(self.project, e)
+        except Exception:  # noqa: BLE001 - het bijhouden van voorbeelden mag het controleren niet ophouden
+            log_error()
 
     def set_category(self, c):
         r, e = self.current()
         if e is None or self.tabs.currentIndex() != 2:
             return
         e.category = c
-        e.status = "bevestigd" if c == e.category_auto else "gecorrigeerd"
+        self._keur(e)
         self._apply(e, r)
 
     def confirm(self):
+        if self.galerij.isVisible() and self.tabs.currentIndex() == 2:
+            return self.galerij.volgende()
         r, e = self.current()
         if e is None or self.tabs.currentIndex() != 2:
             return
-        if not e.counted:
+        if not e.counted and not e.buiten:
             e.category = e.category_auto
-        e.status = "bevestigd" if e.category == e.category_auto else "gecorrigeerd"
+        self._keur(e)
         self._apply(e, r)
 
     def remove(self):
@@ -1327,22 +2326,63 @@ class MainWindow(QMainWindow):
         if e is None or self.tabs.currentIndex() != 2:
             return
         e.status = "verwijderd"
+        self._leer(e)
         self._apply(e, r)
 
+    def volgende(self):
+        if self.galerij.isVisible() and self.tabs.currentIndex() == 2:
+            return self.galerij.volgende()
+        self._volgende()
+
+    def _volgende(self):
+        """Pijl omlaag of rechts. In 'Te controleren' is verdergaan hetzelfde als goedkeuren; in de andere lijsten
+        blader je alleen, anders zou bladeren door alle tellingen ze ongezien goedkeuren."""
+        r, e = self.current()
+        if e is None or self.tabs.currentIndex() != 2:
+            return
+        if self.filter.currentData() == "todo" and e.open_twijfel:
+            self.confirm()
+        elif self.filter.currentData() == "todo":
+            self._apply(e, r)                  # al nagekeken: alleen door naar de volgende open telling
+        elif r + 1 < len(self.visible_events):
+            self.table.selectRow(r + 1)
+
+    def vorige(self):
+        r, e = self.current()
+        if e is not None and r > 0 and self.tabs.currentIndex() == 2:
+            self.table.selectRow(r - 1)
+
+    def keer_om(self):
+        """Het voertuig reed de andere kant op. De telling blijft staan tot je hem goedkeurt, zodat je het ziet."""
+        r, e = self.current()
+        if e is None or self.tabs.currentIndex() != 2 or not e.omkeerbaar:
+            return
+        e.keer_om()
+        if e.status in ("bevestigd", "gecorrigeerd"):
+            self._keur(e)
+        self._apply(e, r, verder=False)
+
+    def wissel_foto(self):
+        self.player.zet_foto(not self.player.foto)
+        self.foto_knop.setText("Film" if self.player.foto else "Foto")
+
     def _export(self, fn, suffix, flt):
-        default = str(self.project.folder / f"{Path(self.project.video).stem}_telling{suffix}")
+        default = str(self.project.folder.parent / f"{Path(self.project.video).stem} telling{suffix}")
         path, _ = QFileDialog.getSaveFileName(self, "Exporteren", default, flt)
         if not path:
             return
         try:
             fn(self.project, path)
         except PermissionError:
-            QMessageBox.warning(self, "Exporteren", "Het bestand is nog geopend in een ander programma. Sluit het en probeer opnieuw.")
+            melding(self, "Het bestand is nog open", "Sluit het in Excel en probeer het opnieuw.")
             return
-        todo = sum(1 for e in self.project.events if e.doubt and e.status == "auto")
-        extra = (f"\n\nLet op: er staat nog 1 twijfelgeval open." if todo == 1 else
-                 f"\n\nLet op: er staan nog {todo} twijfelgevallen open." if todo else "")
-        QMessageBox.information(self, "Exporteren", f"Opgeslagen als:\n{path}{extra}")
+        todo = sum(1 for e in self.project.events if e.open_twijfel)
+        extra = f"<br><br>Er {'staat' if todo == 1 else 'staan'} nog {todo} te controleren." if todo else ""
+        self._opgeslagen(path, extra)
+
+    def _opgeslagen(self, path: str, extra: str = ""):
+        melding(self, "Opgeslagen", Path(path).name + extra, "Openen",
+                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(path)))
 
     def do_export_excel(self):
         self._export(export.export_excel, ".xlsx", "Excel (*.xlsx)")
@@ -1350,29 +2390,68 @@ class MainWindow(QMainWindow):
     def do_export_csv(self):
         self._export(export.export_csv, ".csv", "CSV (*.csv)")
 
+    def do_controlevideo(self):
+        p = self.project
+        if not p or not p.processed:
+            return
+        default = str(p.folder.parent / f"{Path(p.video).stem} controlevideo.mp4")
+        path, _ = QFileDialog.getSaveFileName(self, "Controlevideo", default, "Video (*.mp4)")
+        if not path:
+            return
+        venster = QProgressDialog("Controlevideo maken…", "Stoppen", 0, 100, self)
+        venster.setWindowTitle("Controlevideo")
+        venster.setWindowModality(Qt.WindowModal)
+        venster.setMinimumDuration(0)
+
+        def voortgang(f, n):
+            venster.setValue(int(100 * f / max(1, n)))
+            QApplication.processEvents()
+
+        try:
+            uit = controlevideo.maak(p, path, voortgang, venster.wasCanceled)
+        except (RuntimeError, OSError) as exc:
+            venster.close()
+            melding(self, "De controlevideo is niet gelukt", str(exc))
+            return
+        venster.close()
+        if uit:
+            self._opgeslagen(str(uit))
+
     def do_export_all(self):
         done = [p for p in self.projects.values() if p.processed]
         if not done:
-            QMessageBox.information(self, "Exporteren", "Er is nog geen video verwerkt.")
             return
         folder = self.project.folder.parent if self.project else Path(done[0].video).parent
-        path, _ = QFileDialog.getSaveFileName(self, "Ruwe data van alle video's", str(folder / "ruwe_data_alle_videos.xlsx"),
+        path, _ = QFileDialog.getSaveFileName(self, "Ruwe data van alle video's", str(folder / "Alle video's.xlsx"),
                                               "Excel (*.xlsx);;CSV (*.csv)")
         if not path:
             return
         try:
             export.export_raw_all(done, path)
         except PermissionError:
-            QMessageBox.warning(self, "Exporteren", "Het bestand is nog geopend in een ander programma. Sluit het en probeer opnieuw.")
+            melding(self, "Het bestand is nog open", "Sluit het in Excel en probeer het opnieuw.")
             return
         n = sum(len(p.events) for p in done)
-        QMessageBox.information(self, "Exporteren", f"{n} passages uit {len(done)} video's opgeslagen als:\n{path}")
+        self._opgeslagen(path, f"<br><br>{n} passages uit {len(done)} video's.")
 
     def closeEvent(self, e):
+        if self.worker and self.worker.isRunning() and not vraag(
+                self, "Stoppen met verwerken?", "Wat tot nu toe is geteld, blijft bewaard. De rest van de video telt niet mee.",
+                "Stoppen en sluiten", "Doorgaan", gevaar=True):
+            e.ignore()
+            return
+        if self._proef_draad:
+            self._proef_draad.stop = True
+            self._proef_draad.wait(5000)
         self.store_setup()
         if self.worker and self.worker.isRunning():
             self.worker.stop = True
-            self.worker.wait(5000)
+            if not self.worker.wait(15000):
+                # De verwerking zit vast in een stap die niet af te breken is (bijvoorbeeld lezen van een
+                # netwerkmap). Gewoon afsluiten zou Qt laten crashen op de nog lopende draad; alles wat klaar
+                # is staat al op schijf, dus het proces direct beëindigen.
+                self.player.close_video()
+                os._exit(0)
         self.player.close_video()
         super().closeEvent(e)
 
@@ -1396,6 +2475,8 @@ def self_test() -> int:
         if not clf.has_fine:
             raise RuntimeError("bijgetrainde beeldlaag ontbreekt in clip_vision.onnx (tools/meten/klassen/beeldlaag.npz)")
         lines.append("beeldlaag: aanwezig")
+        if stijl.ontbrekend():
+            raise RuntimeError(f"opmaakbestanden ontbreken: {', '.join(stijl.ontbrekend())}")
         if clf.groot is None:
             raise RuntimeError("groot beeldmodel (clip_groot.onnx) ontbreekt of laadt niet (tools/export_groot.py)")
         _, kansen = clf.embed([frame[:200, :300]], with_classes=True)
@@ -1416,6 +2497,7 @@ def main():
         from .. import snelheidstest
         videos = [a for a in sys.argv[1:] if Path(a).is_file()]
         sys.exit(snelheidstest.write(videos[0] if videos else None))
+    sys.excepthook = lambda *info: log_error(info)      # fout in een knop of tabblad: vastleggen en doorgaan
     app = QApplication(sys.argv)
     win = MainWindow()
     win.show()

@@ -1,3 +1,7 @@
+import sys
+import time
+
+import pytest
 import numpy as np
 
 from verkeerstelling import categories as cat
@@ -569,6 +573,71 @@ def test_framereader_geeft_dezelfde_beelden_in_volgorde():
     assert not reader.thread.is_alive() and cap.released
 
 
+def test_rekendraad_geeft_dezelfde_stappen_in_volgorde():
+    """Het model rekent in een eigen draad vooruit; de hoofddraad moet elk beeld in volgorde krijgen, met het
+    klaargezette beeld overdag en met de overgeslagen beelden in het donker."""
+    from types import SimpleNamespace
+    from verkeerstelling.detector import letterbox
+    from verkeerstelling.pipeline import Analyser, FrameReader, auto_stride
+
+    class Cap:
+        def __init__(self, level):
+            self.i, self.level = 0, level
+
+        def read(self):
+            self.i += 1
+            return (True, np.full((90, 160, 3), self.level, np.uint8)) if self.i <= 30 else (False, None)
+
+        def release(self):
+            pass
+
+    class Det:
+        def detect(self, frame):
+            return int(frame[0, 0, 0])
+
+    def run(level):
+        s = SimpleNamespace(model="yolox_s", junction=False, frame_stride=0, line_zoom=False)
+        reader = FrameReader(Cap(level), prepare=letterbox)
+        a = Analyser(reader, 25, 1, 30.0, s, [], Det(), None, "yolox_s")
+        items = []
+        while not items or items[-1][0] not in ("einde", "fout"):
+            items.append(a.get())
+        a.release(), reader.release()
+        return items
+
+    day = run(200)
+    assert [i[1] for i in day[:-1]] == list(range(25)) and day[-1] == ("einde", 25)
+    assert all(i[0] == "beeld" and i[3] == 200 and i[4] is False for i in day[:-1])
+    night = run(10)
+    step = auto_stride(30.0, True)
+    assert step > 1 and [i[1] for i in night[:-1]] == list(range(25))
+    assert [i[0] for i in night[:-1]] == ["beeld" if k % step == 0 else "donker" for k in range(25)]
+    assert night[0][4] is True and night[0][6] == step
+
+
+def test_fout_in_rekendraad_komt_bij_de_hoofddraad():
+    from types import SimpleNamespace
+    from verkeerstelling.pipeline import Analyser, FrameReader
+
+    class Cap:
+        def read(self):
+            return True, np.zeros((90, 160, 3), np.uint8)
+
+        def release(self):
+            pass
+
+    class Det:
+        def detect(self, frame):
+            raise RuntimeError("stuk")
+
+    s = SimpleNamespace(model="yolox_s", junction=False, frame_stride=1, line_zoom=False)
+    reader = FrameReader(Cap())
+    a = Analyser(reader, 10, 1, 30.0, s, [], Det(), None, "yolox_s")
+    kind, exc = a.get()
+    a.release(), reader.release()
+    assert kind == "fout" and isinstance(exc, RuntimeError)
+
+
 def test_static_box_is_learned_and_cut_out_of_a_track():
     """Een zwak kader dat minutenlang op dezelfde plek terugkomt (middeneiland) is geen voertuig: een spoor dat
     erop blijft hangen wordt daar geknipt. Een voertuig dat er alleen langs rijdt, wordt niet geraakt."""
@@ -684,3 +753,185 @@ def test_box_hopping_onto_an_entering_car_keeps_that_cars_full_ride():
     hist += [(n + 30 + k, box(x, 300.0 + 15 * k), 0.8, 2) for k in range(32)]              # en over Z weg
     moves = {(m.origin, m.destination) for m in j.movements([Ride(ids=[1], history=hist)], now=1000)}
     assert moves == {("W", "O"), ("O", "Z")}
+
+
+def test_voorbereiding_meldt_voortgang_en_is_af_te_breken(tmp_path):
+    """De voorbereiding per video (klok lezen, proef met twee modellen) kan op een netwerkmap minuten duren:
+    ze meldt voortgang, en stoppen in die fase laat het project zoals het was."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.detector import Detections
+    from verkeerstelling.project import Project
+
+    path = str(tmp_path / "prep.avi")
+    w = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 10, (64, 48))
+    for f in range(200):
+        w.write(np.full((48, 64, 3), 120, np.uint8))
+    w.release()
+
+    class Fake:
+        def detect(self, frame):
+            return Detections(np.zeros((0, 4), np.float32), np.zeros(0, np.float32), np.zeros(0, int))
+
+    det = {"yolox_s": Fake(), "yolox_m": Fake()}
+    p = Project(video=path, lines=[CountLine("A", (0, 24), (64, 24))])
+    oud = Event(1, 1, 5, 0.5, "A (heen)", cat.PERSONENAUTO, cat.PERSONENAUTO, 0.9, False)
+    p.events = [oud]
+    fases = []
+    # Stoppen zodra de proef met twee modellen bezig is: er wordt dan niets geteld en niets gewist.
+    pipeline.run(p, on_progress=lambda pr: fases.append(pr.phase), should_stop=lambda: "proef" in fases, detectors=det)
+    assert "proef" in fases and "tellen" not in fases
+    assert p.events == [oud] and not p.processed
+    assert not (p.folder / "snapshots").exists()
+
+    fases.clear()
+    pipeline.run(p, on_progress=lambda pr: fases.append(pr.phase), detectors=det)
+    assert fases[0] in ("klok", "proef") and "proef" in fases and "tellen" in fases and p.processed
+
+
+def test_voorbereiding_wordt_onthouden_per_videobestand(tmp_path):
+    """De uitkomst van de voorbereiding blijft bij het project en geldt alleen voor hetzelfde bestand."""
+    from verkeerstelling.pipeline import video_signature
+    from verkeerstelling.project import Project
+
+    video = tmp_path / "a.mp4"
+    video.write_bytes(b"x" * 100)
+    sig = video_signature(str(video))
+    p = Project(video=str(video))
+    p.voorwerk = {"bestand": sig, "klok": [30.02, "uitleg"], "lastig": [1, 20]}
+    p.save()
+    assert Project.for_video(str(video)).voorwerk == p.voorwerk
+    video.write_bytes(b"x" * 101)
+    assert video_signature(str(video)) != sig
+    assert video_signature(str(tmp_path / "weg.mp4")) is None
+
+
+def test_excel_verbergt_lege_soorten_en_koppelt_fotos(tmp_path):
+    """Soorten die niet voorkwamen staan verborgen, en de foto's openen ook als het bestand elders wordt opgeslagen."""
+    from openpyxl import load_workbook
+    from openpyxl.utils import get_column_letter
+    from verkeerstelling import export
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "weg 1.mp4"), start="2026-01-05T08:00:00")
+    p.events = [Event(1, 1, 5, 0.5, "Lijn A (heen)", "Bestelauto", "Bestelauto", 0.9, False, snapshot="snapshots/a.jpg")]
+    export.export_excel(p, tmp_path / "uit.xlsx")
+    wb = load_workbook(tmp_path / "uit.xlsx")
+    ws = wb["Samenvatting"]
+    zichtbaar = [ws.cell(row=7, column=c).value for c in range(1, 21) if not ws.column_dimensions[get_column_letter(c)].hidden]
+    assert zichtbaar == ["Stroom", "Totaal", "Bestelauto"]
+    doel = wb["Tellingen"]["K2"].hyperlink.target
+    assert doel.startswith("file:///") and doel.endswith("weg%201_telling/snapshots/a.jpg")
+
+
+def test_begintijd_eerst_uit_de_bestandsnaam():
+    from datetime import datetime
+    from verkeerstelling.project import start_from_filename
+    f = start_from_filename
+    assert f("RecM0A_20261125_120002_120501_0_531E8300000000_4D82CA2.mp4") == (datetime(2026, 11, 25, 12, 0, 2), True)
+    assert f("opname 2026-11-25 12.00.02.mp4") == (datetime(2026, 11, 25, 12, 0, 2), True)
+    assert f("1125120024_hb.mp4", 2026) == (datetime(2026, 11, 25, 12, 0, 24), False)      # jaar staat niet in de naam
+    assert f("cam_1920x1080_test.mp4") == (None, False)
+
+
+def test_rijrichting_zeker_bij_een_gewone_passage_vroeg_in_een_lang_spoor():
+    """Een voertuig dat van de camera wegrijdt kruist de lijn vroeg en blijft daarna lang in de verte zichtbaar:
+    begin en eind van het spoor liggen dan allebei voorbij de lijn, maar de passage zelf is duidelijk."""
+    line = CountLine("A", (0, 100), (200, 100))
+    path = [(100, 140 - 8 * i) for i in range(8)] + [(100, 70 - 0.2 * i) for i in range(80)]
+    events = _drive([line], False, path)
+    assert len(events) == 1 and "rijrichting onzeker" not in events[0].reasons
+    terug = _drive([line], False, path[::-1])
+    assert len(terug) == 1 and "rijrichting onzeker" not in terug[0].reasons
+    assert events[0].stream != terug[0].stream
+
+
+def test_fotokoppeling_in_excel_is_een_volledig_pad(tmp_path):
+    import openpyxl
+    from verkeerstelling import export
+    p = _raw_project(tmp_path)
+    for e in p.events:
+        e.snapshot = "snapshots/t1.jpg"
+    out = export.export_excel(p, tmp_path / "elders" / "t.xlsx") if (tmp_path / "elders").mkdir() is None else None
+    wb = openpyxl.load_workbook(out)
+    link = wb["Tellingen"].cell(row=2, column=11).hyperlink.target
+    assert link.startswith("file:///") and link.endswith("cam1_telling/snapshots/t1.jpg")
+    ws = wb["Ruwe data"]
+    kol = [c.value for c in ws[1]].index("snapshot") + 1
+    assert ws.cell(row=2, column=kol).hyperlink.target == link
+
+
+def _nep_proces(tmp_path, gedrag: str):
+    """Een nagemaakt verwerkproces: schrijft voortgang zoals tegelijk.child, zonder modellen."""
+    script = tmp_path / "nep.py"
+    script.write_text(f'''
+import json, sys, time
+from pathlib import Path
+video = Path(sys.argv[1]); folder = video.parent / (video.stem + "_telling")
+teller = folder / "pogingen.txt"
+n = int(teller.read_text()) + 1 if teller.exists() else 1
+teller.write_text(str(n))
+gedrag = {gedrag!r}
+if gedrag == "faalt eerst" and video.stem == "b" and n == 1:
+    sys.exit(3)
+if gedrag == "faalt altijd" and video.stem == "b":
+    print("geen geheugen"); sys.exit(3)
+for k in range(1000 if gedrag == "lang" else 3):
+    (folder / "verwerken.json").write_text(json.dumps(dict(frame=k, total=3, fps=1.0, counted=k, phase="tellen", apparaat="nep")))
+    if (folder / "verwerken.stop").exists():
+        break
+    time.sleep(0.05)
+d = json.loads((folder / "telling.json").read_text()); d["processed"] = True
+(folder / "telling.json").write_text(json.dumps(d))
+(folder / "verwerken.json").write_text(json.dumps(dict(klaar=True, apparaat="nep")))
+''', encoding="utf-8")
+    return lambda video: [sys.executable, str(script), video]
+
+
+def test_twee_videos_tegelijk_in_eigen_processen(tmp_path, monkeypatch):
+    """Elk project komt bijgewerkt terug, er lopen er nooit meer dan twee tegelijk en er blijft geen hulpbestand achter."""
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"{n}.mp4")) for n in "abc"]
+    running, peak, seen = set(), [0], []
+
+    def start(i, p):
+        running.add(i)
+        peak[0] = max(peak[0], len(running))
+
+    device = tegelijk.run_many(projects, on_progress=lambda i, pr: seen.append((i, pr.frame)), on_start=start,
+                               on_done=lambda i, p: running.discard(i), make_command=_nep_proces(tmp_path, "goed"))
+    assert device == "nep" and all(p.processed for p in projects) and peak[0] == 2
+    assert {i for i, _ in seen} == {0, 1, 2}
+    assert not [f.name for p in projects for f in p.folder.glob("verwerken*")]
+
+
+def test_tegelijk_herkansing_en_foutmelding(tmp_path, monkeypatch):
+    """Een video die naast een andere mislukt, krijgt één herkansing alleen; mislukt die ook, dan volgt de melding."""
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"{n}.mp4")) for n in "ab"]
+    tegelijk.run_many(projects, make_command=_nep_proces(tmp_path, "faalt eerst"))
+    assert all(p.processed for p in projects)
+    assert (projects[1].folder / "pogingen.txt").read_text() == "2"
+
+    projects = [Project(video=str(tmp_path / "x" / f"{n}.mp4")) for n in "ab"]
+    with pytest.raises(RuntimeError, match="b.mp4: geen geheugen"):
+        tegelijk.run_many(projects, make_command=_nep_proces(tmp_path, "faalt altijd"))
+    assert projects[0].processed and not projects[1].processed
+
+
+def test_tegelijk_stoppen(tmp_path, monkeypatch):
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"{n}.mp4")) for n in "abc"]
+    seen = []
+    t = time.time()
+    tegelijk.run_many(projects, on_progress=lambda i, pr: seen.append(i), should_stop=lambda: len(seen) > 4,
+                      make_command=_nep_proces(tmp_path, "lang"))
+    assert time.time() - t < 20 and not projects[2].processed      # de derde is niet meer gestart

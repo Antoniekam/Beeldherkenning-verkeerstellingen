@@ -31,12 +31,16 @@ PATRONEN = {
 
 
 # ----------------------------------------------------------------------------------------------- 1. tijd
-def klok_fps(video: str, seconds: float = 40.0, windows: int = 3) -> tuple[float | None, str]:
+def klok_fps(video: str, seconds: float = 40.0, windows: int = 3, should_stop=None,
+             on_step=None) -> tuple[float | None, str]:
     """Meet het echte aantal beelden per seconde aan de hand van de klok die de camera in beeld zet.
 
     Zoekt bovenin een zwart vak met witte tekst (DataCount en vergelijkbaar) en noteert bij welke beelden de
     tekst daarin verandert: dat is elke klokseconde. Meet op `windows` plekken in de video. Geeft (beelden per
-    seconde, uitleg) terug, of (None, reden) als er geen bruikbare klok is gevonden."""
+    seconde, uitleg) terug, of (None, reden) als er geen bruikbare klok is gevonden.
+
+    Dit leest ruim duizend beelden en duurt op een netwerk- of cloudmap soms lang: `on_step(gedaan, totaal)`
+    meldt de voortgang en met `should_stop` kan het worden afgebroken (uitkomst dan None)."""
     import cv2
     cap = cv2.VideoCapture(video)
     if not cap.isOpened():
@@ -46,7 +50,9 @@ def klok_fps(video: str, seconds: float = 40.0, windows: int = 3) -> tuple[float
     span = int(seconds * fps)
     starts = [0] if total <= span * windows else [int(k * (total - span) / max(1, windows - 1)) for k in range(windows)]
     rates, ticks_all = [], 0
-    for s in starts:
+    for n, s in enumerate(starts):
+        if on_step:
+            on_step(n * span, len(starts) * span)
         cap.set(cv2.CAP_PROP_POS_FRAMES, s)
         ok, fr = cap.read()
         if not ok:
@@ -58,6 +64,12 @@ def klok_fps(video: str, seconds: float = 40.0, windows: int = 3) -> tuple[float
         cut = lambda im: cv2.cvtColor(im[r0:r1, c0:c1], cv2.COLOR_BGR2GRAY) > 128
         prev, ticks = cut(fr), []
         for i in range(1, span):
+            if i % 25 == 0:
+                if should_stop and should_stop():
+                    cap.release()
+                    return None, "afgebroken"
+                if on_step:
+                    on_step(n * span + i, len(starts) * span)
             ok, fr = cap.read()
             if not ok:
                 break
