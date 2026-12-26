@@ -15,18 +15,19 @@ getraind op camera's die van ver kijken, waar een combinatie binnen een seconde 
 Daarom is er een eigen regel voor een gekoppeld voertuig (`zelfde.coupled`, aangeroepen in `Counter._same_vehicle`):
 
 - Van het moment dat het voorste kader de lijn kruist tot het achterste dat doet (hooguit 6 seconden later) liggen de
-  twee kaders naast elkaar en strak tegen elkaar aan: hooguit 8% van de kaderbreedte ruimte, hooguit 30% over elkaar,
+  twee kaders naast elkaar en strak tegen elkaar aan: hooguit 8% van de kaderbreedte ruimte, hooguit 40% over elkaar,
   op minstens 85% van de beelden.
 - Het achterste volgt het spoor van het voorste, kruist de lijn op dezelfde plek en rijdt er recht achter (niet schuin
   ervoor in de strook ernaast).
 - Het detectiemodel zag minstens één van de twee als vrachtwagen of bus. Een aanhanger heeft geen eigen klasse en wordt
   vrijwel altijd "vrachtwagen". Twee kaders die allebei personenauto zijn, worden niet samengevoegd maar krijgen de
   reden "mogelijk dubbel geteld (deel van het voertuig ervoor)".
-- Kruisen de twee binnen 2 seconden na elkaar, dan moet ook het samenvoegmodel het voor minstens 90% eens zijn.
+- Kruisen de twee binnen 2 seconden na elkaar, dan moet ook het samenvoegmodel het voor minstens 80% eens zijn.
 - De teller leert per stroom of ruimte tussen voertuigen daar te zien is. Kijkt een camera van ver langs de weg, dan
   verbergt elk voertuig de weg achter zich en sluiten ook de kaders van twee losse voertuigen op elkaar aan. De teller
   telt daarom de paren gewone auto's die na elkaar in dezelfde strook rijden. Pas na 15 zulke paren, waarvan hooguit
-  één op de vijftig aansluit zoals een aanhanger, voegt de regel in die stroom samen.
+  één op de vijftig aansluit zoals een aanhanger, voegt de regel in die stroom ook paren samen die meer dan 2 seconden
+  na elkaar kruisen. Tot die tijd voegt hij alleen samen binnen 2 seconden, met het samenvoegmodel erbij.
 
 De telling die blijft is die van het trekkende voertuig. Die krijgt het kenmerk `aanhanger`; maakt het categoriemodel er
 een personenauto of bestelauto van, dan wordt de klasse "Auto met aanhanger".
@@ -36,15 +37,28 @@ Gemeten met `python aanhanger.py <fragmenten>` (regel uit tegen regel aan, zelfd
 | Beelden | Voertuigen | Gemist, regel uit | Gemist, regel aan | Dubbel of vals, uit | Dubbel of vals, aan |
 |---|---|---|---|---|---|
 | Controlestukken `c10b`, `dccb`, `d26b` (niet gebruikt bij het afstellen van het samenvoegmodel) | 781 | 6 | 6 | 4 | 4 |
-| Tien dagfragmenten waarop het samenvoegmodel is getraind | 2.339 | 8 | 8 | 37 | 35 |
-| Samen | 3.120 | 14 | 14 | 41 | 39 |
+| Dertien dagfragmenten waarop het samenvoegmodel is getraind of afgesteld | 2.512 | 10 | 10 | 40 | 37 |
+| Samen | 3.293 | 16 | 16 | 44 | 41 |
 
-De regel voegt op deze stukken twee keer samen, allebei terecht (met het oog nagekeken): een vrachtwagen met een
-aanhanger vol bouwmateriaal (`s61`) en een kipper met een dieplader erachter (`s6mm`). Op `reo08` voegt hij de bus en
-de aanhanger samen; op twee andere opnamen van dezelfde camera (`reo0805`, `reo0830`, samen 252 tellingen) voegt hij
-niets samen. Er komen 5 tellingen bij met de reden "mogelijk dubbel geteld" (op 3.120).
+De regel voegt op deze stukken drie keer samen wat eerst dubbel telde, alle drie terecht (met het oog nagekeken): een
+vrachtwagen met een aanhanger vol bouwmateriaal (`s61`), een kipper met een dieplader erachter (`s6mm`) en een pick-up
+met een lange aanhanger op een kruispunt (`h28`). Twee paren die het samenvoegmodel al samenvoegde lopen nu via deze
+regel (auto met caravan op `dcca`, bestelbus met aanhanger op `h27`). Er komen 9 tellingen bij met de reden "mogelijk
+dubbel geteld" (63 tegen 54 op 3.293).
 
-Wat onderweg fout ging en nu is uitgesloten, allebei gevonden op de controlestukken:
+ReoLink (geen handtelling in deze map; elke samenvoeging met het oog nagekeken):
+
+- `reo08`: de bus en de aanhanger worden samengevoegd. Vier andere opnamen uit het trainingsdeel (`reo0805`, `reo0830`,
+  `reo1300`, `reo1500`, samen 405 tellingen): niets samengevoegd.
+- De vijf stukken van de telmeting van 26 december waar een aanhanger dubbel telde (`rtd1` tot `rts2`, uit het
+  testdeel). Op `rtd1` bleek een bestelbus met een gesloten aanhanger die in een halve seconde voorbijkomt net buiten de
+  eerste versie van de regel te vallen (kaders 37% over elkaar, in de hoogte 40% naast elkaar, model 82%). De drie
+  grenzen zijn daarop verruimd (30 naar 40%, 50 naar 35%, 90 naar 80%); `rtd1` is voor deze regel dus niet meer blind.
+  Op de andere vier, blind: één dubbeltelling verdwijnt (`rts2`, pick-up met een aanhanger met graafmachine) en drie
+  blijven staan: een personenauto of personenbus met een kleine aanhanger (`rtd2`, twee op `rtd3`). Die krijgen wel de
+  reden "mogelijk dubbel geteld". Geen enkele onterechte samenvoeging.
+
+Wat onderweg fout ging en nu is uitgesloten:
 
 - Met een ruimere marge (20% van de kaderbreedte) werden op de A1 (`c10b`) twee vrachtwagens samengevoegd die een
   seconde na elkaar reden. De camera kijkt daar van ver langs de weg en de voorste verbergt de ruimte.
@@ -52,6 +66,8 @@ Wat onderweg fout ging en nu is uitgesloten, allebei gevonden op de controlestuk
   reed. Binnen 2 seconden beslist daarom het samenvoegmodel mee.
 - Met de tellijn ver weg in het ReoLink-beeld (`python aanhanger.py --lijn "((1560,250),(1840,420))" reo08`) sluiten
   4 van de 72 paren gewone auto's op elkaar aan. De regel blijft daar uit, zoals bedoeld.
+- Ook twee kaders samenvoegen die allebei personenauto zijn (waar ruimte aantoonbaar te zien is): dat kostte op de A1
+  en de A15 vijf echte voertuigen (`c10b` 1, `dcca` 4) en loste op de ReoLink niets op. Niet ingebouwd.
 
 Wat de regel niet doet:
 
@@ -60,8 +76,9 @@ Wat de regel niet doet:
 - De eerste minuten van een opname, tot er 15 paren gewone auto's voorbij zijn, voegt de regel niets samen. Het paar
   krijgt dan wel de reden "mogelijk dubbel geteld".
 - In het donker geldt de regel niet (daar gelden de regels voor koplampgloed).
-- Een aanhanger die het detectiemodel als personenauto ziet achter een personenauto wordt niet samengevoegd, alleen ter
-  controle aangeboden.
+- Een kleine aanhanger achter een personenauto wordt niet samengevoegd als het detectiemodel beide kaders personenauto
+  noemt; hij wordt alleen ter controle aangeboden. Op de ReoLink is dat het meest voorkomende geval (3 van de 5).
+- Lading op een aanhanger die een eigen kader krijgt (een graafmachine op een dieplader, `rtd1`) kan nog apart tellen.
 
 ## Nacht: lampen tellen op de tellijn (14 december 2026)
 

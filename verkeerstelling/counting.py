@@ -160,7 +160,7 @@ class Counter:
     DARK_WINDOW = 0.8     # tot zoveel seconden na elkaar geldt dat ook, mits de middens van de kaders ...
     DARK_NEAR = 0.8       # ... dichter dan zoveel kadergroottes bij elkaar liggen
     COUPLED = True        # de regel voor een aanhanger die als los kader achter zijn voertuig aan komt (zelfde.coupled)
-    COUPLED_SURE = 0.9    # ... en vraagt binnen MAX_SECONDS ook deze kans van het model (in plaats van SAME_SURE)
+    COUPLED_SURE = 0.8    # ... en vraagt binnen MAX_SECONDS ook deze kans van het model (in plaats van SAME_SURE)
     COUPLED_LEARN = 15    # ... geldt pas na zoveel paren gewone auto's in dezelfde stroom
     COUPLED_RARE = 50     # ... waarvan hooguit één op de zoveel aansluit zoals een aanhanger
 
@@ -623,8 +623,14 @@ class Counter:
                     # Binnen MAX_SECONDS heeft het model het laatste woord: daar rijden op een snelweg ook twee
                     # losse voertuigen zo dicht achter elkaar dat hun kaders aansluiten (gezien: een auto schuin voor
                     # een bakwagen). Het model hoeft dan wel iets minder zeker te zijn dan zonder aansluiten.
-                    sure = apart >= zelfde.MAX_SECONDS or self.pair_model.probability(feats) >= self.COUPLED_SURE
-                    if not light and sure and visible:
+                    # Zolang de teller nog niet weet of ruimte hier te zien is (de eerste minuten, of een rustige weg),
+                    # voegt hij alleen samen als het model het ook vindt; een paar dat verder uit elkaar kruist wacht
+                    # op die kennis.
+                    if apart >= zelfde.MAX_SECONDS:
+                        sure = visible
+                    else:
+                        sure = (visible or unknown) and self.pair_model.probability(feats) >= self.COUPLED_SURE
+                    if not light and sure:
                         if found is None:
                             found, self._towed = rec, True
                         continue

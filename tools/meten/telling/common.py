@@ -67,5 +67,5 @@ LINES['r194'] = [('A', (1040, 540), (100, 830))]
 # ReoLink-camera van dichtbij (26 december 2026): 2560x1440, 15 beelden per seconde, schemer. Hierop is gevonden dat
 # een bestelbus met aanhanger dubbel telde (bus en aanhanger kruisen de lijn meer dan 2 seconden na elkaar).
 LINES['reo08'] = [('Weg', (640, 830), (2060, 770)), ('Fietspad links', (690, 480), (690, 630)), ('Fietspad rechts', (2200, 800), (2480, 800))]
-for _h in ('reo0805', 'reo0830', 'reo1300', 'reo1500'):      # andere tijdvakken van dezelfde camera, zonder handtelling
+for _h in ('reo0805', 'reo0830', 'reo1300', 'reo1500', 'rtd1', 'rtd2', 'rtd3', 'rts1', 'rts2'):   # andere tijdvakken van dezelfde camera; rt* = stukken uit de telmeting van 26 december (testdeel)
     LINES[_h] = LINES['reo08']
