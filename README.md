@@ -54,6 +54,10 @@ grafische kaart (NVIDIA, AMD of Intel, via DirectML). Zorg voor een actuele driv
    Het tabblad is een Excel-tabel (RuweData): kies Invoegen > Draaitabel en je kunt meteen draaien. Verwijderde
    tellingen staan erin met `telt_mee` = nee; filter daarop. "Ruwe data alle video's" zet de passages van alle
    verwerkte video's in de lijst onder elkaar in één bestand (Excel of CSV).
+   **Aansluiten op NDW-meetlussen.** Naast de eigen klassen staan de lengteklassen van het NDW: `ndw_lengteklasse`
+   (vijf klassen) en `ndw_3_lengteklassen` (drie klassen, voor lussen die er maar drie tellen). Het tabblad
+   **NDW per interval** geeft de aantallen per kwartier en stroom, **Bundelingen** het totaal. De lengte wordt niet
+   gemeten: de klasse volgt uit de voertuigsoort (`ndw_bepaald_op`). Zie `docs/klassen.md`.
 
 ## Kiezen wat telt
 

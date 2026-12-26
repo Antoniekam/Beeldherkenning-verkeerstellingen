@@ -85,10 +85,12 @@ RDW = {
     LZV: "N3 met O3 en O4", BUS: "M2, M3", GELEDE_BUS: "M3", LANDBOUW: "T, C, R, S, U", LICHT: "M1 of N1",
 }
 
-# NDW-lengteklassen: 1 tot 2,4 m, 2 van 2,4 tot 5,6 m, 3 van 5,6 tot 11,5 m, 4 van 11,5 tot 12,2 m, 5 boven 12,2 m.
+# NDW-lengteklassen, met de grenzen uit de lijst met meetlocaties van het NDW (opendata.ndw.nu, measurement.xml.gz,
+# 26 december 2026) en de namen uit de NDW-memo Voertuigcategorieën (20 september 2016). Een deel van de meetlussen telt vijf klassen, een deel drie, de rest alleen het totaal.
 # Toegekend op de lengte die bij de klasse hoort, zoals een meetlus hem zou indelen. Langzaam verkeer valt erbuiten.
-NDW_NAMES = ["Langzaam verkeer (geen NDW-klasse)", "1 Motor (tot 2,4 m)", "2 Personen-/bestelauto (2,4-5,6 m)",
-             "3 Vrachtauto ongeleed (5,6-11,5 m)", "4 Bus ongeleed (11,5-12,2 m)", "5 Geleed of combinatie (>12,2 m)"]
+NDW_NAMES = ["Langzaam verkeer (geen NDW-klasse)", "Motor/scooter (1,85-2,40 m)", "Personen-/bestelauto (2,40-5,60 m)",
+             "Ongelede vrachtauto (5,60-11,50 m)", "Ongelede autobus (11,50-12,20 m)",
+             "Gelede vrachtauto (>12,20 m)"]
 NDW = {
     VOETGANGER: 0, FIETS: 0, BAKFIETS: 0,
     BROMFIETS: 1, MOTOR: 1, BROMMOBIEL: 2,
@@ -100,6 +102,11 @@ NDW = {
 # Driedeling voor onder meer geluidsberekeningen: licht = NDW 1 en 2, middelzwaar = 3 en 4, zwaar = 5.
 THREE_NAMES = ["Langzaam verkeer", "Licht", "Middelzwaar", "Zwaar"]
 THREE = {c: (0 if n == 0 else 1 if n <= 2 else 2 if n <= 4 else 3) for c, n in NDW.items()}
+
+# De drie lengteklassen van NDW-lussen die er geen vijf tellen. Die vallen samen met de driedeling: licht = 1 en 2 van
+# de vijf, middelzwaar = 3 en 4, zwaar = 5. Zo vertaalt het NDW ze zelf (dezelfde memo).
+NDW3_NAMES = [NDW_NAMES[0], "Licht (<5,6 m)", "Middelzwaar (5,6-12,2 m)", "Zwaar (>12,2 m)"]
+NDW3 = THREE
 
 # De negen categorieën van versie 1.x van dit programma, om oude en nieuwe tellingen te kunnen vergelijken.
 OLD_NAMES = ["Licht", "Middelzwaar", "Zwaar", "Bus", "Motor", "Brom-/snorfiets", "Fiets", "Voetganger",
