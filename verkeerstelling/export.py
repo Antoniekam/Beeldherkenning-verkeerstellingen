@@ -186,7 +186,7 @@ def _ndw_sheet(wb, project: Project, valid) -> None:
     lus niet; het staat apart en zit niet in het NDW-totaal."""
     ws = wb.create_sheet("NDW per interval")
     vijf, drie = cat.NDW_NAMES[1:], cat.NDW3_NAMES[1:]
-    _header(ws, 1, ["Interval", "Stroom", "Totaal NDW"] + [f"NDW5: {n}" for n in vijf] + [f"NDW3: {n}" for n in drie]
+    _header(ws, 1, ["Interval", "Stroom", "Totaal NDW"] + vijf + [f"In drie klassen: {n}" for n in drie]
             + ["Buiten NDW: langzaam verkeer"])
     per: dict = {}
     for e in sorted((e for e in valid if e.category in cat.NDW), key=lambda e: e.time_s):

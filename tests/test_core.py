@@ -428,11 +428,11 @@ def test_ruwe_data_een_rij_per_passage(tmp_path):
     assert (r[0]["driedeling"], r[0]["rdw"], r[0]["beeldnummer"], r[0]["track_id"]) == ("Licht", "M1", 30, 7)
     assert (r[1]["dag_nacht"], r[1]["gezien_door"], r[1]["model"], r[1]["richting"]) == ("nacht", "lampen", "yolox_m", "terug")
     assert (r[2]["herkomst"], r[2]["bestemming"], r[2]["telt_mee"], r[2]["driedeling"]) == ("Noord", "Oost", "nee", "Zwaar")
-    assert r[2]["ndw_lengteklasse"].startswith("5") and r[2]["reden"] == "soort vrachtwagen onzeker; x"
+    assert r[2]["ndw_lengteklasse"] == "Gelede vrachtauto (>12,20 m)" and r[2]["reden"] == "soort vrachtwagen onzeker; x"
 
-    assert r[0]["ndw_lengteklasse"] == "2 Personen-/bestelauto (>2,40-5,60 m)"
-    assert (r[0]["ndw_3_lengteklassen"], r[0]["ndw_bepaald_op"]) == ("1 Klein (<5,6 m)", "voertuigsoort")
-    assert r[2]["ndw_3_lengteklassen"].startswith("3")
+    assert r[0]["ndw_lengteklasse"] == "Personen-/bestelauto (2,40-5,60 m)"
+    assert (r[0]["ndw_3_lengteklassen"], r[0]["ndw_bepaald_op"]) == ("Licht (<5,6 m)", "voertuigsoort")
+    assert r[2]["ndw_3_lengteklassen"] == "Zwaar (>12,2 m)"
 
     with open(export.export_csv(p, tmp_path / "t.csv"), encoding="utf-8-sig", newline="") as f:
         c = list(csv.reader(f, delimiter=";"))
@@ -457,7 +457,7 @@ def test_ndw_per_interval(tmp_path):
     assert rows[1][2] == "=SUM(D3:H3)" and rows[1][8:11] == ("=D3+E3", "=F3+G3", "=H3")
     kop, eerste = list(wb["Tellingen"].iter_rows(values_only=True))[:2]
     t = dict(zip(kop, eerste))
-    assert t["NDW 5 lengteklassen"].startswith("1") and t["NDW 3 lengteklassen"].startswith("1") and t["RDW-categorie"] == "L3e, L4e"
+    assert t["NDW 5 lengteklassen"].startswith("Motor/scooter") and t["NDW 3 lengteklassen"].startswith("Licht") and t["RDW-categorie"] == "L3e, L4e"
 
 
 def test_ruwe_data_alle_videos_in_een_bestand(tmp_path):
