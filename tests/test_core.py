@@ -960,3 +960,64 @@ def test_tegelijk_stoppen(tmp_path, monkeypatch):
     tegelijk.run_many(projects, on_progress=lambda i, pr: seen.append(i), should_stop=lambda: len(seen) > 4,
                       make_command=_nep_proces(tmp_path, "lang"))
     assert time.time() - t < 20 and not projects[2].processed      # de derde is niet meer gestart
+
+
+def _combinatie(gap, klasse_achter=cat.COCO_TRUCK, stap=4, frames=170, verkeer=20, tussen=120):
+    """Een bestelbus rijdt van rechts naar links over een staande tellijn, van dichtbij en langzaam, met `gap`
+    beeldpunten erachter een tweede kader (aanhanger of volgende auto). Voetpunten kruisen ruim 2 s na elkaar.
+    Ervoor rijden `verkeer` gewone auto's met `tussen` beeldpunten ruimte: daaraan ziet de teller of ruimte tussen
+    voertuigen op deze plek te zien is."""
+    lines = [CountLine("A", (200, 0), (200, 400))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    start = verkeer * (200 + tussen)
+
+    def beeld(f):
+        boxes, classes = [], []
+        for k in range(verkeer):                                   # de auto's vooraf
+            x = 520 + k * (200 + tussen) - stap * f
+            if -250 < x < 700:
+                boxes.append([x, 100, x + 200, 220])
+                classes.append(cat.COCO_CAR)
+        x = 520 + start - stap * f                                 # de bus en wat erachter komt
+        if -400 < x < 700:
+            boxes += [[x, 100, x + 200, 220], [x + 200 + gap, 130, x + 320 + gap, 220]]
+            classes += [cat.COCO_CAR, klasse_achter]
+        return boxes, classes
+
+    for f in range(frames + start // stap):
+        boxes, classes = beeld(f)
+        tracks, done = tracker.update(f, np.array(boxes, np.float32).reshape(-1, 4), np.full(len(boxes), 0.9),
+                                      np.array(classes, int))
+        for t in tracks:
+            counter.observe(t, f)
+        for t in done:
+            events.extend(counter.finish(t, 15.0))
+    for t in tracker.flush():
+        events.extend(counter.finish(t, 15.0))
+    return [e for e in events if e.id not in counter.dropped and e.counted][verkeer:]
+
+
+def test_aanhanger_die_ruim_twee_seconden_later_kruist_telt_niet_apart():
+    """Gezien op een camera vlak boven de weg: bestelbus en aanhanger kregen elk een kader en kruisten de lijn 2,1 s
+    na elkaar. Dat is één voertuig, in de klasse met aanhanger."""
+    ev = _combinatie(gap=-5)
+    assert len(ev) == 1 and ev[0].aanhanger and ev[0].category == cat.AUTO_AANHANGER
+    assert (ev[0].box[2] - ev[0].box[0]) > 150           # de telling die blijft is het trekkende voertuig
+
+
+def test_volgende_auto_met_ruimte_ertussen_blijft_een_eigen_telling():
+    assert len(_combinatie(gap=60)) == 2                 # zichtbare ruimte: twee voertuigen
+    # Twee kaders die strak aansluiten maar allebei een personenauto zijn (langzame rij): niet samenvoegen, wel
+    # ter controle aanbieden.
+    ev = _combinatie(gap=-5, klasse_achter=cat.COCO_CAR)
+    assert len(ev) == 2 and any(e.doubt for e in ev)
+
+
+def test_aanhangerregel_wacht_tot_de_ruimte_tussen_voertuigen_zichtbaar_blijkt():
+    # Nog geen gewoon verkeer gezien: niet samenvoegen, wel ter controle aanbieden.
+    ev = _combinatie(gap=-5, verkeer=0)
+    assert len(ev) == 2 and any(e.doubt for e in ev)
+    # De camera kijkt van ver langs de weg: ook de kaders van gewone auto's sluiten op elkaar aan. Dan zegt
+    # aansluiten niets en blijft de regel uit.
+    ev = _combinatie(gap=-5, tussen=-5)
+    assert len(ev) == 2
