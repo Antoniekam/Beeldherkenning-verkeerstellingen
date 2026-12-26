@@ -151,5 +151,27 @@ def begintijd(video: str) -> datetime | None:
     gap = (t1 - t0).total_seconds()
     if not 0 <= gap <= 1.5 * (k1 - k0) / fps + 1.5:      # klok loopt niet mee: niet vertrouwen
         return None
+    tik = _tik(video, k0, t0, fps)
+    if tik is not None:                                  # het beeld waarop de klok verspringt: begin op het beeld nauwkeurig
+        return t0 + timedelta(seconds=1 - tik / fps)
     # De klok toont hele seconden; gemiddeld zit het beeld een halve seconde na de getoonde seconde.
     return (t0 - timedelta(seconds=k0 / fps - 0.5)).replace(microsecond=0)
+
+
+def _tik(video: str, k0: int, t0: datetime, fps: float) -> int | None:
+    """Het eerste beeld na k0 waarop de klok één seconde verder staat dan t0. De klok toont hele seconden; pas op het
+    beeld waarop hij verspringt is de tijd precies bekend. Zonder dit loopt de tijd in de telling tot een seconde
+    achter op de klok in beeld."""
+    cap = cv2.VideoCapture(str(video))
+    try:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, k0)
+        for k in range(k0, k0 + int(1.5 * fps) + 2):
+            ok, frame = cap.read()
+            if not ok:
+                return None
+            t = lees(frame)
+            if t is not None and t != t0:
+                return k if t == t0 + timedelta(seconds=1) else None
+    finally:
+        cap.release()
+    return None

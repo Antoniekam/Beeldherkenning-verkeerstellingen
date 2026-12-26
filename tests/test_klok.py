@@ -33,3 +33,17 @@ def test_lees_klok():
 def test_klok_niet_ingesteld_of_afwezig():
     assert klok.lees(frame_met_klok("21:05:27 01/01/1980")) is None
     assert klok.lees(np.full((720, 1280, 3), 170, np.uint8)) is None
+
+
+def test_begintijd_op_het_beeld_nauwkeurig(tmp_path):
+    """De klok verspringt op beeld 3, 28, 53...: de opname begint dus 3 beelden voor 12:00:01, niet om 12:00:00.
+    Anders loopt de tijd in de telling bijna een seconde achter op de klok in beeld."""
+    path = str(tmp_path / "klok.avi")
+    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"MJPG"), 25, (1280, 720))
+    for f in range(8 * 25):
+        vw.write(frame_met_klok(f"12:00:{(f + 22) // 25:02d} 26/08/2021"))
+    vw.release()
+    begin = klok.begintijd(path)
+    assert abs((begin - datetime(2021, 8, 26, 12, 0, 0, 880000)).total_seconds()) < 0.001
+    for f, sec in ((2, 0), (3, 1), (27, 1), (28, 2), (103, 5)):
+        assert (begin + (f / 25) * (datetime(2021, 1, 1, 0, 0, 1) - datetime(2021, 1, 1))).second == sec

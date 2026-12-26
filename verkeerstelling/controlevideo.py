@@ -554,8 +554,9 @@ def maak(project: Project, pad: str | Path, on_progress=None, should_stop=None) 
     enkel = len(project.lines) == 1
 
     def klok(f: int, dag: bool = True) -> str:
-        t = timedelta(seconds=int(f / project.time_fps))
-        return (begin + t).strftime("%d-%m-%Y  %H:%M:%S" if dag else "%H:%M:%S") if begin else str(t)
+        if begin:                                    # het begin kan op een deel van een seconde vallen (klok in beeld)
+            return (begin + timedelta(seconds=f / project.time_fps)).strftime("%d-%m-%Y  %H:%M:%S" if dag else "%H:%M:%S")
+        return str(timedelta(seconds=int(f / project.time_fps)))
 
     def etiket(e) -> str:
         weg = _telt_niet(e)
