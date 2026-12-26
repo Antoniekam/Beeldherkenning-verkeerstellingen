@@ -193,6 +193,47 @@ def test_banen_wat_niet_geteld_is_wordt_rood(tmp_path):
     assert _kleur_bij(beelden[12], rood, vak) == 0 and _kleur_bij(beelden[20], rood, vak) > 200
 
 
+def test_banen_tweede_kader_op_geteld_voertuig_wordt_niet_rood(tmp_path):
+    """Het volgen raakt een voertuig soms kwijt en gaat verder onder een nieuw spoor. Het oude spoor (2) houdt vlak
+    voor de lijn op, op de plek van het getelde spoor (1): dat is hetzelfde voertuig, dus niet rood. Spoor 3 houdt
+    ook vlak voor de lijn op, maar als klein kader in de hoek van een groot geteld voertuig (4), zoals een auto die
+    achter een vrachtwagen verdwijnt: dat blijft rood. Spoor 5 trilt op zijn plek (paaltje) en krijgt geen kader."""
+    from verkeerstelling import controlevideo
+    from verkeerstelling.sporen import Sporen
+    s = Sporen()
+    oud = _rijdt(2, 0, 13)
+    oud.history = [(f, b + np.array([8, 0, 8, 0], np.float32), c, k) for f, b, c, k in oud.history]
+    groot = _rijdt(4, 0, 30, x=200)
+    groot.history = [(f, b + np.array([0, -60, 60, 0], np.float32), c, k) for f, b, c, k in groot.history]
+    klein = _rijdt(3, 0, 13, x=290)
+    klein.history = [(f, b + np.array([0, 10, -22, 0], np.float32), c, k) for f, b, c, k in klein.history]
+    paal = _Spoor(5, [(f, np.array([20 + (30 if f == 20 else f % 3), 70, 40 + (30 if f == 20 else f % 3), 110 + (f % 2)],
+                                   np.float32), 0.9, 2) for f in range(40)])
+    for t in (_rijdt(1, 0, 35), oud, klein, groot, paal):
+        s.add(t)
+    s.tot = 40
+    p = Project(video=_video(tmp_path / "weg.avi"), lines=[CountLine("Lijn A", (20, 120), (320, 120))])
+    p.events = [Event(1, 1, 16, 1.6, "Lijn A (heen)", cat.PERSONENAUTO, cat.PERSONENAUTO, 0.9, False, box=[100, 94, 140, 124]),
+                Event(2, 4, 16, 1.6, "Lijn A (heen)", cat.BUS, cat.BUS, 0.9, False, box=[200, 34, 300, 124])]
+    b = {int(x.kaders[0][0]): x for x in controlevideo.banen(p, s, 10.0)}
+    assert set(b) == {100, 108, 200, 290}
+    assert b[108].los and b[108].rood_vanaf is None and b[108].tellingen == b[100].tellingen
+    assert b[290].rood_vanaf == 12 and not b[290].tellingen
+
+
+def test_banen_bestuurder_van_motor_die_achter_de_lijn_opduikt_wordt_rood(tmp_path):
+    """Een motor reed op de lijn achter een bestelbus; het model ziet daarna alleen de bestuurder (klasse persoon)
+    en het spoor begint vlak achter de lijn. Dat is een gemist voertuig en hoort rood te worden, wat de klasse ook is."""
+    from verkeerstelling import controlevideo
+    from verkeerstelling.sporen import Sporen
+    s = Sporen()
+    s.add(_rijdt(1, 20, 35, klasse=0, y=130))
+    s.tot = 40
+    p = Project(video=_video(tmp_path / "weg.avi"), lines=[CountLine("Lijn A", (20, 120), (320, 120))])
+    (b,) = controlevideo.banen(p, s, 10.0)
+    assert b.rood_vanaf == 20 and not b.tellingen
+
+
 def test_kader_schuift_mee_tussen_twee_waarnemingen():
     from verkeerstelling.controlevideo import Baan
     b = Baan(np.array([10, 14]), np.array([[0, 0, 10, 10], [40, 0, 50, 10]], np.int16))

@@ -28,7 +28,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .categories import COCO_VEHICLES, FINE
+from .categories import FINE
 from .counting import BESIDE, DOUBLE_HINT, PART_HINT, anchor
 from .project import Project
 from .sporen import Sporen
@@ -41,6 +41,10 @@ TOON_S = 0.6                               # zonder spoor: zo lang voor en na he
 FLITS_S = 0.4                              # zo lang licht een telling op
 ETIKET_S = 2.0                             # zo lang na het tellen staan soort en richting bij het nummer
 KWIJT = 2.0                                # 'vlak voor de lijn': hooguit zoveel kaderhoogtes ervandaan
+ZELFDE = 0.3                               # twee kaders 'vallen samen' als ze elkaar minstens zo ver overlappen (0 tot 1)
+ZELFDE_BEELDEN = 8                         # overdracht: het ene spoor gaat binnen zoveel beelden verder als het andere
+ZELFDE_DEEL = 0.3                          # tweede kader: valt minstens dit deel van de gezamenlijke tijd samen ...
+ZELFDE_LEVEN = 0.5                         # ... en is minstens dit deel van zijn leven samen met het getelde kader in beeld
 NA_S = 1.0                                 # een rood kader blijft zo lang staan nadat het voertuig uit het zicht raakte
 WIT, ROOD, GRIJS = (255, 255, 255), (255, 45, 45), (150, 150, 150)
 # Kleur per stroom (rgb). Geen rood, wit of grijs: die hebben een eigen betekenis.
@@ -96,10 +100,54 @@ class Baan:
 
 
 def _bewoog(kaders) -> bool:
-    """Stilstaande dingen (geparkeerde auto, bord) krijgen geen kader; ze kruisen geen tellijn."""
+    """Stilstaande dingen (geparkeerde auto, bord, paaltje) krijgen geen kader; ze kruisen geen tellijn.
+    Gemeten van het begin naar het eind van het spoor (middelste van het eerste en van het laatste vijfde deel), niet
+    als uiterste uitslag: het kader van iets dat stilstaat trilt en springt soms even naar een voertuig dat erlangs
+    rijdt, maar komt weer op dezelfde plek uit."""
     k = kaders.astype(np.float32)
     x, y = (k[:, 0] + k[:, 2]) / 2, k[:, 3]
-    return float(np.ptp(x) + np.ptp(y)) > 0.4 * max(1.0, float(np.median(k[:, 3] - k[:, 1])))
+    n = max(1, len(k) // 5)
+    weg = abs(float(np.median(x[-n:]) - np.median(x[:n]))) + abs(float(np.median(y[-n:]) - np.median(y[:n])))
+    return weg > 0.4 * max(1.0, float(np.median(k[:, 3] - k[:, 1])))
+
+
+def _zelfde_plek(a, b) -> float:
+    """Hoeveel twee kaders samenvallen (overlap gedeeld door wat ze samen beslaan), 0 tot 1."""
+    a, b = np.asarray(a, np.float32), np.asarray(b, np.float32)
+    w, h = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+    if w <= 0 or h <= 0:
+        return 0.0
+    return float(w * h / max(1.0, (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w * h))
+
+
+def _is_geteld(b: "Baan", buren) -> "Baan | None":
+    """Het getelde voertuig waar dit ongetelde kader eigenlijk bij hoort, of None.
+    Het volgen raakt een voertuig soms even kwijt en gaat verder onder een nieuw spoor, of zet kort een tweede kader
+    op hetzelfde voertuig. Dat oude of tweede kader houdt vlak voor de lijn op, maar het voertuig zelf is geteld.
+    Twee gevallen tellen:
+    - overdracht: het ene spoor houdt op en het andere gaat binnen `ZELFDE_BEELDEN` beelden verder op dezelfde plek;
+    - tweede kader: het is minstens `ZELFDE_LEVEN` van zijn leven samen met het getelde kader in beeld en valt er
+      minstens `ZELFDE_DEEL` van die tijd mee samen.
+    Een eigen voertuig dat even achter of naast een geteld voertuig rijdt valt hier niet onder: dat valt er maar kort
+    mee samen, en blijft dus rood. Gekozen op twee stukken (snelweg en rotonde) met de proef "haal een telling weg:
+    het voertuig moet rood worden"."""
+    for g in buren:
+        if g.los:
+            continue
+        _, i, j = np.intersect1d(b.beelden, g.beelden, assume_unique=True, return_indices=True)
+        if len(i) == 0:
+            # geen beeld gemeen: het ene spoor houdt op en het andere gaat direct verder op dezelfde plek
+            for eind, begin in ((b, g), (g, b)):
+                gat = int(begin.beelden[0]) - int(eind.beelden[-1])
+                if 0 < gat <= ZELFDE_BEELDEN and _zelfde_plek(eind.kaders[-1], begin.kaders[0]) >= ZELFDE:
+                    return g
+            continue
+        if len(i) < ZELFDE_LEVEN * len(b.beelden):
+            continue
+        samen = sum(_zelfde_plek(b.kaders[m], g.kaders[n]) >= ZELFDE for m, n in zip(i, j))
+        if samen >= ZELFDE_DEEL * len(i):
+            return g
+    return None
 
 
 def _ligt_op(beelden, kaders, ander: Baan) -> bool:
@@ -128,13 +176,14 @@ def _naar_de_lijn(kaders, lijn) -> bool:
 
 def _op_de_lijn(beelden, kaders, klasse: int, lijnen, laatste: int) -> int | None:
     """Beeld waarop een ongeteld spoor de tellijn kruiste, of waarop het er vlak voor verdween of vlak achter begon:
-    dan kan het voertuig op de lijn achter een ander zijn gemist. `laatste`: het laatste beeld van de video."""
+    dan kan het voertuig op de lijn achter een ander zijn gemist. `laatste`: het laatste beeld van de video.
+    Dat geldt voor elke klasse: van een motor achter een bestelbus ziet het model soms alleen de bestuurder."""
     punten = [anchor(k) for k in kaders.astype(float)]
     for lijn in lijnen:
         for a, b, f in zip(punten, punten[1:], beelden[1:]):
             if lijn.crossed(a, b):
                 return int(f)
-    if klasse in COCO_VEHICLES and len(beelden) >= 3:
+    if len(beelden) >= 3:
         for lijn in lijnen:
             if beelden[-1] < laatste - 5 and _naar_de_lijn(kaders, lijn):
                 return int(beelden[-1])
@@ -176,9 +225,12 @@ def banen(project: Project, sporen: Sporen | None, fps: float) -> list[Baan]:
             b.tellingen, b.los = op.tellingen, True
         else:
             f = _op_de_lijn(b.beelden, b.kaders, klasse, project.lines, sporen.tot or 10 ** 9)
+            zelfde = _is_geteld(b, buren) if f is not None else None
+            if zelfde is not None:
+                b.tellingen, b.los = zelfde.tellingen, True
             # Al geteld op beweging of lampen: dat kader staat op dezelfde plek op de lijn.
-            if f is not None and not any(g.tellingen[0].track_id < 0 and g.start <= f <= g.beelden[-1]
-                                         and _overlapt(b.kader(f), g.kaders[0]) for g in buren):
+            elif f is not None and not any(g.tellingen[0].track_id < 0 and g.start <= f <= g.beelden[-1]
+                                           and _overlapt(b.kader(f), g.kaders[0]) for g in buren):
                 b.rood_vanaf = f
         uit.append(b)
     for b in uit:
