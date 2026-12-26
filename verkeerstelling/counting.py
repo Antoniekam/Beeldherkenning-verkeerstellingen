@@ -92,6 +92,7 @@ class Event:
     strook_onzeker: bool = False  # reed vlak bij een strookgrens
     oneens: bool = False          # de twee beeldmodellen kozen een andere klasse (voor de leerwachtrij, geen twijfelvlag)
     stroom_auto: str = ""         # stroom die het programma koos, als de gebruiker de rijrichting heeft omgedraaid
+    aanhanger: bool = False       # er hing een aanhanger of oplegger achter, die als los kader gezien en samengevoegd is
 
     def to_dict(self):
         return asdict(self)
@@ -158,6 +159,10 @@ class Counter:
     DARK_GAP = 0.1        # ... en elkaar raken (ruimte in kadergroottes) zijn koplampgloed plus auto
     DARK_WINDOW = 0.8     # tot zoveel seconden na elkaar geldt dat ook, mits de middens van de kaders ...
     DARK_NEAR = 0.8       # ... dichter dan zoveel kadergroottes bij elkaar liggen
+    COUPLED = True        # de regel voor een aanhanger die als los kader achter zijn voertuig aan komt (zelfde.coupled)
+    COUPLED_SURE = 0.8    # ... en vraagt binnen MAX_SECONDS ook deze kans van het model (in plaats van SAME_SURE)
+    COUPLED_LEARN = 15    # ... geldt pas na zoveel paren gewone auto's in dezelfde stroom
+    COUPLED_RARE = 50     # ... waarvan hooguit één op de zoveel aansluit zoals een aanhanger
 
     def __init__(self, lines: list[CountLine], doubt_threshold: float = 0.6, junction: bool = False,
                  class_map=None, end_tolerance: float = 0.5, pair_model="standaard", pair_log: list | None = None):
@@ -180,6 +185,10 @@ class Counter:
         self.dropped: set[int] = set()     # tellingen die een dubbeltelling van hetzelfde voertuig bleken
         self.merges: list = []             # (telling die blijft, telling die erin opging), voor controle achteraf
         self.dark = False                  # donker beeld (nacht): koplampen geven vaak een tweede kader
+        self._extent: list | None = None   # (x1, y1, x2, y2) van alles wat gezien is: waar het beeld ophoudt
+        self._towed = False                # de laatste vondst van _same_vehicle was een gekoppelde aanhanger
+        self._gap_seen: dict[str, list] = {}   # stroom -> [paren gewone auto's, waarvan aansluitend als een aanhanger]
+        self._gap_pairs: set = set()
         # Kruispunt: sporen wachten tot duidelijk is bij welke rit ze horen (zie kruispunt.py).
         self.turns = kruispunt.Junction(lines, end_tolerance) if junction and len(lines) > 1 else None
         self._waiting: list = []
@@ -206,6 +215,9 @@ class Counter:
         state = self._line_state.setdefault(track.id, {})
         new = []
         box = h[-1][1]
+        e = self._extent
+        self._extent = [float(v) for v in box] if e is None else [min(e[0], float(box[0])), min(e[1], float(box[1])),
+                                                                  max(e[2], float(box[2])), max(e[3], float(box[3]))]
         away = max(20.0, 0.6 * float(box[3] - box[1]))
         beside = None                                          # (afstand tot lijneinde, lijn, richting)
         for line in self.lines:
@@ -425,10 +437,12 @@ class Counter:
             return None
         new_ev, survivor = ev, ev          # survivor: het spoor dat (voorlopig) als het voertuig telt
         while True:
+            self._towed = False
             dup = self._find_duplicate(survivor, boxes, fps) or self._same_vehicle(survivor, boxes, fps)
             if dup is None:
                 break
             other, other_boxes, other_travel = dup
+            towed = self._towed or survivor.aanhanger or other.aanhanger
             if self.turns is not None:
                 # Kruispunt: de rit die van lijn tot lijn is gevolgd is het voertuig; een rit waarvan een eind is
                 # geschat of die uit losse stukken is gekoppeld, is eerder het losse kader. Daarna: de langste weg.
@@ -436,6 +450,8 @@ class Counter:
                     return (not any(r in e.reasons for r in (kruispunt.GUESS_DEST, kruispunt.GUESS_ORIGIN)),
                             kruispunt.PAIRED not in e.reasons, t)
                 keep = rank(survivor, travel) > rank(other, other_travel)
+            elif self._towed:
+                keep = survivor.frame <= other.frame      # aanhanger: de telling is het trekkende voertuig, dat voorop rijdt
             elif other.stream == survivor.stream:
                 keep = self._size(boxes) > self._size(other_boxes)   # het grootste spoor is het hele voertuig
             else:
@@ -452,6 +468,9 @@ class Counter:
                     self.dropped.add(survivor.id)
                 self.merges.append((other, survivor))
                 survivor, travel = other, other_travel
+            survivor.aanhanger = towed
+            if towed:
+                survivor.category_auto = survivor.category = cat.MET_AANHANGER.get(survivor.category, survivor.category)
         ev = survivor
         self._recent = (self._recent + [(ev, boxes, travel)])[-80:]
         if len(self._first_line) > 400:
@@ -533,9 +552,21 @@ class Counter:
                 self._recent = [r for r in self._recent if r[0] is not other]
         return gone
 
+    def gap_visible(self, stream: str) -> bool:
+        """Is in deze stroom de ruimte tussen twee voertuigen als ruimte tussen hun kaders te zien?
+
+        Kijkt de camera van ver langs de weg, dan verbergt elk voertuig de weg achter zich en sluiten ook de kaders
+        van twee losse voertuigen op elkaar aan (gezien op een snelweg: twee vrachtwagens een seconde na elkaar). Dan
+        zegt aansluiten niets. De teller meet dat aan het gewone verkeer: van de paren personenauto's die na elkaar
+        komen mag er vrijwel geen aansluiten zoals een aanhanger dat doet. Tot er genoeg paren gezien zijn, voegt
+        de regel niets samen."""
+        pairs, tight = self._gap_seen.get(stream, (0, 0))
+        return pairs >= self.COUPLED_LEARN and tight * self.COUPLED_RARE <= pairs
+
     def _same_vehicle(self, ev: Event, boxes: dict, fps: float):
         """Zoekt een eerder geteld spoor in dezelfde stroom dat een ander stuk van hetzelfde voertuig is.
-        Overdag beslist het model uit zelfde.py; in het donker geldt een eenvoudige regel voor koplampgloed."""
+        Overdag beslist het model uit zelfde.py, of de regel voor een gekoppelde aanhanger (zelfde.coupled); in het
+        donker geldt een eenvoudige regel voor koplampgloed."""
         line = next((l for l in self.lines if l.name == self._first_line.get(ev.id)), None)
         if line is None:
             return None
@@ -558,14 +589,54 @@ class Counter:
                     if gap <= self.DARK_GAP and (apart <= self.DARK_FAST or dist <= self.DARK_NEAR):
                         return rec
                 continue
-            if apart > zelfde.MAX_SECONDS:
+            if apart > zelfde.COUPLED_SECONDS:
                 continue
             if self.pair_model is None and self.pair_log is None:
                 continue
             a, b = ((other, ob), (ev, boxes)) if other.frame <= ev.frame else ((ev, boxes), (other, ob))
             feats = zelfde.pair_features(a[1], b[1], a[0].box, b[0].box, a[0].frame, b[0].frame,
-                                         a[0].votes, b[0].votes, line.p1, line.p2, fps)
+                                         a[0].votes, b[0].votes, line.p1, line.p2, fps, zelfde.COUPLED_SECONDS)
+            if self.COUPLED and self.pair_model is not None:
+                tight = feats is not None and zelfde.coupled(a[1], b[1], a[0].frame, b[0].frame, fps, feats, self._extent)
+                light = max(zelfde.heavy_share(ev.votes), zelfde.heavy_share(other.votes)) < 0.5
+                # Wat de teller tot nu toe leerde, zonder dit paar zelf.
+                visible = self.gap_visible(ev.stream)
+                unknown = self._gap_seen.get(ev.stream, (0, 0))[0] < self.COUPLED_LEARN
+                key = (min(ev.id, other.id), max(ev.id, other.id))
+                if light and key not in self._gap_pairs and sum(f in ob for f in boxes) >= 2 \
+                        and self._same_lane(line, ev.box, other.box):
+                    # Twee gewone auto's na elkaar in dezelfde strook, tegelijk in beeld: zo leert de teller of ruimte
+                    # tussen voertuigen hier te zien is (ook een paar dat elkaar nergens raakt telt: daar is de
+                    # ruimte te zien).
+                    self._gap_pairs.add(key)
+                    seen = self._gap_seen.setdefault(ev.stream, [0, 0])
+                    seen[0] += 1
+                    seen[1] += tight
             if feats is None:
+                continue
+            if self.COUPLED and self.pair_model is not None:
+                if tight:
+                    # Het achterste kader hangt aan het voorste vast. Samenvoegen als het detectiemodel minstens één
+                    # van de twee als vrachtwagen of bus zag (een aanhanger heeft geen eigen klasse en wordt
+                    # 'vrachtwagen'), en als op deze plek ruimte tussen voertuigen ook echt te zien is. Anders
+                    # blijven beide tellingen staan en gaan ze naar de controle.
+                    # Binnen MAX_SECONDS heeft het model het laatste woord: daar rijden op een snelweg ook twee
+                    # losse voertuigen zo dicht achter elkaar dat hun kaders aansluiten (gezien: een auto schuin voor
+                    # een bakwagen). Het model hoeft dan wel iets minder zeker te zijn dan zonder aansluiten.
+                    # Zolang de teller nog niet weet of ruimte hier te zien is (de eerste minuten, of een rustige weg),
+                    # voegt hij alleen samen als het model het ook vindt; een paar dat verder uit elkaar kruist wacht
+                    # op die kennis.
+                    if apart >= zelfde.MAX_SECONDS:
+                        sure = visible
+                    else:
+                        sure = (visible or unknown) and self.pair_model.probability(feats) >= self.COUPLED_SURE
+                    if not light and sure:
+                        if found is None:
+                            found, self._towed = rec, True
+                        continue
+                    # Ter controle aanbieden, behalve als hier ook gewone auto's zo op elkaar aansluiten.
+                    maybe = maybe or visible or unknown
+            if apart >= zelfde.MAX_SECONDS:
                 continue
             if self.pair_log is not None:
                 self.pair_log.append((ev.id, other.id, feats))
@@ -577,13 +648,22 @@ class Counter:
             # van de twee door het detectiemodel als vrachtwagen of bus is gezien; anders ter controle aanbieden.
             follower_only = feats["insmax"] < self.OVERLAP_MIN and max(feats["tra"], feats["trb"]) < 0.5
             if p >= self.SAME_SURE and not follower_only:
-                found = found or rec
+                if found is None:
+                    found, self._towed = rec, False
             elif p >= self.SAME_MAYBE:
                 maybe = True
         if found is None and maybe and PART_HINT not in ev.reasons:
             ev.reasons.append(PART_HINT)
             ev.doubt = True
         return found
+
+    @staticmethod
+    def _same_lane(line: CountLine, box_a, box_b) -> bool:
+        """Kruisten de twee de lijn op dezelfde plek (dezelfde maat als COUPLED_SIDE in zelfde.coupled)?"""
+        u = np.array(line.p2, float) - np.array(line.p1, float)
+        u /= float(np.hypot(*u)) + 1e-9
+        d = np.array(anchor(box_a)) - np.array(anchor(box_b))
+        return abs(float(d @ u)) <= zelfde.COUPLED_SIDE * min(box_a[2] - box_a[0], box_b[2] - box_b[0])
 
     @staticmethod
     def _broken(boxes: dict, ob: dict, fps: float) -> bool:
