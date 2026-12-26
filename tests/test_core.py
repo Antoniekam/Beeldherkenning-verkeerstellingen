@@ -1021,3 +1021,35 @@ def test_aanhangerregel_wacht_tot_de_ruimte_tussen_voertuigen_zichtbaar_blijkt()
     # aansluiten niets en blijft de regel uit.
     ev = _combinatie(gap=-5, tussen=-5)
     assert len(ev) == 2
+
+
+def test_samengevoegde_aanhanger_maakt_van_een_bestelauto_auto_met_aanhanger(tmp_path):
+    """Op de uitsnede staat alleen het trekkende voertuig; dat er een aanhanger achter hing weet de teller."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.classifier import Classifier, K
+    from verkeerstelling.project import Project
+    p = Project(video=str(tmp_path / "v.mp4"))
+    (p.folder / "crops").mkdir(parents=True)
+    for name, grey in (("bus", 200), ("los", 200), ("vracht", 20)):
+        cv2.imwrite(str(p.folder / "crops" / f"{name}.jpg"), np.full((40, 80, 3), grey, np.uint8))
+
+    def ev(i, crop, aanhanger):
+        return Event(id=i, track_id=i, frame=1, time_s=0.0, stream="A", category_auto="", category="", confidence=0.0,
+                     doubt=False, crop=crop, votes={str(cat.COCO_TRUCK): 1.0}, aanhanger=aanhanger)
+    p.events = [ev(1, "crops/bus.jpg", True), ev(2, "crops/los.jpg", False), ev(3, "crops/vracht.jpg", True)]
+    clf = Classifier.__new__(Classifier)
+    clf.examples, clf.example_cat, clf.head = np.zeros((0, 512), np.float32), np.zeros(0, int), None
+
+    def embed(crops, with_classes=False, groot=True):
+        fine = np.full((len(crops), K), 0.01, np.float32)
+        for i, c in enumerate(crops):
+            fine[i, cat.FINE.index(cat.VRACHT if c.mean() < 100 else cat.BESTEL)] = 0.8
+        return np.zeros((len(crops), 512), np.float32), fine
+    clf.embed = embed
+    pipeline.categorize(p, clf)
+    # Een vrachtwagen met aanhanger blijft wat het categoriemodel ervan maakt.
+    assert [e.category for e in p.events] == [cat.AUTO_AANHANGER, cat.BESTEL, cat.VRACHT]
+    # Het kenmerk gaat mee in het projectbestand.
+    p.save()
+    assert [e.aanhanger for e in Project.for_video(p.video).events] == [True, False, True]
