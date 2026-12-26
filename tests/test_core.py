@@ -430,11 +430,34 @@ def test_ruwe_data_een_rij_per_passage(tmp_path):
     assert (r[2]["herkomst"], r[2]["bestemming"], r[2]["telt_mee"], r[2]["driedeling"]) == ("Noord", "Oost", "nee", "Zwaar")
     assert r[2]["ndw_lengteklasse"].startswith("5") and r[2]["reden"] == "soort vrachtwagen onzeker; x"
 
+    assert r[0]["ndw_lengteklasse"] == "2 Personen-/bestelauto (>2,40-5,60 m)"
+    assert (r[0]["ndw_3_lengteklassen"], r[0]["ndw_bepaald_op"]) == ("1 Klein (<5,6 m)", "voertuigsoort")
+    assert r[2]["ndw_3_lengteklassen"].startswith("3")
+
     with open(export.export_csv(p, tmp_path / "t.csv"), encoding="utf-8-sig", newline="") as f:
         c = list(csv.reader(f, delimiter=";"))
     assert c[0] == export.RAW_COLUMNS and len(c) == 4
     first = dict(zip(c[0], c[1]))
     assert first["tijdstip"] == "25-11-2026 16:58:01" and first["snelheid_kmh"] == "48,25" and first["kader_x2"] == "30,5"
+
+
+def test_ndw_per_interval(tmp_path):
+    """Aantallen zoals een NDW-lus ze geeft: vijf en drie klassen, langzaam verkeer en verwijderde tellingen erbuiten."""
+    from openpyxl import load_workbook
+    from verkeerstelling import export
+    p = _raw_project(tmp_path)
+    soorten = [cat.MOTOR, cat.PERSONENAUTO, cat.BESTEL, cat.VRACHT, cat.BUS, cat.OPLEGGER, cat.LZV, cat.FIETS]
+    p.events = [Event(i, i, 30, 130.0, "A (heen)", k, k, 0.9, False) for i, k in enumerate(soorten, 1)]
+    p.events += [Event(20, 20, 30, 1.0, "A (terug)", cat.BUS, cat.BUS, 0.9, False),
+                 Event(21, 21, 30, 1.0, "A (terug)", cat.BUS, cat.BUS, 0.9, False, status="verwijderd")]
+    wb = load_workbook(export.export_excel(p, tmp_path / "t.xlsx"))
+    rows = list(wb["NDW per interval"].iter_rows(min_row=2, values_only=True))
+    assert [r[:2] for r in rows] == [("25-11-2026 16:45", "A (terug)"), ("25-11-2026 17:00", "A (heen)")]
+    assert rows[0][3:8] == (0, 0, 0, 1, 0) and rows[1][3:8] == (1, 2, 1, 1, 2) and rows[1][11] == 1
+    assert rows[1][2] == "=SUM(D3:H3)" and rows[1][8:11] == ("=D3+E3", "=F3+G3", "=H3")
+    kop, eerste = list(wb["Tellingen"].iter_rows(values_only=True))[:2]
+    t = dict(zip(kop, eerste))
+    assert t["NDW 5 lengteklassen"].startswith("1") and t["NDW 3 lengteklassen"].startswith("1") and t["RDW-categorie"] == "L3e, L4e"
 
 
 def test_ruwe_data_alle_videos_in_een_bestand(tmp_path):

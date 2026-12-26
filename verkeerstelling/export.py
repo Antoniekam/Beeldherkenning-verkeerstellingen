@@ -142,11 +142,13 @@ def export_excel(project: Project, path: str | Path) -> Path:
 
     wt = wb.create_sheet("Tellingen")
     _header(wt, 1, ["Nr", "Tijdstip", "Tijd in video (s)", "Stroom", "Categorie", "Categorie automatisch",
-                    "Zekerheid", "Twijfel", "Reden", "Status", "Snapshot", "Snelheid (km/h)", "Marge ± (km/h)"])
+                    "Zekerheid", "Twijfel", "Reden", "Status", "Snapshot", "Snelheid (km/h)", "Marge ± (km/h)",
+                    "NDW 5 lengteklassen", "NDW 3 lengteklassen", "RDW-categorie"])
     for r, e in enumerate(events, 2):
         row = [e.id, project.clock(e), round(e.time_s, 1), e.stream, e.category, e.category_auto,
                e.confidence, "ja" if e.doubt else "", "; ".join(e.reasons),
-               f"niet meegeteld: {e.buiten}" if e.buiten else e.status, e.snapshot, e.kmh, e.kmh_marge]
+               f"niet meegeteld: {e.buiten}" if e.buiten else e.status, e.snapshot, e.kmh, e.kmh_marge,
+               *_ndw(e.category)[:2], cat.RDW.get(e.category, "")]
         for c, v in enumerate(row, 1):
             wt.cell(row=r, column=c, value=v)
         if e.snapshot:
@@ -155,18 +157,51 @@ def export_excel(project: Project, path: str | Path) -> Path:
             cell.font = _letter(color="0563C1", underline="single")
         fill = GONE if not e.counted else DOUBT if e.open_twijfel else None
         if fill:
-            for c in range(1, 14):
+            for c in range(1, len(row) + 1):
                 wt.cell(row=r, column=c).fill = fill
-    _widths(wt, [6, 20, 12, 30, 18, 20, 10, 8, 40, 14, 26, 12, 12])
+    _widths(wt, [6, 20, 12, 30, 18, 20, 10, 8, 40, 14, 26, 12, 12, 36, 34, 24])
     wt.freeze_panes = "A2"
-    wt.auto_filter.ref = f"A1:M{max(1, len(events) + 1)}"
+    wt.auto_filter.ref = f"A1:P{max(1, len(events) + 1)}"
 
     raw = raw_rows(project)
     _raw_sheet(wb, raw, projects=[project] * len(raw))
+    _ndw_sheet(wb, project, valid)
     _bundles(wb, valid)
     _classes(wb)
     wb.save(path)
     return path
+
+
+def _ndw(klasse: str) -> tuple[str, str, str]:
+    """(NDW 5 lengteklassen, NDW 3 lengteklassen, waarop bepaald) van een klasse. De lengte van een voertuig wordt niet
+    gemeten: de lengteklasse volgt uit de voertuigsoort. Langzaam verkeer heeft geen NDW-klasse."""
+    if klasse not in cat.NDW:
+        return "", "", ""
+    return (cat.NDW_NAMES[cat.NDW[klasse]], cat.NDW3_NAMES[cat.NDW3[klasse]],
+            "voertuigsoort" if cat.NDW[klasse] else "")
+
+
+def _ndw_sheet(wb, project: Project, valid) -> None:
+    """Tabblad met per interval en stroom de aantallen in de lengteklassen van een NDW-meetlus. Langzaam verkeer telt een
+    lus niet; het staat apart en zit niet in het NDW-totaal."""
+    ws = wb.create_sheet("NDW per interval")
+    vijf, drie = cat.NDW_NAMES[1:], cat.NDW3_NAMES[1:]
+    _header(ws, 1, ["Interval", "Stroom", "Totaal NDW"] + [f"NDW5: {n}" for n in vijf] + [f"NDW3: {n}" for n in drie]
+            + ["Buiten NDW: langzaam verkeer"])
+    per: dict = {}
+    for e in sorted((e for e in valid if e.category in cat.NDW), key=lambda e: e.time_s):
+        per.setdefault(_interval_label(project, e.time_s), {}).setdefault(e.stream, Tally())[cat.NDW[e.category]] += 1
+    r = 2
+    for iv, stromen in per.items():
+        for st, t in sorted(stromen.items()):
+            row = [iv, st, f"=SUM(D{r}:H{r})", *(t[k] for k in range(1, 6)), f"=D{r}+E{r}", f"=F{r}+G{r}", f"=H{r}", t[0]]
+            for c, v in enumerate(row, 1):
+                ws.cell(row=r, column=c, value=v)
+            r += 1
+    _widths(ws, [18, 34, 12] + [20] * 9)
+    ws.row_dimensions[1].height = 48
+    ws.freeze_panes = "D2"
+    ws.auto_filter.ref = f"A1:L{max(1, r - 1)}"
 
 
 def _bundles(wb, valid) -> None:
@@ -174,7 +209,8 @@ def _bundles(wb, valid) -> None:
     ws = wb.create_sheet("Bundelingen")
     streams = sorted({e.stream for e in valid})
     r = 1
-    blocks = (("NDW-lengteklassen", cat.NDW_NAMES, lambda c: cat.NDW_NAMES[cat.NDW[c]]),
+    blocks = (("NDW 5 lengteklassen", cat.NDW_NAMES, lambda c: cat.NDW_NAMES[cat.NDW[c]]),
+              ("NDW 3 lengteklassen", cat.NDW3_NAMES, lambda c: cat.NDW3_NAMES[cat.NDW3[c]]),
               ("Driedeling", cat.THREE_NAMES, lambda c: cat.THREE_NAMES[cat.THREE[c]]),
               ("Categorieën van versie 1", cat.OLD_NAMES, lambda c: cat.OLD[c]))
     for title, names, key in blocks:
@@ -202,14 +238,15 @@ def _bundles(wb, valid) -> None:
 def _classes(wb) -> None:
     """Tabblad dat per klasse uitlegt wat erin valt en waarnaar hij gebundeld wordt."""
     ws = wb.create_sheet("Klassen")
-    _header(ws, 1, ["Klasse", "Wat valt erin", "Groep", "RDW-categorieën", "NDW-lengteklasse", "Driedeling",
+    _header(ws, 1, ["Klasse", "Wat valt erin", "Groep", "RDW-categorieën", "NDW 5 lengteklassen",
+                    "NDW 3 lengteklassen", "Driedeling",
                     "Categorie versie 1"])
     for r, c in enumerate(CATEGORIES, 2):
-        row = [c, cat.DESCRIPTIONS[c], cat.GROUP[c], cat.RDW[c], cat.NDW_NAMES[cat.NDW[c]],
+        row = [c, cat.DESCRIPTIONS[c], cat.GROUP[c], cat.RDW[c], *_ndw(c)[:2],
                cat.THREE_NAMES[cat.THREE[c]], cat.OLD[c]]
         for col, v in enumerate(row, 1):
             ws.cell(row=r, column=col, value=v).alignment = Alignment(wrap_text=True, vertical="top")
-    _widths(ws, [26, 70, 22, 34, 34, 18, 20])
+    _widths(ws, [26, 70, 22, 34, 36, 34, 18, 20])
 
 
 def _matrix(ws, row: int, title: str, arms: list[str], tally) -> int:
@@ -344,9 +381,10 @@ RAW_COLUMNS = [
     "snapshot", "uitsnede",
     "strook", "strook_onzeker", "buiten_telkeuze",
     "locatie", "camera", "stroom_automatisch",
+    "ndw_3_lengteklassen", "ndw_bepaald_op",
 ]
 RAW_WIDTHS = {"video": 28, "tijdstip": 19, "datum": 11, "interval": 17, "stroom": 24, "klasse": 22,
-              "klasse_automatisch": 22, "groep": 20, "rdw": 24, "ndw_lengteklasse": 32, "driedeling": 16,
+              "klasse_automatisch": 22, "groep": 20, "rdw": 24, "ndw_lengteklasse": 36, "ndw_3_lengteklassen": 34, "driedeling": 16,
               "categorie_v1": 16, "reden": 44, "model": 10, "snapshot": 30, "uitsnede": 22}
 WEEKDAYS = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"]
 
@@ -382,7 +420,7 @@ def raw_rows(project: Project) -> list[list]:
             _interval_label(project, e.time_s), round(e.time_s, 2), e.frame,
             e.stream, line, way, origin, dest,
             k, e.category_auto, round(e.confidence, 3), cat.GROUP.get(k, ""), cat.RDW.get(k, ""),
-            cat.NDW_NAMES[cat.NDW[k]] if known else "", cat.THREE_NAMES[cat.THREE[k]] if known else "",
+            _ndw(k)[0], cat.THREE_NAMES[cat.THREE[k]] if known else "",
             cat.OLD.get(k, ""), e.kmh, e.kmh_marge,
             "ja" if e.counted else "nee", e.status, "ja" if e.doubt else "nee", "; ".join(e.reasons),
             "nacht" if e.dark else "dag", "lampen" if lamps else "model", e.model,
@@ -391,6 +429,7 @@ def raw_rows(project: Project) -> list[list]:
             ", ".join(str(n) if len(e.stroken) == 1 else f"{k}: {n}" for k, n in e.stroken.items()),
             "ja" if e.strook_onzeker else "nee", e.buiten,
             project.locatie, project.camera, e.stroom_auto or e.stream,
+            *_ndw(k)[1:],
         ])
     return rows
 

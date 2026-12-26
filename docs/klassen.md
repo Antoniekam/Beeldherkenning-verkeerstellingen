@@ -79,6 +79,21 @@ De NDW-lengteklasse en de driedeling zijn toegekend op de lengte die bij de klas
 de weg het voertuig zou indelen. Een auto met caravan is naar soort een licht voertuig, maar valt op lengte in
 klasse 3. In de export staan de fijne klassen, zodat beide bundelingen mogelijk blijven.
 
+**Grenzen van de NDW-klassen** (lijst met meetlocaties, `opendata.ndw.nu/measurement.xml.gz`, 26 december 2026).
+Ongeveer 5.700 locaties tellen vijf klassen, 6.500 tellen er drie en 8.600 alleen het totaal.
+
+| Vijf klassen | Drie klassen |
+|---|---|
+| 1: 1,85 tot en met 2,40 m | klein: kleiner dan 5,6 m |
+| 2: groter dan 2,40 tot en met 5,60 m | klein |
+| 3: groter dan 5,60 tot en met 11,50 m | middel: 5,6 tot en met 12,2 m |
+| 4: groter dan 11,50 tot en met 12,20 m | middel |
+| 5: groter dan 12,20 m | groot: groter dan 12,2 m |
+
+Het programma meet geen voertuiglengte. Een voertuig dat langer of korter is dan gewoon voor zijn soort, komt bij
+een lus dus in een andere klasse. Voorbeelden: een lange bestelbus (boven 5,6 m, bij een lus klasse 3, hier 2), een
+touringcar boven 12,2 m (lus 5, hier 4) en een landbouwtrekker zonder aanhanger (vaak onder 5,6 m, lus 2, hier 3).
+
 ## Grensgevallen
 
 **Personenauto of Bestelauto.** Beslissend is de zijkant achter de voorportieren: ruiten is Personenauto,
