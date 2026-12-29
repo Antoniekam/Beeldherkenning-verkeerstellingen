@@ -5,7 +5,7 @@ from verkeerstelling.counting import CountLine, Counter, anchor
 from verkeerstelling.tracker import Tracker
 from verkeerstelling.pipeline import auto_stride
 FPS = {'s0201': 25.0, 's6mm': 25.0, 'h6mm': 25.0, 'c10a': 10.0, 'c10b': 10.0, 'f01a': 25.0, 'f01b': 25.0, 'c122a': 25.0, 'c122b': 25.0, 'b122a': 25.0, 'b122b': 25.0, 'r19': 38.26, 'r192': 38.33,
-       'r194': 38.06}
+       'r194': 38.06, 'reo08': 15.0, 'reo0805': 15.0, 'reo0830': 15.0, 'reo1300': 15.0, 'reo1500': 15.0, 'rtd1': 15.0, 'rtd2': 15.0, 'rtd3': 15.0, 'rts1': 15.0, 'rts2': 15.0}
 
 def load(frag, model):
     z = np.load(f'{CACHE}/{frag}_{model}.npz'); return z['det'], int(z['n']), int(z['stride'])

@@ -64,6 +64,11 @@ _LETTERS = {BAKFIETS: "K", BROMMOBIEL: "D", AUTO_AANHANGER: "A", TREKKER: "T", V
             GELEDE_BUS: "G", LANDBOUW: "B", LICHT: "O"}
 SHORTCUTS = [str(VEELGEBRUIKT.index(c) + 1) if c in VEELGEBRUIKT else _LETTERS[c] for c in CATEGORIES]
 
+# Hing er een aanhanger achter die als los kader is gezien (Event.aanhanger), dan is op de uitsnede alleen het
+# trekkende voertuig te zien. Een licht voertuig hoort dan in de klasse met aanhanger. Zware voertuigen blijven wat
+# het categoriemodel ervan maakt: bakwagen met aanhanger of trekker met oplegger is daar niet uit af te leiden.
+MET_AANHANGER = {PERSONENAUTO: AUTO_AANHANGER, BESTEL: AUTO_AANHANGER}
+
 # Groep waarin een klasse valt. Verwarring binnen een groep is minder erg dan tussen groepen.
 GROUPS = ["Langzaam verkeer", "Tweewielers met motor", "Licht", "Vracht", "Bus", "Overig"]
 GROUP = {
