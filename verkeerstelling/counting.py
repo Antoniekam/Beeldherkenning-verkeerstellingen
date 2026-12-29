@@ -189,6 +189,10 @@ class Counter:
         self._towed = False                # de laatste vondst van _same_vehicle was een gekoppelde aanhanger
         self._gap_seen: dict[str, list] = {}   # stroom -> [paren gewone auto's, waarvan aansluitend als een aanhanger]
         self._gap_pairs: set = set()
+        # Paren van twee lichte kaders die aansluiten zoals een aanhanger: (voorste telling, achterste telling, seconden
+        # ertussen). De teller ziet alleen kaders en kan een kleine aanhanger niet van een volgende auto onderscheiden;
+        # na afloop kijkt het soortenmodel naar de uitsnede van het achterste (pipeline.koppel_aanhangers).
+        self.towed_maybe: list = []
         # Kruispunt: sporen wachten tot duidelijk is bij welke rit ze horen (zie kruispunt.py).
         self.turns = kruispunt.Junction(lines, end_tolerance) if junction and len(lines) > 1 else None
         self._waiting: list = []
@@ -634,6 +638,9 @@ class Counter:
                         if found is None:
                             found, self._towed = rec, True
                         continue
+                    voertuigen = all(self._cls.get(e.id) in (cat.COCO_CAR, cat.COCO_BUS, cat.COCO_TRUCK) for e in (ev, other))
+                    if light and voertuigen and not any(x is a[0] and y is b[0] for x, y, _ in self.towed_maybe):
+                        self.towed_maybe.append((a[0], b[0], apart))
                     # Ter controle aanbieden, behalve als hier ook gewone auto's zo op elkaar aansluiten.
                     maybe = maybe or visible or unknown
             if apart >= zelfde.MAX_SECONDS:
