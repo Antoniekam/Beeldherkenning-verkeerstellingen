@@ -17,7 +17,7 @@ from .sporen import BESTAND as SPOREN, Sporen
 from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, MOTOR, OPLEGGER, PERSONENAUTO, TREKKER,
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
-from .categories import COCO_CAR, COCO_VEHICLES
+from .categories import COCO_CAR, COCO_VEHICLES, MET_AANHANGER
 from .detector import Detector, letterbox, line_windows
 from .project import Project
 from .tracker import Tracker
@@ -269,6 +269,8 @@ def categorize(project: Project, classifier, on_progress=None):
     thr = project.settings.doubt_threshold
     for e, name, p in zip(events, names, probs):
         order = np.argsort(-p)
+        if e.aanhanger:
+            name = MET_AANHANGER.get(name, name)
         e.category_auto = e.category = name
         e.confidence = round(float(p[order[0]]), 3)
         e.reasons = [r for r in e.reasons if r in ("maar één tellijn gekruist", DOUBLE_HINT, PART_HINT, vangnet.NET_HINT,
