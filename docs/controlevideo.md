@@ -41,6 +41,12 @@ staat daar niet bij: dat zie je alleen door te kijken.
   bij het getelde voertuig (dun kader zonder nummer) als het minstens de helft van zijn leven samen met dat voertuig
   in beeld is en er minstens 30% van die tijd voor minstens 30% mee samenvalt, of als het ene spoor binnen 8 beelden
   op dezelfde plek verdergaat als het andere. Een voertuig dat alleen even achter of naast een ander rijdt blijft rood.
+- Twee gevallen kwamen daar op 29 december 2026 bij. **Overname:** het getelde spoor houdt op terwijl het ongetelde
+  kader er minstens 80% van de tijd op lag; dat kader rijdt dan als hetzelfde voertuig door (vrachtwagen met oplegger).
+  **Springend kader:** een kader dat bij de lijn begint of ophoudt, in minstens 40% van de beelden niet gezien is en
+  minstens 45% van zijn leven op getelde voertuigen ligt, ook als dat er meer dan één zijn. Een spoor dat de lijn zelf
+  kruist valt hier nooit onder. Een los stuk mag nu ook in een ander los stuk van hetzelfde getelde voertuig liggen
+  (bestuurder achter de voorruit).
 - "Vlak voor de lijn verdwenen of er vlak achter begonnen" geldt voor elke klasse, ook voor een los gezien persoon:
   van een motor achter een bestelbus ziet het model soms alleen de bestuurder.
 - Een kader telt pas als bewegend wanneer het echt van plaats verandert. Een bord of paal waarvan het kader alleen
@@ -80,3 +86,25 @@ Van de drie die op de snelweg niet meer rood worden is er één nagekeken: dat w
 twee auto's). Onder de 20 rode kaders zit nu een echt gemiste motor die op de lijn achter een bestelbus reed; in 1.8.0
 bleef die wit. De rest is vooral de cabine van een vrachtwagen die naast de eigen oplegger een los kader krijgt. De
 grenzen zijn op deze twee stukken gekozen, dus ook dit is geen blinde meting.
+
+### Minder rood na een spoorwissel (29 december 2026)
+
+Opnieuw geteld met de hele tool, nu met een tweede, zwaardere toets: ook het spoor rond de lijn wordt weggehaald, alsof
+het voertuig daar achter een ander schuilging. Dat lijkt het meest op een echt gemist voertuig. Script:
+`tools/meten/telling/weghaaltoets.py`.
+
+| | Tellingen | Rode kaders, eerst | Rode kaders, nu | Gewone toets, eerst en nu | Zware toets, eerst | Zware toets, nu |
+|---|---|---|---|---|---|---|
+| Snelweg A15, 170 s | 398 | 20 | 12 | 390 van 398 | 391 van 396 | 390 van 396 |
+| Rotonde Best, 5 min | 69 | 16 | 11 | 63 van 69 | 65 van 67 | 65 van 67 |
+| Kruispunt camera 28, 3 min | 126 | 7 | 5 | 119 van 126 | 123 van 126 | 123 van 126 |
+| ReoLink, schemer, 5 min | 117 | 4 | 3 | 113 van 117 | 115 van 116 | 115 van 116 |
+| Snelweg A1, 167 s | 271 | 8 | 8 | 268 van 271 | 271 van 271 | 271 van 271 |
+
+De grenzen zijn gekozen op de eerste twee stukken; de andere zijn pas daarna bekeken. Op de snelweg A15 zijn alle rode
+kaders met het oog nagekeken: 7 van de 12 zitten op 5 voertuigen die echt niet geteld zijn (vier auto's achter een
+vrachtwagen en de motor achter de bestelbus), de andere 5 zijn nog onterecht. Die vier auto's ontbreken ook in de
+handtelling van dit stuk, die op de tool leunde. De ene telling die in de zware toets niet meer rood
+wordt (nummer 93) is zelf een dubbeltelling: het voertuig is dan nog steeds geteld als nummer 91. Op de A1 veranderde
+er niets: daar is het rood vooral een voertuig dat achter een ander schuilging, plus een paar losse aanhangers en
+onderdelen van een vrachtwagen.
