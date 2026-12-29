@@ -302,21 +302,28 @@ def koppel_aanhangers(project: Project, counter: Counter, classifier, sporen=Non
     if classifier is None or not hasattr(classifier, "aanhanger"):
         return []
     aanwezig = {id(e) for e in project.events}
-    uit = []
+    beoordeeld = []
     for lead, follow, apart in counter.towed_maybe:
         if id(lead) not in aanwezig or id(follow) not in aanwezig or lead.dark or follow.dark:
             continue
-        pairs, tight = counter._gap_seen.get(lead.stream, (0, 0))
-        if pairs >= counter.COUPLED_LEARN and not counter.gap_visible(lead.stream):
-            continue                      # hier sluiten ook gewone auto's zo op elkaar aan (camera kijkt van ver)
         crops = [c for c in (cv2.imread(str(project.folder / n)) for n in [follow.crop, *follow.crops_extra] if n)
                  if c is not None]
         if not crops:
             continue
         score = classifier.aanhanger(crops)
+        beoordeeld.append((lead, follow, apart, score))
         if AANHANGER_LOG is not None:
             AANHANGER_LOG.append((lead, follow, apart, score))
-        if score < AANHANGER_ZEKER:
+    uit = []
+    for lead, follow, apart, score in beoordeeld:
+        if score < AANHANGER_ZEKER or id(lead) not in aanwezig or id(follow) not in aanwezig:
+            continue
+        # Kijkt de camera van ver langs de weg, dan sluiten ook de kaders van gewone auto's zo op elkaar aan en zegt
+        # aansluiten niets (Counter.gap_visible). Dat meet de teller aan paren lichte kaders; de paren waarvan het
+        # achterste een aanhanger blijkt zijn geen gewone auto's en tellen daarbij niet mee.
+        pairs, tight = counter._gap_seen.get(lead.stream, (0, 0))
+        zelf = sum(1 for l, _, _, sc in beoordeeld if l.stream == lead.stream and sc >= AANHANGER_ZEKER)
+        if max(0, tight - zelf) * counter.COUPLED_RARE > max(0, pairs - zelf):
             continue
         aanwezig.discard(id(follow))
         lead.aanhanger = True

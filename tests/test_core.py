@@ -1053,3 +1053,93 @@ def test_samengevoegde_aanhanger_maakt_van_een_bestelauto_auto_met_aanhanger(tmp
     # Het kenmerk gaat mee in het projectbestand.
     p.save()
     assert [e.aanhanger for e in Project.for_video(p.video).events] == [True, False, True]
+
+
+def _kleine_aanhanger(tmp_path, score, verkeer=20, tussen=120):
+    """Een auto met een strak aansluitend tweede kader dat het detectiemodel ook 'auto' noemt (kleine aanhanger of
+    volgende auto), door de teller en daarna door de stap met het soortenmodel. `score`: wat dat model van het
+    achterste kader vindt."""
+    import cv2
+    from verkeerstelling import pipeline
+    from verkeerstelling.project import Project
+    lines = [CountLine("A", (200, 0), (200, 400))]
+    tracker, counter, events = Tracker(), Counter(lines), []
+    start = verkeer * (200 + tussen)
+    for f in range(170 + start // 4):
+        boxes = [[520 + k * (200 + tussen) - 4 * f, 100, 720 + k * (200 + tussen) - 4 * f, 220] for k in range(verkeer)]
+        x = 520 + start - 4 * f
+        boxes += [[x, 100, x + 200, 220], [x + 195, 130, x + 315, 220]]
+        boxes = [b for b in boxes if -400 < b[0] < 700]
+        tracks, done = tracker.update(f, np.array(boxes, np.float32).reshape(-1, 4), np.full(len(boxes), 0.9),
+                                      np.full(len(boxes), cat.COCO_CAR))
+        for t in tracks:
+            counter.observe(t, f)
+        for t in done:
+            events.extend(counter.finish(t, 15.0))
+    for t in tracker.flush():
+        events.extend(counter.finish(t, 15.0))
+    p = Project(video=str(tmp_path / "v.mp4"))
+    (p.folder / "crops").mkdir(parents=True)
+    p.events = [e for e in events if e.id not in counter.dropped and e.counted]
+    for e in p.events:
+        e.crop = f"crops/{e.id}.jpg"
+        e.category = e.category_auto = cat.PERSONENAUTO
+        cv2.imwrite(str(p.folder / e.crop), np.full((40, 80, 3), 128, np.uint8))
+
+    class Model:
+        n = 0
+
+        def aanhanger(self, crops):
+            # Alleen het laatste paar (de auto met zijn aanhanger) krijgt de score; de auto's ervoor zijn auto's.
+            Model.n += 1
+            return score if Model.n == len(counter.towed_maybe) else 0.05
+    return p, counter, pipeline.koppel_aanhangers(p, counter, Model())
+
+
+def test_kleine_aanhanger_achter_een_auto_vervalt_als_het_soortenmodel_een_aanhanger_ziet(tmp_path):
+    """Gezien op de ReoLink: een personenauto met een bagagewagen kreeg twee kaders 'auto' en telde dubbel. De teller
+    kan dat aan de kaders niet zien; het soortenmodel ziet op de uitsnede van het achterste een aanhanger."""
+    p, counter, samen = _kleine_aanhanger(tmp_path, score=0.9)
+    assert len(counter.towed_maybe) == 1 and len(samen) == 1 and len(p.events) == 21
+    auto = samen[0][0]
+    assert auto in p.events and auto.aanhanger and auto.category == cat.AUTO_AANHANGER
+    assert samen[0][1] not in p.events and samen[0][1].frame > auto.frame      # de aanhanger kruiste als tweede
+    assert not auto.doubt                                # de reden 'mogelijk dubbel geteld' is opgelost
+
+
+def test_volgende_auto_blijft_tellen_als_het_soortenmodel_geen_aanhanger_ziet(tmp_path):
+    p, counter, samen = _kleine_aanhanger(tmp_path, score=0.2)
+    assert len(counter.towed_maybe) == 1 and not samen and len(p.events) == 22
+    assert any(e.doubt for e in p.events)                # wel ter controle aangeboden
+
+
+def test_kleine_aanhanger_niet_waar_ook_gewone_autos_op_elkaar_aansluiten(tmp_path):
+    """Camera die van ver langs de weg kijkt: daar zegt aansluiten niets, ook niet met het soortenmodel erbij."""
+    p, counter, samen = _kleine_aanhanger(tmp_path, score=0.9, tussen=-5)
+    assert len(counter.towed_maybe) > 10 and not samen
+
+
+def test_aanhangerscore_vraagt_beschrijvingen_en_beeldlaag_samen():
+    from verkeerstelling.classifier import AANHANGER_LAAG, Classifier, K
+    clf = Classifier.__new__(Classifier)
+    clf.has_fine, clf.scale = True, 100.0
+    clf.trailer_text = np.eye(2, 512, dtype=np.float32)              # rij 0 = aanhanger, rij 1 = voertuig
+    clf.trailer_is = np.array([True, False])
+    uit = {}
+
+    def embed(crops, with_classes=False, groot=True):
+        fine = np.full((len(crops), K), 0.0, np.float32)
+        fine[:, cat.FINE.index(cat.AUTO_AANHANGER)] = uit["laag"]
+        emb = np.zeros((len(crops), 512), np.float32)
+        emb[:, 0 if uit["tekst"] else 1] = 1.0
+        return emb, fine
+    clf.embed = embed
+    beeld = [np.zeros((10, 10, 3), np.uint8)]
+    uit.update(tekst=True, laag=AANHANGER_LAAG)
+    assert clf.aanhanger(beeld) > 0.9
+    uit.update(tekst=True, laag=0.02)                    # de beeldlaag ziet een gewone auto
+    assert clf.aanhanger(beeld) < 0.1
+    uit.update(tekst=False, laag=0.9)                    # de beschrijvingen zien een voertuig
+    assert clf.aanhanger(beeld) < 0.1
+    clf.trailer_text = None                              # zonder beschrijvingen: nooit samenvoegen
+    assert clf.aanhanger(beeld) == 0.0
