@@ -3,6 +3,9 @@
 De camera schrijft de klok met een vast lettertype in een zwart vak bovenin. Elk teken is een aparte vlek;
 die wordt vergeleken met de voorbeelden in `klok_tekens.npz` (gemaakt uit tien camera's). Lukt het lezen niet
 precies, dan geeft de functie None en blijft de begintijd uit de bestandsnaam (of leeg) staan.
+
+ReoLink schrijft "26/11/2026 08:00:01 THU" los over het beeld: witte letters met een dunne zwarte rand, zonder vak
+erachter. Die cijfers staan op vaste afstanden van elkaar; `_lees_reolink` zoekt precies dat patroon.
 """
 from __future__ import annotations
 
@@ -18,6 +21,13 @@ _T = np.load(Path(__file__).with_name("klok_tekens.npz"))
 _CHARS = [str(c) for c in _T["tekens"]]
 _IMGS = _T["beeld"].astype(np.float32) / 255
 _PATTERN = re.compile(r"(\d\d):(\d\d):(\d\d)(\d\d)/(\d\d)/(\d{4})")
+
+_R = np.load(Path(__file__).with_name("klok_reolink.npz"))      # voorbeelden van de cijfers 0 t/m 9 van ReoLink
+_R_IMGS = _R["beeld"].astype(np.float32) / 255
+# Plek van de 14 cijfers van datum en tijd, gemeten in cijferbreedtes vanaf het eerste cijfer.
+_R_TIJD = [9.81, 10.81, 12.26, 13.26, 14.71, 15.71]
+_R_VORMEN = (("%d%m%Y%H%M%S", np.array([0, 1, 2.695, 3.695, 5.39, 6.39, 7.39, 8.39] + _R_TIJD)),      # 26/11/2026 08:00:01
+             ("%Y%m%d%H%M%S", np.array([0, 1, 2, 3, 4.695, 5.695, 7.39, 8.39] + _R_TIJD)))            # 2026/11/26 08:00:01
 
 
 def klokvak(frame) -> tuple | None:
@@ -94,6 +104,62 @@ def _lees_strook(bw) -> str:
     return tekst
 
 
+def _reolink(frame) -> tuple | None:
+    """(tijdstip, rechthoek (r0, r1, c0, c1)) van de ReoLink-klok bovenin beeld, of None.
+    De zwarte rand maakt elk cijfer een losse witte vlek, ook tegen een witte lucht. Alle 14 cijfers moeten op hun
+    plek staan en duidelijk te lezen zijn; anders is het iets anders in beeld, of niet zeker genoeg."""
+    H = frame.shape[0]
+    strook = (frame[: int(H * .09)].min(2) > 170).astype(np.uint8)
+    _, nummer, maten, _ = cv2.connectedComponentsWithStats(strook, connectivity=4)
+    vlekken = [(int(x), int(y), int(w), int(h), k) for k, (x, y, w, h, _) in enumerate(maten)
+               if k and y > 0 and .02 * H <= h <= .06 * H and .2 * h <= w <= h]
+    if len(vlekken) < 14:
+        return None
+    vlekken.sort()
+    midden = np.array([x + w / 2 for x, _, w, _, _ in vlekken])
+    boven, hoog = np.array([v[1] for v in vlekken]), np.array([v[3] for v in vlekken])
+    for i, (_, y, _, h, _) in enumerate(vlekken):
+        regel = np.where((np.abs(boven - y) <= max(1, .04 * h)) & (np.abs(hoog - h) <= max(1, .06 * h)))[0]
+        if len(regel) < 14:
+            continue
+        for vorm, plek in _R_VORMEN:
+            ver = np.abs(midden[regel][None] - (midden[i] + plek * .79 * h)[:, None])
+            dichtst = ver.argmin(1)
+            if ver.min(1).max() > .22 * h or len(set(dichtst.tolist())) < 14:
+                continue
+            cijfers = ""
+            for j in regel[dichtst]:
+                x, yy, w, hh, k = vlekken[j]
+                m = cv2.resize((nummer[yy:yy + hh, x:x + w] == k).astype(np.float32), _SIZE, interpolation=cv2.INTER_AREA)
+                d = np.abs(_R_IMGS - m).mean((1, 2))
+                beste, tweede = np.sort(d)[:2]
+                if beste > .12 or tweede - beste < .04:
+                    break
+                cijfers += str(int(np.argmin(d)))
+            if len(cijfers) < 14:
+                continue
+            try:
+                t = datetime.strptime(cijfers, vorm)
+            except ValueError:
+                continue
+            if t.year < 2000:
+                return None
+            a, b = vlekken[i], vlekken[regel[dichtst[-1]]]
+            rand = max(2, h // 5)
+            return t, (max(0, y - rand), y + h + rand, max(0, a[0] - rand), b[0] + b[2] + rand)
+    return None
+
+
+def tijdvak(frame) -> tuple | None:
+    """Rechthoek (r0, r1, c0, c1) met alleen de datum en tijd, om naast de begintijd te laten zien; None zonder klok."""
+    box = klokvak(frame)
+    if box is not None:
+        r0, r1, c0, c1 = box
+        return r0, r1, max(c0, c1 - int(9.4 * (r1 - r0))), c1      # 19 tekens: uu:mm:ss dd/mm/jjjj
+    gevonden = _reolink(frame)
+    return gevonden[1] if gevonden else None
+
+
 def lees(frame) -> datetime | None:
     """Datum en tijd van de klok in dit beeld, of None als die niet zeker te lezen is."""
     for bw in _stroken(frame):
@@ -107,7 +173,8 @@ def lees(frame) -> datetime | None:
             return datetime(yy, mo, dd, hh, mi, ss)
         except ValueError:
             continue
-    return None
+    gevonden = _reolink(frame)
+    return gevonden[0] if gevonden else None
 
 
 # 'DataCount [130] [0] 12:00:19': het eerste getal tussen haken. Haken en letters leest de klok als '?', de o van

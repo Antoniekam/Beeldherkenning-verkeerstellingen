@@ -85,7 +85,7 @@ streepjes, controleert de uitkomst (lengte van de streepjes, periode per lijn, r
 niet klopt. Het gele raster moet daarna 6 m langs en 3,5 m dwars op de weg liggen.
 
 **Gewone weg met alleen een middenstreep.** Teken de eerste ijklijn over de middenstreep en daarna de kantstreep
-links en rechts (kies "Doorgetrokken lijn of kantstreep" en vul de afstand tot de middenstreep in, de ene kant plus,
+links en rechts (kies "Doorgetrokken lijn, kantstreep" en vul de afstand tot de middenstreep in, de ene kant plus,
 de andere min). Met één kantstreep kan het ook: dan neemt het programma aan dat de camera recht hangt, is de marge
 groter en wordt alleen de rijstrook aan weerszijden van de middenstreep gemeten. Zijn er te weinig streepjes in
 beeld (minder dan drie), kies dan **Eigen afstand**: trek een lijn langs de weg tussen twee punten waarvan je de

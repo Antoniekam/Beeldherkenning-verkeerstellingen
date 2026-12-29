@@ -221,6 +221,33 @@ def test_banen_tweede_kader_op_geteld_voertuig_wordt_niet_rood(tmp_path):
     assert b[290].rood_vanaf == 12 and not b[290].tellingen
 
 
+def test_banen_kader_dat_van_voertuig_naar_voertuig_springt_wordt_niet_rood(tmp_path):
+    """Een tweede kader (3) begint vlak achter de lijn op geteld voertuig 1, wordt maar af en toe gezien en springt
+    later naar geteld voertuig 2: niet rood. Spoor 5 neemt geteld voertuig 4 over, dat ophoudt: ook niet rood. Spoor 6
+    komt net zo vlak achter de lijn tevoorschijn, maar rijdt daarna vrij: gemist voertuig, dus rood."""
+    from verkeerstelling import controlevideo
+    from verkeerstelling.sporen import Sporen
+
+    def schuif(spoor, dx):
+        spoor.history = [(f, b + np.array([dx(f), 0, dx(f), 0], np.float32), c, k) for f, b, c, k in spoor.history]
+        return spoor
+    s = Sporen()
+    springt = schuif(_rijdt(3, 18, 60, x=20, y=132), lambda f: 6 if f < 40 else 66)
+    springt.history = springt.history[::3]
+    vrij = schuif(_rijdt(6, 18, 60, x=270, y=132), lambda f: 2 if f < 22 else 30)
+    for t in (_rijdt(1, 0, 60, x=20), _rijdt(2, 0, 60, x=80), springt, _rijdt(4, 0, 32, x=200),
+              schuif(_rijdt(5, 18, 60, x=200, y=132), lambda f: 5), _rijdt(7, 0, 60, x=270), vrij):
+        s.add(t)
+    s.tot = 70
+    p = Project(video=_video(tmp_path / "weg.avi"), lines=[CountLine("Lijn A", (0, 120), (340, 120))])
+    p.events = [Event(i, i, 16, 1.6, "Lijn A (heen)", cat.PERSONENAUTO, cat.PERSONENAUTO, 0.9, False,
+                      box=[x, 94, x + 40, 124]) for i, x in ((1, 20), (2, 80), (4, 200), (7, 270))]
+    b = {int(x.kaders[0][0]): x for x in controlevideo.banen(p, s, 10.0) if x.start == 18}
+    assert b[26].los and b[26].rood_vanaf is None
+    assert b[205].los and b[205].rood_vanaf is None and b[205].tellingen[0].id == 4
+    assert b[272].rood_vanaf == 18 and not b[272].tellingen
+
+
 def test_banen_bestuurder_van_motor_die_achter_de_lijn_opduikt_wordt_rood(tmp_path):
     """Een motor reed op de lijn achter een bestelbus; het model ziet daarna alleen de bestuurder (klasse persoon)
     en het spoor begint vlak achter de lijn. Dat is een gemist voertuig en hoort rood te worden, wat de klasse ook is."""

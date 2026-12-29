@@ -45,6 +45,9 @@ ZELFDE = 0.3                               # twee kaders 'vallen samen' als ze e
 ZELFDE_BEELDEN = 8                         # overdracht: het ene spoor gaat binnen zoveel beelden verder als het andere
 ZELFDE_DEEL = 0.3                          # tweede kader: valt minstens dit deel van de gezamenlijke tijd samen ...
 ZELFDE_LEVEN = 0.5                         # ... en is minstens dit deel van zijn leven samen met het getelde kader in beeld
+ZELFDE_OVER = 0.8                          # overname: het getelde spoor houdt op, en dit kader lag er zo vaak op
+MEE = 0.45                                 # rijdt mee: valt minstens dit deel van zijn leven samen met getelde kaders
+GATEN = 0.4                                # ... en is in minstens dit deel van de beelden niet gezien
 NA_S = 1.0                                 # een rood kader blijft zo lang staan nadat het voertuig uit het zicht raakte
 WIT, ROOD, GRIJS = (255, 255, 255), (255, 45, 45), (150, 150, 150)
 # Kleur per stroom (rgb). Geen rood, wit of grijs: die hebben een eigen betekenis.
@@ -124,30 +127,50 @@ def _is_geteld(b: "Baan", buren) -> "Baan | None":
     """Het getelde voertuig waar dit ongetelde kader eigenlijk bij hoort, of None.
     Het volgen raakt een voertuig soms even kwijt en gaat verder onder een nieuw spoor, of zet kort een tweede kader
     op hetzelfde voertuig. Dat oude of tweede kader houdt vlak voor de lijn op, maar het voertuig zelf is geteld.
-    Twee gevallen tellen:
+    Drie gevallen tellen:
     - overdracht: het ene spoor houdt op en het andere gaat binnen `ZELFDE_BEELDEN` beelden verder op dezelfde plek;
     - tweede kader: het is minstens `ZELFDE_LEVEN` van zijn leven samen met het getelde kader in beeld en valt er
-      minstens `ZELFDE_DEEL` van die tijd mee samen.
+      minstens `ZELFDE_DEEL` van die tijd mee samen;
+    - overname: het getelde spoor houdt op terwijl dit kader er minstens `ZELFDE_OVER` van de tijd op lag.
     Een eigen voertuig dat even achter of naast een geteld voertuig rijdt valt hier niet onder: dat valt er maar kort
     mee samen, en blijft dus rood. Gekozen op twee stukken (snelweg en rotonde) met de proef "haal een telling weg:
     het voertuig moet rood worden"."""
     for g in buren:
-        if g.los:
-            continue
         _, i, j = np.intersect1d(b.beelden, g.beelden, assume_unique=True, return_indices=True)
-        if len(i) == 0:
-            # geen beeld gemeen: het ene spoor houdt op en het andere gaat direct verder op dezelfde plek
+        if len(i) <= 2:
+            # (vrijwel) geen beeld gemeen: het ene spoor houdt op en het andere gaat direct verder op dezelfde plek
             for eind, begin in ((b, g), (g, b)):
                 gat = int(begin.beelden[0]) - int(eind.beelden[-1])
-                if 0 < gat <= ZELFDE_BEELDEN and _zelfde_plek(eind.kaders[-1], begin.kaders[0]) >= ZELFDE:
+                if -2 < gat <= ZELFDE_BEELDEN and _zelfde_plek(eind.kaders[-1], begin.kaders[0]) >= ZELFDE:
                     return g
+        if len(i) == 0:
             continue
-        if len(i) < ZELFDE_LEVEN * len(b.beelden):
+        # Het getelde spoor houdt op terwijl dit kader er steeds op lag: dit kader is hetzelfde voertuig en rijdt door.
+        lang = len(i) >= ZELFDE_LEVEN * len(b.beelden)
+        if not lang and not (g.start <= b.start and g.beelden[-1] < b.beelden[-1] and len(i) >= 10):
             continue
         samen = sum(_zelfde_plek(b.kaders[m], g.kaders[n]) >= ZELFDE for m, n in zip(i, j))
-        if samen >= ZELFDE_DEEL * len(i):
+        if samen >= (ZELFDE_DEEL if lang else ZELFDE_OVER) * len(i):
             return g
     return None
+
+
+def _rijdt_mee(b: "Baan", buren) -> "Baan | None":
+    """Het getelde voertuig waar dit ongetelde kader het langst op ligt, als het minstens `MEE` van zijn leven op
+    getelde voertuigen ligt; anders None. In druk verkeer springt een tweede kader soms van het ene getelde voertuig op
+    het andere; op geen van die twee ligt het lang genoeg voor `_is_geteld`. Een voertuig dat echt gemist is rijdt een
+    groot deel van de tijd vrij, of komt achter een ander vandaan en valt er dan niet mee samen."""
+    if len(b.beelden) > (1 - GATEN) * (int(b.beelden[-1]) - b.start + 1):
+        return None
+    op: dict[int, int] = {}
+    for f, k in zip(b.beelden.tolist(), b.kaders):
+        i = max((i for i, g in enumerate(buren) if g.start <= f <= g.beelden[-1]),
+                key=lambda i: _zelfde_plek(k, buren[i].kader(f)), default=None)
+        if i is not None and _zelfde_plek(k, buren[i].kader(f)) >= ZELFDE:
+            op[i] = op.get(i, 0) + 1
+    if sum(op.values()) < MEE * len(b.beelden):
+        return None
+    return buren[max(op, key=op.get)]
 
 
 def _ligt_op(beelden, kaders, ander: Baan) -> bool:
@@ -220,12 +243,14 @@ def banen(project: Project, sporen: Sporen | None, fps: float) -> list[Baan]:
         eind = int(b.beelden[-1])
         buren = [g for g in geteld[bisect_right(starts, b.start - langste - 1):bisect_right(starts, eind)]
                  if g.beelden[-1] >= b.start]
-        op = next((g for g in buren if not g.los and _ligt_op(b.beelden, b.kaders, g)), None)
+        op = next((g for g in buren if _ligt_op(b.beelden, b.kaders, g)), None)
         if op is not None:
             b.tellingen, b.los = op.tellingen, True
         else:
             f = _op_de_lijn(b.beelden, b.kaders, klasse, project.lines, sporen.tot or 10 ** 9)
             zelfde = _is_geteld(b, buren) if f is not None else None
+            if zelfde is None and f in (b.start, eind):        # begint of eindigt bij de lijn, kruist hem niet zelf
+                zelfde = _rijdt_mee(b, buren)
             if zelfde is not None:
                 b.tellingen, b.los = zelfde.tellingen, True
             # Al geteld op beweging of lampen: dat kader staat op dezelfde plek op de lijn.
