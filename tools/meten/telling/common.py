@@ -69,3 +69,18 @@ LINES['r194'] = [('A', (1040, 540), (100, 830))]
 LINES['reo08'] = [('Weg', (640, 830), (2060, 770)), ('Fietspad links', (690, 480), (690, 630)), ('Fietspad rechts', (2200, 800), (2480, 800))]
 for _h in ('reo0805', 'reo0830', 'reo1300', 'reo1500', 'rtd1', 'rtd2', 'rtd3', 'rts1', 'rts2'):   # andere tijdvakken van dezelfde camera; rt* = stukken uit de telmeting van 26 december (testdeel)
     LINES[_h] = LINES['reo08']
+
+
+class _Lijnen(dict):
+    """Elk ander stuk van de ReoLink-camera (naam begint met reo of rt, bijvoorbeeld reo_1126_093006) heeft dezelfde tellijnen."""
+
+    def __missing__(self, naam):
+        if naam.startswith(('reo', 'rt')):
+            return self['reo08']
+        raise KeyError(naam)
+
+    def __contains__(self, naam):
+        return dict.__contains__(self, naam) or (isinstance(naam, str) and naam.startswith(('reo', 'rt')))
+
+
+LINES = _Lijnen(LINES)
