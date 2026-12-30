@@ -1,4 +1,5 @@
 """Maakt verkeerstelling/clip_text.npz: de beschrijvingen per klasse als tekstvector van het CLIP-model.
+En verkeerstelling/aanhanger_tekst.npz: een losse aanhanger tegenover een voertuig (Classifier.aanhanger).
 
 Gebruik: python tools/make_text_embeddings.py <map met vit_b_16_laion400m.pt>   (zie tools/export_clip.py)
 Vereist: pip install torch open_clip_torch
@@ -71,3 +72,33 @@ out = Path(__file__).resolve().parents[1] / 'verkeerstelling' / 'clip_text.npz'
 np.savez(out, emb=np.stack(embs).astype(np.float32), cat=np.array(cats), prompt=np.array(names),
          scale=float(model.logit_scale.exp()))
 print(np.stack(embs).shape, float(model.logit_scale.exp()))
+
+
+# Is het kader achter een auto een losse aanhanger of een voertuig? (Classifier.aanhanger) De voertuigen met een open
+# laadbak of opbouw staan er met nadruk op de cabine bij: zonder die beschrijvingen leek een bestelauto met open
+# laadbak op een aanhanger (gemeten op de trainingsbibliotheek, tools/meten/telling/README.md).
+A = {
+    'aanhanger': ['a small empty utility trailer', 'a car trailer without a car', 'a small box trailer',
+                  'a flatbed trailer being towed', 'a trailer loaded with garden waste',
+                  'a small trailer with a tarpaulin cover', 'a caravan trailer', 'a horse trailer', 'a boat on a trailer',
+                  'a trailer with a load, seen from behind', 'a small two-wheeled luggage trailer',
+                  'the back of a trailer on the road'],
+    'voertuig': ['a passenger car', 'a hatchback car', 'a station wagon car', 'an SUV', 'a sedan car', 'a small city car',
+                 'a delivery van', 'a small panel van', 'a minivan', 'a pickup truck', 'the front of a car',
+                 'the rear of a car', 'a car seen from the side', 'a white van',
+                 'a van with an open flatbed and a driver cab', 'a flatbed truck with a cab', 'a tipper van with a cab',
+                 'a camper van', 'a motorhome', 'a box van with a cab', 'a pickup truck with a loaded bed', 'a truck',
+                 'a bus', 'a farm tractor'],
+    'anders': ['a motorcycle with a rider', 'a cyclist', 'an empty road', 'a road surface with a shadow'],
+}
+embs, cats, names = [], [], []
+with torch.no_grad():
+    for c, ps in A.items():
+        for p in ps:
+            e = model.encode_text(tok([t.format(p) for t in T]))
+            e = e / e.norm(dim=-1, keepdim=True)
+            e = e.mean(0)
+            embs.append((e / e.norm()).numpy()); cats.append(c); names.append(p)
+out = Path(__file__).resolve().parents[1] / 'verkeerstelling' / 'aanhanger_tekst.npz'
+np.savez(out, emb=np.stack(embs).astype(np.float32), cat=np.array(cats), prompt=np.array(names))
+print(out.name, np.stack(embs).shape)

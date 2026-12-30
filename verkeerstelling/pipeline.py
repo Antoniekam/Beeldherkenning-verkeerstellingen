@@ -291,6 +291,58 @@ def categorize(project: Project, classifier, on_progress=None):
     (project.folder / "embeddings.txt").write_text("\n".join(e.crop for e in events), encoding="utf-8")
 
 
+def koppel_aanhangers(project: Project, counter: Counter, classifier, sporen=None) -> list:
+    """Een kleine aanhanger achter een personenauto of bestelauto telt niet apart.
+
+    Het detectiemodel geeft zo'n aanhanger soms een eigen kader in de klasse 'auto'. Aan de kaders alleen is hij niet
+    van een volgende auto te onderscheiden: de teller houdt zulke paren daarom apart (Counter.towed_maybe) en hier
+    kijkt het soortenmodel naar de uitsnedes van het achterste kader. Ziet het daar een aanhanger en geen voertuig,
+    dan vervalt die telling en krijgt het voorste voertuig de klasse met aanhanger. Bij twijfel blijven beide
+    tellingen staan, met de reden "mogelijk dubbel geteld". Geeft de samengevoegde paren (voorste, achterste, score)."""
+    if classifier is None or not hasattr(classifier, "aanhanger"):
+        return []
+    aanwezig = {id(e) for e in project.events}
+    beoordeeld = []
+    for lead, follow, apart in counter.towed_maybe:
+        if id(lead) not in aanwezig or id(follow) not in aanwezig or lead.dark or follow.dark:
+            continue
+        crops = [c for c in (cv2.imread(str(project.folder / n)) for n in [follow.crop, *follow.crops_extra] if n)
+                 if c is not None]
+        if not crops:
+            continue
+        score = classifier.aanhanger(crops)
+        beoordeeld.append((lead, follow, apart, score))
+        if AANHANGER_LOG is not None:
+            AANHANGER_LOG.append((lead, follow, apart, score))
+    uit = []
+    for lead, follow, apart, score in beoordeeld:
+        if score < AANHANGER_ZEKER or id(lead) not in aanwezig or id(follow) not in aanwezig:
+            continue
+        # Kijkt de camera van ver langs de weg, dan sluiten ook de kaders van gewone auto's zo op elkaar aan en zegt
+        # aansluiten niets (Counter.gap_visible). Dat meet de teller aan paren lichte kaders; de paren waarvan het
+        # achterste een aanhanger blijkt zijn geen gewone auto's en tellen daarbij niet mee.
+        pairs, tight = counter._gap_seen.get(lead.stream, (0, 0))
+        zelf = sum(1 for l, _, _, sc in beoordeeld if l.stream == lead.stream and sc >= AANHANGER_ZEKER)
+        if max(0, tight - zelf) * counter.COUPLED_RARE > max(0, pairs - zelf):
+            continue
+        aanwezig.discard(id(follow))
+        lead.aanhanger = True
+        lead.category_auto = lead.category = MET_AANHANGER.get(lead.category, lead.category)
+        for e in (lead, follow):
+            if PART_HINT in e.reasons:
+                e.reasons.remove(PART_HINT)
+                e.doubt = bool(e.reasons)
+        if sporen is not None:
+            sporen.koppel(follow.track_id, lead.track_id)
+        uit.append((lead, follow, score))
+    weg = {id(f) for _, f, _ in uit}
+    project.events = [e for e in project.events if id(e) not in weg]
+    return uit
+
+
+AANHANGER_ZEKER = 0.5   # vanaf deze score van het soortenmodel is het achterste kader een aanhanger (Classifier.aanhanger)
+AANHANGER_LOG = None    # meetgereedschap zet hier een lijst neer: elk beoordeeld paar (voorste, achterste, seconden, score)
+
 DARK_LEVEL = 45     # mediaan van de helderheid (0-255); overdag ligt die boven de 90, 's nachts onder de 20
 LIGHT_LEVEL = 55    # eenmaal donker blijft het blok donker tot de helderheid hierboven komt (schemering: niet klapperen)
 
@@ -790,6 +842,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
     project.events = [e for e in project.events if e.id not in counter.dropped]
     for kept_ev, gone_ev in counter.merges + counter.occupants:
         sporen.koppel(gone_ev.track_id, kept_ev.track_id)
+    project.aanhangers = koppel_aanhangers(project, counter, classifier, sporen)
     if not turns:
         hidden = hidden_events(project, vlak, loose, counter, fps)
         project.events += [ev for ev, _ in hidden]

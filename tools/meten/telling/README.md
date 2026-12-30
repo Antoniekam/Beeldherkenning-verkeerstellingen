@@ -3,6 +3,88 @@
 Hiermee is gemeten hoeveel voertuigen het programma telt ten opzichte van een handtelling.
 De handtellingen staan in `handtelling/GT_<fragment>.json` (per voertuig: tellijn, beeldnummer, plek op de lijn, rijrichting).
 
+## Kleine aanhanger: het soortenmodel kijkt naar het achterste kader (30 december 2026)
+
+Na de regel hieronder bleven op de ReoLink aanhangers dubbel tellen. De teller ziet alleen kaders: twee kaders die
+strak op elkaar aansluiten zijn een auto met aanhanger of twee voertuigen vlak achter elkaar, en daar durft hij alleen
+samen te voegen als het samenvoegmodel het ook vindt (binnen 2 seconden) of als hij al weet dat ruimte tussen
+voertuigen op deze plek te zien is. Op de ReoLink-bestanden van vijf minuten is dat laatste vaak nog niet bekend, en
+het samenvoegmodel gaf de paren daar 2 tot 82%.
+
+Nieuw is een stap na het tellen (`pipeline.koppel_aanhangers`). De teller onthoudt elk paar dat aansluit volgens
+`zelfde.coupled` maar dat hij niet samenvoegde (`Counter.towed_maybe`). Het soortenmodel bekijkt de uitsnedes van het
+achterste kader (`Classifier.aanhanger`) en geeft een score:
+
+- de beschrijvingen (`aanhanger_tekst.npz`, gemaakt door `tools/make_text_embeddings.py`): lijkt het beeld meer op een
+  losse aanhanger dan op een voertuig;
+- de bijgetrainde beeldlaag: de kans op de klasse "auto met aanhanger" (die klasse bevat ook losse aanhangers), voluit
+  vanaf 0,2.
+
+De score is het zwakste van de twee, gemiddeld over de uitsnedes. Vanaf 0,5 vervalt de achterste telling en krijgt het
+voorste voertuig de klasse met aanhanger. Onder de 0,5 blijven beide tellingen staan, met de reden "mogelijk dubbel
+geteld". De stap geldt niet in het donker, en niet in een stroom waar ook gewone auto's zo op elkaar aansluiten.
+
+Meten: `python aanhanger_klein.py [--beeld] <fragment> ...` draait de echte verwerking op opgeslagen detecties en geeft
+de telling met de stap uit en aan, plus elk beoordeeld paar met zijn score. `python paarpak.py <fragment>` maakt van elk
+aansluitend paar een map met uitsnedes, `python paaruitleg.py <fragment>` zegt per paar wat teller en soortenmodel zien.
+`reopak.py` zet ReoLink-bestanden klaar (kopiëren, detecties, paren).
+
+### Uitkomst
+
+Stukken met handtelling, echte verwerking, stap uit tegen stap aan (`python aanhanger_klein.py c10a c10b ...`):
+
+| Beelden | Voertuigen | Gemist, uit | Gemist, aan | Dubbel of vals, uit | Dubbel of vals, aan |
+|---|---|---|---|---|---|
+| Alle 16 dagfragmenten (9 camera's) | 3.293 | 6 | 6 | 42 | 42 |
+
+Op deze camera's verandert de telling niet. De stap beoordeelde er 14 paren (`c10a` 1, `c10b` 1, `dcca` 9, `dccb` 3),
+allemaal twee losse voertuigen vlak achter elkaar op de snelweg. De hoogste score was 0,15; de rest 0,05 of lager. Geen
+enkel echt voertuig is vervallen.
+
+Trainingsbibliotheek (2.300 uitsnedes, een steekproef per klasse): van 700 personenauto's komt er 1 boven de 0,5, van
+500 bestelauto's 2, van 150 vrachtwagens 1, van 150 trekkers met oplegger 1. Zonder de beschrijvingen met een cabine
+(bestelauto met open laadbak, camper, bakwagen) waren het bij de bestelauto's 5. Zo'n voertuig moet daarnaast nog strak
+achter een ander aansluiten om te vervallen; op de 3.293 voertuigen hierboven kwam die combinatie niet voor.
+
+ReoLink, ontwikkeldeel (25 november 12:00 tot 16:00 en 26 november 08:45 tot 12:00, 87 bestanden, plus de vijf stukken
+`rtd1` tot `rts2`; met het oog nagekeken): 8 aansluitende paren, alle acht een echte aanhanger. In alle acht noemde het
+detectiemodel het achterste kader vrachtwagen en het voorste auto. Twee voegde de teller al samen, drie voegt de stap
+samen (score 1,00: personenauto of SUV met open bagagewagen of witte gesloten aanhanger), drie blijven dubbel:
+
+- `rtd2`: bestelbus met open aanhanger met zwart zeil. De beschrijvingen zien de aanhanger (0,97), de beeldlaag niet
+  (0,06 tot 0,32). Score 0,16.
+- `reo_1126_092654` en `reo_1126_114700`: een hoge gesloten aanhanger en een gele boedelbak, schuin van achteren gezien.
+  Zonder dissel in beeld lijkt zo'n aanhanger op een bakwagen ("a box van with a cab"). Score 0,03 en 0,02.
+
+Op deze stukken is de eis aan de beeldlaag verlaagd van 0,4 naar 0,2. Dat veranderde hier geen enkele uitkomst.
+
+**Blinde meting, ReoLink-testdeel** (26 november 12:02 tot 17:17, 53 bestanden die nergens voor gebruikt waren, de
+instelling lag vast in commit 5c7d9f0; elk paar met het oog nagekeken):
+
+| | Stap uit | Stap aan |
+|---|---|---|
+| Tellingen | 4.700 | 4.693 |
+| Aanhangers met een eigen kader | 10 | 10 |
+| waarvan één telling | 2 | 9 |
+| Onterecht samengevoegd (twee losse voertuigen als één) | 0 | 0 |
+
+De zeven die de stap samenvoegt scoren 0,85 tot 1,00: bestelbus met open bagagewagen, met lage aanhanger met deksel, met
+aanhanger met zeil en met plateauwagen, pick-up met aanhanger met zeil, SUV met witte gesloten aanhanger en met
+huifaanhanger. Wat dubbel blijft is de gele boedelbak van achteren (score 0,14, wel met de reden "mogelijk dubbel
+geteld"); het is zo te zien dezelfde combinatie als in het ontwikkeldeel, op de terugweg.
+
+Wat deze meting niet zegt:
+
+- Het zijn tien aanhangers van één camera op één dag. In die 53 bestanden zat geen enkel paar van twee losse voertuigen
+  die zo op elkaar aansloten; dat de stap zulke paren met rust laat is gemeten op de snelwegstukken hierboven (14
+  paren), niet op de ReoLink.
+- Een aanhanger die geen eigen kader kreeg of niet strak aansloot komt in deze telling niet voor.
+- In het donker geldt de stap niet. Geen van de 53 bestanden was donker.
+
+Wat nog dubbel kan tellen: een gesloten aanhanger van achteren gezien, en een aanhanger waar de beeldlaag niets in ziet
+(zeil over de lading). Volgende stap daarvoor: zulke uitsnedes als "auto met aanhanger" in de trainingsbibliotheek
+zetten en de beeldlaag bijtrainen.
+
 ## Aanhanger als los kader (26 december 2026)
 
 Op een ReoLink-camera vlak boven een tweestrooksweg (`reo08`, 2560 bij 1440, 15 beelden per seconde, schemer) telde

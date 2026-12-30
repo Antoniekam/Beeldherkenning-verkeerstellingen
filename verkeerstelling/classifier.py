@@ -40,6 +40,7 @@ K = len(cat.FINE)
 GROOT = "clip_groot.onnx"
 GROOT_BATCH_GPU = 16     # zoveel uitsnedes tegelijk door het grote beeldmodel op een videokaart
 GROOT_GEWICHT = 0.4
+AANHANGER_LAAG = 0.2     # kans "auto met aanhanger" van de beeldlaag vanaf waar dat oordeel voluit telt (Classifier.aanhanger)
 
 
 def eigen_model(naam: str = "clip_vision.onnx") -> Path | None:
@@ -91,6 +92,13 @@ class Classifier:
         self.text = t["emb"]                                  # (P, 512) per beschrijving
         self.scale = float(t["scale"])
         self.text_cat = np.array([cat.FINE.index(str(c)) for c in t["cat"]])
+        # Beschrijvingen van een losse aanhanger tegenover een voertuig, voor de vraag of het kader achter een auto
+        # een aanhanger is (zie aanhanger).
+        self.trailer_text, self.trailer_is = None, None
+        extra = Path(__file__).with_name("aanhanger_tekst.npz")
+        if extra.exists():
+            a = np.load(extra, allow_pickle=False)
+            self.trailer_text, self.trailer_is = a["emb"], a["cat"] == "aanhanger"
         # Getrainde laag bovenop het beeldmodel: begint bij de beschrijvingen en is bijgeleerd op nagelopen
         # uitsnedes van verkeerscamera's (tools/meten/klassen/train.py). Ontbreekt hij, dan gelden de beschrijvingen.
         head = Path(__file__).with_name("klassen_model.npz")
@@ -134,6 +142,24 @@ class Classifier:
         if not with_classes:
             return emb
         return emb, (np.concatenate(fine).astype(np.float32) if fine else None)
+
+    def aanhanger(self, crops: list[np.ndarray]) -> float:
+        """Is op deze uitsnedes van één kader een losse aanhanger te zien, en geen voertuig? Geeft een score van 0 tot 1.
+
+        Voor het kader dat strak achter een personenauto of bestelauto aan komt (pipeline.koppel_aanhangers). Twee
+        oordelen moeten het eens zijn, en de score is het zwakste van de twee:
+        - de beschrijvingen: lijkt het beeld meer op 'een aanhanger' dan op 'een auto' of iets anders op de weg;
+        - de bijgetrainde beeldlaag: die kent losse aanhangers uit de klasse 'auto met aanhanger'.
+        Een volgende auto, bestelbus of pick-up scoort bij minstens één van de twee laag. Zonder beeldlaag of
+        beschrijvingen is de score 0: dan blijft elke telling staan."""
+        if getattr(self, "trailer_text", None) is None or not getattr(self, "has_fine", False) or not crops:
+            return 0.0
+        emb, fine = self.embed(crops, with_classes=True, groot=False)
+        logits = self.scale * (emb @ self.trailer_text.T)
+        e = np.exp(logits - logits.max(1, keepdims=True))
+        tekst = (e[:, self.trailer_is].sum(1) / e.sum(1)).mean()
+        laag = fine[:, cat.FINE.index(cat.AUTO_AANHANGER)].mean()
+        return float(min(tekst, min(1.0, laag / AANHANGER_LAAG)))
 
     def set_examples(self, emb: np.ndarray, labels: list[str]):
         # Alleen voorbeelden met een fijne klasse tellen mee. Voorbeelden uit versie 1.x met een grove naam
