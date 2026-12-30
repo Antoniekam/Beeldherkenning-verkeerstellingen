@@ -40,7 +40,7 @@ K = len(cat.FINE)
 GROOT = "clip_groot.onnx"
 GROOT_BATCH_GPU = 16     # zoveel uitsnedes tegelijk door het grote beeldmodel op een videokaart
 GROOT_GEWICHT = 0.4
-AANHANGER_LAAG = 0.4     # kans 'auto met aanhanger' van de beeldlaag vanaf waar dat oordeel voluit telt (Classifier.aanhanger)
+AANHANGER_LAAG = 0.2     # kans "auto met aanhanger" van de beeldlaag vanaf waar dat oordeel voluit telt (Classifier.aanhanger)
 
 
 def eigen_model(naam: str = "clip_vision.onnx") -> Path | None:
