@@ -22,13 +22,27 @@ import numpy as np
 KMH = 3.6
 
 # Standaardmaten voor onderbroken wegmarkering in Nederland (streep, tussenruimte), in meters.
+# De naam past in de smalle keuzelijst; `patroon_uitleg` geeft de maat voluit voor de regel eronder.
 PATRONEN = {
-    "Autosnelweg / stroomweg: streep 3 m, tussenruimte 9 m": (3.0, 9.0),
-    "Blokmarkering (in- en uitvoeging): blok 1 m, tussenruimte 3 m": (1.0, 3.0),
-    "Weg buiten bebouwde kom (asstreep): streep 3 m, tussenruimte 3 m": (3.0, 3.0),
-    "Waarschuwingsstreep (voor kruispunt of bocht): streep 9 m, tussenruimte 3 m": (9.0, 3.0),
-    "Binnen bebouwde kom: streep 1 m, tussenruimte 1 m": (1.0, 1.0),
+    "Autosnelweg of stroomweg": (3.0, 9.0),
+    "Blokken bij in- of uitvoegen": (1.0, 3.0),
+    "Buiten de bebouwde kom": (3.0, 3.0),
+    "Waarschuwingsstreep": (9.0, 3.0),
+    "Binnen de bebouwde kom": (1.0, 1.0),
 }
+
+
+def patroon_uitleg(patroon) -> str:
+    """Eén regel onder de keuzelijst: wat er bij dit soort streep hoort. `patroon` is de waarde van de keuze."""
+    if patroon is None:
+        return "Je vult straks zelf in hoe lang een streep is en hoeveel ruimte ertussen zit."
+    if patroon == "eigen":
+        return "Voor een lijn waarvan je de lengte weet, bijvoorbeeld van een luchtfoto."
+    streep, gat = patroon
+    if not streep:
+        return "Geeft alleen de afstand dwars op de weg. Teken ook een onderbroken streep of een eigen afstand."
+    extra = " Voor een kruispunt of bocht." if (streep, gat) == (9.0, 3.0) else ""
+    return f"Streep {streep:g} m, tussenruimte {gat:g} m.{extra}"
 
 
 # ----------------------------------------------------------------------------------------------- 1. tijd

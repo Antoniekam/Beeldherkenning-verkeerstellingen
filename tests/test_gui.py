@@ -89,3 +89,60 @@ def test_lijn_tekenen_en_controleren(venster, video):
     assert gekozen == ["Bestelauto"] and w.table.item(1, 6).text() == "Gecorrigeerd"
     w.tabs.setCurrentIndex(3)
     assert not w.grab().isNull()
+
+
+def _video(pad, maat=(320, 240)):
+    w = cv2.VideoWriter(str(pad), cv2.VideoWriter_fourcc(*"MJPG"), 10, maat)
+    for _ in range(20):
+        w.write(np.full((maat[1], maat[0], 3), 90, np.uint8))
+    w.release()
+    return str(pad)
+
+
+def test_keuzelijsten_bij_instellen_worden_niet_afgekapt(venster, tmp_path):
+    """Elke keuze moet helemaal te lezen zijn; de maat van de streep staat voluit in de regel eronder."""
+    from PySide6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox
+    venster.add_videos([_video(tmp_path / "a.avi")])
+    venster.ijk_kop.setChecked(True)
+    venster.meer_kop.setChecked(True)
+    QApplication.processEvents()
+    lijsten = [c for c in venster.setup_side.findChildren(QComboBox) if c.isVisible()]
+    assert venster.ijk_patroon in lijsten
+    for c in lijsten:
+        o = QStyleOptionComboBox()
+        c.initStyleOption(o)
+        ruimte = c.style().subControlRect(QStyle.CC_ComboBox, o, QStyle.SC_ComboBoxEditField, c).width()
+        for i in range(c.count()):
+            assert c.fontMetrics().horizontalAdvance(c.itemText(i)) <= ruimte, (c.itemText(i), ruimte)
+    venster.ijk_patroon.setCurrentIndex(0)
+    assert venster.patroon_uitleg.text() == "Streep 3 m, tussenruimte 9 m."
+
+
+def test_lijnen_overnemen_is_altijd_te_vinden(venster, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+    from verkeerstelling.gui import main
+    from verkeerstelling.project import Project
+    eerder = Project(video=_video(tmp_path / "eerder.avi"), lines=[CountLine("Weg", (20, 120), (300, 120))])
+    eerder.save()
+    venster.add_videos([_video(tmp_path / "nieuw.avi")])
+    # Ook als geen enkele video in de lijst lijnen heeft: de knop staat er en zegt wat er wel kan.
+    assert venster.copy_btn.isVisible()
+    acties = [a for a in venster._kopieermenu().actions() if a.text()]
+    assert [a.isEnabled() for a in acties] == [False, True]
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", staticmethod(lambda *a, **k: (eerder.video, "")))
+    venster._copy_van_schijf()
+    assert [l.name for l in venster.project.lines] == ["Weg"]
+    # Met lijnen in de lijst staat de video met naam in het menu.
+    venster.add_videos([_video(tmp_path / "derde.avi"), _video(tmp_path / "groot.avi", (640, 480))])
+    derde, groot = (str(tmp_path / n) for n in ("derde.avi", "groot.avi"))
+    venster.follow.clear()
+    venster.open_video(groot)
+    venster.project.lines.clear()
+    assert "nieuw.avi  (1 lijn)" in [a.text() for a in venster._kopieermenu().actions()]
+    meldingen = []
+    monkeypatch.setattr(main, "melding", lambda *a, **k: meldingen.append(a[1]))
+    venster._copy_from(venster.projects[str(tmp_path / "nieuw.avi")])
+    assert not venster.project.lines and meldingen == ["Deze video heeft een andere beeldmaat"]
+    venster.open_video(derde)
+    venster._copy_from(venster.projects[str(tmp_path / "nieuw.avi")])
+    assert len(venster.project.lines) == 1

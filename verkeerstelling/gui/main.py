@@ -42,6 +42,14 @@ def nl(x: float, d: int = 1) -> str:
     return f"{x:.{d}f}".replace(".", ",")
 
 
+def beeldmaat(video: str) -> tuple[int, int] | None:
+    """Breedte en hoogte van een video, of None als het bestand er niet (meer) is."""
+    cap = cv2.VideoCapture(video)
+    maat = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    cap.release()
+    return maat if all(maat) else None
+
+
 def resttijd(sec: float) -> str:
     """Resterende tijd in gewone woorden; op de seconde nauwkeurig is schijnzekerheid."""
     if sec < 50:
@@ -854,7 +862,8 @@ class MainWindow(QMainWindow):
         namen.addLayout(regel)
         top.addLayout(namen, 1)
         self.copy_btn = QPushButton("Lijnen overnemen van…")
-        self.copy_btn.setToolTip("Neem de tellijnen en instellingen over van een andere video van dezelfde camera.")
+        self.copy_btn.setToolTip("Neem de tellijnen en instellingen over van een andere video van dezelfde camera:\neen "
+                                 "video uit de lijst, of een opname die je eerder hebt geteld.")
         self.copy_btn.clicked.connect(self.copy_from_menu)
         top.addWidget(self.copy_btn, 0, Qt.AlignVCenter)
         left.addWidget(self.setup_kop)
@@ -961,11 +970,16 @@ class MainWindow(QMainWindow):
         self.ijk_patroon = keuzelijst()
         for name, (a, b) in snelheid.PATRONEN.items():
             self.ijk_patroon.addItem(name, (a, b))
-        self.ijk_patroon.addItem("Doorgetrokken lijn of kantstreep (alleen dwarsafstand)", (0.0, 0.0))
+        self.ijk_patroon.addItem("Doorgetrokken lijn, kantstreep", (0.0, 0.0))
         self.ijk_patroon.addItem("Eigen maat…", None)
-        self.ijk_patroon.addItem("Eigen afstand: ik weet hoe lang de lijn is…", "eigen")
+        self.ijk_patroon.addItem("Eigen afstand…", "eigen")
         self.ijk_patroon.setToolTip("Maat van de onderbroken streep waarlangs je de ijklijn tekent.")
         sl.addLayout(met_info(self.ijk_patroon, *UITLEG["ijk"]))
+        self.patroon_uitleg = tekstlabel("", "hint")
+        self.patroon_uitleg.setWordWrap(True)
+        self.ijk_patroon.currentIndexChanged.connect(self._toon_patroon)
+        self._toon_patroon()
+        sl.addWidget(self.patroon_uitleg)
         rowi = QHBoxLayout()
         rowi.setSpacing(6)
         self.ijk_btn = QPushButton("IJklijn tekenen")
@@ -1018,7 +1032,7 @@ class MainWindow(QMainWindow):
         self.stride.addItem("Elk beeld", 1)
         self.stride.addItem("Elk 2e beeld (kan missen)", 2)
         self.stride.addItem("Elk 3e beeld", 3)
-        self.stride.addItem("Elk 5e beeld (mist het meest)", 5)
+        self.stride.addItem("Elk 5e beeld (mist meest)", 5)
         self.stride.setToolTip("Hoeveel beelden het programma bekijkt. Automatisch bekijkt overdag elk beeld en in het "
                                "donker ongeveer tien per seconde. Overslaan gaat sneller, maar mist voertuigen.")
         f3.addRow("Analyse", self.stride)
@@ -1081,6 +1095,9 @@ class MainWindow(QMainWindow):
         self.update_hint()
         return w
 
+    def _toon_patroon(self):
+        self.patroon_uitleg.setText(snelheid.patroon_uitleg(self.ijk_patroon.currentData()))
+
     def _toon_model(self):
         self.model_uitleg.setText(MODEL_UITLEG.get(self.model.currentData(), ""))
 
@@ -1140,13 +1157,50 @@ class MainWindow(QMainWindow):
     def copy_from_menu(self):
         if not self.project:
             return
-        menu = QMenu(self)
-        for path, p in self.projects.items():
-            if p.lines and p is not self.project:
-                menu.addAction(Path(path).name, lambda p=p: self._copy_from(p))
+        menu = self._kopieermenu()
         menu.exec(self.copy_btn.mapToGlobal(self.copy_btn.rect().bottomLeft()))
 
+    def _kopieermenu(self) -> QMenu:
+        """Video's uit de lijst die al lijnen hebben, en altijd de weg naar een eerder getelde opname op schijf."""
+        menu = QMenu(self)
+        bronnen = [p for p in self.projects.values() if p.lines and p is not self.project]
+        for p in bronnen:
+            n = len(p.lines)
+            menu.addAction(f"{Path(p.video).name}  ({n} {'lijn' if n == 1 else 'lijnen'})", lambda p=p: self._copy_from(p))
+        if not bronnen:
+            menu.addAction("Geen andere video in de lijst heeft al lijnen").setEnabled(False)
+        menu.addSeparator()
+        menu.addAction("Eerder getelde opname kiezen…", self._copy_van_schijf)
+        return menu
+
+    def _copy_van_schijf(self):
+        pad, _ = QFileDialog.getOpenFileName(self, "Eerder getelde opname kiezen", str(Path(self.project.video).parent),
+                                             "Video (*.mp4 *.m4v *.avi *.mov *.mkv *.ts);;Alle bestanden (*)")
+        if not pad:
+            return
+        bron = self.projects.get(str(Path(pad)))
+        if bron is None and Project(video=pad).file.exists():
+            bron = Project.for_video(pad)
+        if bron is self.project:
+            melding(self, "Dit is dezelfde video", "Kies een andere opname van dezelfde camera.")
+        elif bron is None or not bron.lines:
+            melding(self, "Bij deze opname staan geen tellijnen",
+                    f"{Path(pad).name} is nog niet eerder ingesteld. Kies een opname waarbij je al lijnen hebt getekend.")
+        else:
+            self._copy_from(bron)
+
     def _copy_from(self, src: Project):
+        maat = beeldmaat(src.video)
+        if maat and maat != self.frame_size:
+            melding(self, "Deze video heeft een andere beeldmaat",
+                    f"{Path(src.video).name} is {maat[0]} × {maat[1]} beeldpunten en deze video {self.frame_size[0]} × "
+                    f"{self.frame_size[1]}. De lijnen zouden op de verkeerde plek komen. Teken ze hier opnieuw.")
+            return
+        if self.project.lines and not vraag(self, "De lijnen van deze video vervangen?",
+                                            f"De lijnen en instellingen van {Path(src.video).name} komen ervoor in de plaats.",
+                                            "Vervangen", "Annuleren"):
+            return
+        self.follow.pop(self.project.video, None)       # zelf gekozen: niet langer een andere video volgen
         self.copy_setup(src, self.project)
         self.open_video(self.project.video)
 
@@ -1211,11 +1265,9 @@ class MainWindow(QMainWindow):
         self.start_edit.blockSignals(True)
         self.start_edit.setDateTime(QDateTime(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
         self.start_edit.blockSignals(False)
-        box = klok.klokvak(frame)
+        box = klok.tijdvak(frame)      # alleen tijd en datum, groot genoeg om te lezen
         if box is not None:
             r0, r1, c0, c1 = box
-            # Alleen tijd en datum (rechts in het vak), groot genoeg om te lezen.
-            c0 = max(c0, c1 - int(9.4 * (r1 - r0)))      # 19 tekens: uu:mm:ss dd/mm/jjjj
             self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(20, Qt.SmoothTransformation))
         else:
             self.clock_img.setPixmap(QPixmap())
@@ -1257,7 +1309,8 @@ class MainWindow(QMainWindow):
         klaar = self.project.processed and not self.project.proef_s
         self.start_btn.setText("Opnieuw verwerken" if klaar else "Verwerk hele video" if self.project.processed else "Verwerk video")
         self.canvas.langs = self._langs(self.project)
-        self.copy_btn.setVisible(not self.project.lines and any(p.lines for p in self.projects.values() if p is not self.project))
+        # Altijd te zien zolang de video nog ingesteld wordt; na het tellen horen de lijnen bij de uitkomst.
+        self.copy_btn.setVisible(not (self.project.lines and self.project.processed))
         self._lijn_gekozen()
         self._toon_lijnen()
         self.update_hint()
@@ -1475,6 +1528,8 @@ class MainWindow(QMainWindow):
             t, info = "De pijl wijst de richting ‘heen’ aan.", "tellijn"
         else:
             t, info = "Sleep een lijn dwars over de weg.", "tellijn"
+            if self.project and any(p.lines for p in self.projects.values() if p is not self.project):
+                t = "Sleep een lijn dwars over de weg, of neem de lijnen van een andere video over."
         self.hint.setText(t)
         self.hint_info.zet(*UITLEG[info])
 

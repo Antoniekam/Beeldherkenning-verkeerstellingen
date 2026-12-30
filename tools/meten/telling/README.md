@@ -445,3 +445,8 @@ staan er handtellingen in tijdvakken (`handtelling/GTV_*.json`), gemaakt uit het
 
 `telvlak.py` laat zien welke voertuigen het telvlak erbij vindt, met `--beeld` ook als blad met beelden. `net.py` en
 `regressie.py` tellen het mee. Uitleg en uitkomsten: `docs/telvlak.md`.
+
+## Rode kaders in de controlevideo
+
+`weghaaltoets.py` telt de rode kaders en haalt daarna telkens één telling weg: het voertuig moet dan rood worden. Draai
+hem vóór en na elke wijziging in `controlevideo.banen`. Uitkomsten: `docs/controlevideo.md`.
