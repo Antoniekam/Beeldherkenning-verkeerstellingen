@@ -43,6 +43,7 @@ WORKERS = 2          # zoveel video's naast elkaar op een videokaart
 WRITE_EVERY = 0.3    # s tussen twee keer voortgang schrijven
 POLL = 0.2           # s tussen twee keer meelezen
 VOORUIT = 2          # zoveel video's staan hooguit klaar; meer vooraf bewaren houdt het begin van een lange rij op
+MELDINGEN: list[str] = []     # wat omgevallen werkprocessen als laatste meldden, van de laatste keer run_many
 STIL = 60.0          # s zonder teken van het hoofdprogramma waarna een werkproces zichzelf afsluit
 
 
@@ -230,6 +231,7 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
     andere video's klaar zijn. Geeft de naam van de rekenkern terug die de werkprocessen meldden."""
     from .pipeline import Progress
 
+    MELDINGEN.clear()
     rij = Path(tempfile.mkdtemp(prefix="verkeerstelling-rij-"))
     (rij / "leeft").touch()
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -328,6 +330,7 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
                     continue
                 del procs[nummer]
                 why = _last_words(rij / f"werk{nummer}.log") or f"gestopt met code {code}"
+                MELDINGEN.append(f"werkproces {nummer} stopte met code {code}: {why}")
                 for naam, f in busy.items():
                     if naam in tasks and f.endswith(f".bezig.{nummer}") and not (rij / f"{naam}.af").exists():
                         settle(naam, why)

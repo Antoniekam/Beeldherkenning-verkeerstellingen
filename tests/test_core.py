@@ -952,6 +952,7 @@ def test_twee_videos_tegelijk_in_eigen_processen(tmp_path, monkeypatch):
     assert {i for i, _ in seen} == {0, 1, 2}
     assert not [f.name for p in projects for f in p.folder.glob("verwerken*")]
     # De werkprocessen blijven leven voor de hele rij: drie video's door hooguit twee processen.
+    assert tegelijk.MELDINGEN == []
     assert {(p.folder / "proces.txt").read_text() for p in projects} <= {"1", "2"}
 
 
@@ -971,6 +972,7 @@ def test_tegelijk_lange_rij_door_twee_werkprocessen(tmp_path, monkeypatch):
     tegelijk.run_many(projects, on_start=start, on_done=lambda i, p: klaar.append(i),
                       make_command=_nep_proces(tmp_path, "goed"))
     assert all(p.processed for p in projects) and sorted(klaar) == list(range(20))
+    assert tegelijk.MELDINGEN == []
     assert {(p.folder / "proces.txt").read_text() for p in projects} == {"1", "2"}
     assert max(vooruit) <= 5                    # bewaren gebeurt vlak voor de beurt, niet alles vooraf
 
