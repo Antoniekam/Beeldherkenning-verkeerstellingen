@@ -813,7 +813,8 @@ class MainWindow(QMainWindow):
         if p.processed:
             todo = sum(1 for e in p.events if e.open_twijfel)
             n = sum(1 for e in p.events if e.counted)
-            proef = f"Proef {p.proef_s / 60:.0f} min: " if p.proef_s else ""
+            proef = (f"Gestopt na {p.proef_s / 60:.0f} min: " if p.gestopt
+                     else f"Proef {p.proef_s / 60:.0f} min: " if p.proef_s else "")
             return f"{proef}{n} geteld, {todo} te controleren" if todo else f"{proef}{n} geteld, alles gecontroleerd"
         return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
 
@@ -832,14 +833,14 @@ class MainWindow(QMainWindow):
                       else self.status_of(p))
             it = QListWidgetItem(f"{Path(path).name}\n{status}")
             it.setData(Qt.UserRole, path)
-            it.setData(KLEUR_ROL, stijl.ACCENT if path == busy else "#30a14e" if p.processed else "#ff9f0a" if p.lines else "#a9a9af")
+            it.setData(KLEUR_ROL, stijl.ACCENT if path == busy else "#30a14e" if p.processed and not p.gestopt else "#ff9f0a" if p.lines else "#a9a9af")
             it.setToolTip(f"{Path(path).name}\n{status}" + (f"\n{self._mislukt[path]}" if path in self._mislukt else ""))
             self.video_list.addItem(it)
             if path == current:
                 self.video_list.setCurrentItem(it)
         self.video_list.verticalScrollBar().setValue(schuif)
         self.video_list.blockSignals(False)
-        ready = sum(1 for p in self.projects.values() if p.lines and not p.processed)
+        ready = sum(1 for p in self.projects.values() if p.lines and (not p.processed or p.gestopt))
         self.run_all_btn.setText(f"Verwerk alle {ready}")
         self.run_all_btn.setVisible(ready > 1 and not self.bezig())
         if ready > 1 and self._gpu is None:
@@ -1941,7 +1942,7 @@ class MainWindow(QMainWindow):
         if self.bezig():
             return
         self.store_setup()
-        todo = [p for p in self.projects.values() if p.lines and not p.processed]
+        todo = [p for p in self.projects.values() if p.lines and (not p.processed or p.gestopt)]
         if todo:
             self._controleer(todo, lambda: self.confirm_start(todo) and self._start(todo))
 
@@ -1951,6 +1952,7 @@ class MainWindow(QMainWindow):
             self._vul_aan(p)
             p.processed = False
             p.proef_s = proef_s
+            p.gestopt = False
             p.settings.controlevideo = self.met_video.isChecked()
         # Bewaren doet de verwerking zelf, per video op het moment dat hij aan de beurt is.
         self._video_stand = {p.video: self._stempel(controlevideo.standaardpad(p)) for p in projects}
@@ -2530,7 +2532,7 @@ class MainWindow(QMainWindow):
         valid = sum(1 for e in ev if e.counted)
         todo = sum(1 for e in ev if e.open_twijfel)
         beside = sum(1 for e in ev if e.status == BESIDE)
-        self.review_status.setText(f"{valid} geteld" + (f" in de eerste {self.project.proef_s / 60:.0f} minuten (proef)"
+        self.review_status.setText(f"{valid} geteld" + (f" in de eerste {self.project.proef_s / 60:.0f} minuten ({'gestopt' if self.project.gestopt else 'proef'})"
                                                         if self.project.proef_s else ""))
         buiten = sum(1 for e in ev if e.buiten)
         twijfel = sum(1 for e in ev if e.doubt and not e.buiten and e.status != BESIDE)

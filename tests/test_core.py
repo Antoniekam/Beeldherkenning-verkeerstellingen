@@ -886,30 +886,51 @@ def test_fotokoppeling_in_excel_is_een_volledig_pad(tmp_path):
 
 
 def _nep_proces(tmp_path, gedrag: str):
-    """Een nagemaakt verwerkproces: schrijft voortgang zoals tegelijk.child, zonder modellen."""
+    """Een nagemaakt werkproces: pakt taken uit de rijmap en schrijft voortgang zoals tegelijk.child_rij, zonder modellen."""
     script = tmp_path / "nep.py"
     script.write_text(f'''
 import json, sys, time
 from pathlib import Path
-video = Path(sys.argv[1]); folder = video.parent / (video.stem + "_telling")
-teller = folder / "pogingen.txt"
-n = int(teller.read_text()) + 1 if teller.exists() else 1
-teller.write_text(str(n))
+rij, nummer = Path(sys.argv[1]), sys.argv[2]
 gedrag = {gedrag!r}
-if gedrag == "faalt eerst" and video.stem == "b" and n == 1:
-    sys.exit(3)
-if gedrag == "faalt altijd" and video.stem == "b":
-    print("geen geheugen"); sys.exit(3)
-for k in range(1000 if gedrag == "lang" else 3):
-    (folder / "verwerken.json").write_text(json.dumps(dict(frame=k, total=3, fps=1.0, counted=k, phase="tellen", apparaat="nep")))
-    if (folder / "verwerken.stop").exists():
-        break
-    time.sleep(0.05)
-d = json.loads((folder / "telling.json").read_text()); d["processed"] = True
-(folder / "telling.json").write_text(json.dumps(d))
-(folder / "verwerken.json").write_text(json.dumps(dict(klaar=True, apparaat="nep")))
+while True:
+    if (rij / "stop").exists():
+        sys.exit(0)
+    mijn = None
+    for taak in sorted(rij.glob("*.taak")):
+        try:
+            mijn = taak.replace(taak.with_name(taak.stem + ".bezig." + nummer))
+            break
+        except OSError:
+            continue
+    if mijn is None:
+        if (rij / "einde").exists():
+            sys.exit(0)
+        time.sleep(0.02)
+        continue
+    naam = mijn.name.split(".")[0]
+    video = Path(mijn.read_text(encoding="utf-8")); folder = video.parent / (video.stem + "_telling")
+    teller = folder / "pogingen.txt"
+    n = int(teller.read_text()) + 1 if teller.exists() else 1
+    teller.write_text(str(n))
+    (folder / "proces.txt").write_text(nummer)
+    if gedrag == "faalt eerst" and video.stem == "b" and n == 1:
+        sys.exit(3)
+    if gedrag == "faalt altijd" and video.stem == "b":
+        print("geen geheugen"); sys.exit(3)
+    gestopt = False
+    for k in range(1000 if gedrag == "lang" else 3):
+        (rij / (naam + ".json")).write_text(json.dumps(dict(frame=k, total=3, fps=1.0, counted=k, phase="tellen", apparaat="nep")))
+        if (rij / "stop").exists():
+            gestopt = True
+            break
+        time.sleep(0.05)
+    d = json.loads((folder / "telling.json").read_text()); d["processed"] = True; d["gestopt"] = gestopt
+    (folder / "telling.json").write_text(json.dumps(d))
+    (rij / (naam + ".json")).write_text(json.dumps(dict(klaar=True, gestopt=gestopt, apparaat="nep")))
+    mijn.replace(rij / (naam + ".af"))
 ''', encoding="utf-8")
-    return lambda video: [sys.executable, str(script), video]
+    return lambda rij, nummer: [sys.executable, str(script), rij, str(nummer)]
 
 
 def test_twee_videos_tegelijk_in_eigen_processen(tmp_path, monkeypatch):
@@ -930,6 +951,28 @@ def test_twee_videos_tegelijk_in_eigen_processen(tmp_path, monkeypatch):
     assert device == "nep" and all(p.processed for p in projects) and peak[0] == 2
     assert {i for i, _ in seen} == {0, 1, 2}
     assert not [f.name for p in projects for f in p.folder.glob("verwerken*")]
+    # De werkprocessen blijven leven voor de hele rij: drie video's door hooguit twee processen.
+    assert {(p.folder / "proces.txt").read_text() for p in projects} <= {"1", "2"}
+
+
+def test_tegelijk_lange_rij_door_twee_werkprocessen(tmp_path, monkeypatch):
+    """Twintig video's: twee werkprocessen doen ze allemaal, er staan er nooit meer dan een paar vooruit klaar."""
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"v{n:02d}.mp4")) for n in range(20)]
+    vooruit = []
+
+    def start(i, p):
+        vooruit.append(sum(q.file.exists() for q in projects) - sum(q.processed for q in projects))
+
+    klaar = []
+    tegelijk.run_many(projects, on_start=start, on_done=lambda i, p: klaar.append(i),
+                      make_command=_nep_proces(tmp_path, "goed"))
+    assert all(p.processed for p in projects) and sorted(klaar) == list(range(20))
+    assert {(p.folder / "proces.txt").read_text() for p in projects} == {"1", "2"}
+    assert max(vooruit) <= 5                    # bewaren gebeurt vlak voor de beurt, niet alles vooraf
 
 
 def test_tegelijk_herkansing_en_foutmelding(tmp_path, monkeypatch):
@@ -960,6 +1003,7 @@ def test_tegelijk_stoppen(tmp_path, monkeypatch):
     tegelijk.run_many(projects, on_progress=lambda i, pr: seen.append(i), should_stop=lambda: len(seen) > 4,
                       make_command=_nep_proces(tmp_path, "lang"))
     assert time.time() - t < 20 and not projects[2].processed      # de derde is niet meer gestart
+    assert projects[0].processed and projects[0].gestopt           # de lopende video staat als gestopt, niet als af
 
 
 def _combinatie(gap, klasse_achter=cat.COCO_TRUCK, stap=4, frames=170, verkeer=20, tussen=120):
