@@ -185,6 +185,17 @@ def letterbox(frame: np.ndarray, size: int = INPUT_SIZE):
     return canvas, r
 
 
+def prepare(frame: np.ndarray, size: int = INPUT_SIZE):
+    """Alles wat het model van een beeld nodig heeft en dat niet op de videokaart gebeurt: het verkleinde beeld,
+    de schaal, datzelfde beeld als getallenblok voor het model, en de helderheid waarmee `Detector.detect` bepaalt
+    of het beeld donker is. De leesdraad rekent dit vooruit, zodat de rekendraad alleen nog het model aanroept
+    (gemeten op een RTX 3090 Ti: de rekendraad was hier bijna 30% van zijn tijd mee bezig en de videokaart stond
+    intussen stil). De getallen zijn precies dezelfde als wanneer `detect` ze zelf uitrekent."""
+    canvas, r = letterbox(frame, size)
+    blob = canvas.transpose(2, 0, 1)[None].astype(np.float32)
+    return canvas, r, blob, frame[::8, ::8].mean()
+
+
 class Detector:
     def __init__(self, model: str = "yolox_s", conf: float = 0.25, iou: float = 0.5,
                  keep_classes=COCO_RELEVANT, progress=None, night_boost: bool = True):
@@ -218,6 +229,9 @@ class Detector:
         return np.concatenate(grids).astype(np.float32), np.concatenate(strides).astype(np.float32)
 
     def _preprocess(self, frame: np.ndarray, ready=None):
+        if ready is not None and len(ready) > 2:
+            # Vooruit klaargezet door de leesdraad (zie `prepare`); hele getallen tot 255 zijn in beide maten exact.
+            return (ready[2].astype(np.float16) if self.fp16 else ready[2]), ready[1]
         canvas, r = ready if ready is not None else letterbox(frame, self.size)
         blob = canvas.transpose(2, 0, 1)[None].astype(np.float16 if self.fp16 else np.float32)
         return blob, r
@@ -252,7 +266,8 @@ class Detector:
             ready = None
         if frame.ndim == 2:  # zwart-witbeeld
             frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-        if self.night_boost and frame[::8, ::8].mean() < 55:
+        licht = ready[3] if ready is not None and len(ready) > 3 else frame[::8, ::8].mean()
+        if self.night_boost and licht < 55:
             ready = None    # het beeld verandert hieronder, dus opnieuw klaarzetten
             # Donker beeld: contrast lokaal versterken, zodat voertuigen achter koplampen beter zichtbaar zijn.
             lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)

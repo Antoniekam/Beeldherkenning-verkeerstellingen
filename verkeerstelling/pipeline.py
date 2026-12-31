@@ -18,7 +18,7 @@ from .categories import (BAKFIETS, BESTEL, BROMFIETS, FIETS, FINE, LICHT, LZV, M
                          VOETGANGER, VRACHT, VRACHT_AANHANGER)
 from .counting import DOUBLE_HINT, PART_HINT, Counter, Event
 from .categories import COCO_CAR, COCO_VEHICLES, MET_AANHANGER
-from .detector import Detector, letterbox, line_windows
+from .detector import Detector, letterbox, line_windows, prepare
 from .project import Project
 from .tracker import Tracker
 
@@ -750,7 +750,7 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
 
     light = None                      # lichtteller voor nachtbeeld, wordt aangemaakt zodra het donker is
     net = None                        # vangnet voor daglicht (beweging over de tellijn die het model niet herkende)
-    cap = FrameReader(cap, prepare=letterbox)
+    cap = FrameReader(cap, prepare=prepare)
     ahead = Analyser(cap, total, stride, fps, s, project.lines, fixed, detector_for, day_model)
     if _readers is not None:
         _readers += [ahead, cap]      # eerst de rekendraad stoppen, dan de leesdraad
