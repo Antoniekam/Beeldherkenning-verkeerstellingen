@@ -12,13 +12,13 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QDateTime, QEventLoop, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QDateTime, QEventLoop, QLockFile, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QComboBox, QDateTimeEdit, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox,
-    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QProgressBar, QProgressDialog,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QProgressBar, QProgressDialog,
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -1860,7 +1860,8 @@ class MainWindow(QMainWindow):
         if gestopt:
             return
         self._deel_proef()
-        self.refresh_lines()
+        if self.project:               # "Verwerk alle" kan ook zonder gekozen video; dan valt er niets bij te werken
+            self.refresh_lines()
         if daarna:
             daarna()
 
@@ -2913,6 +2914,13 @@ def main():
         sys.exit(snelheidstest.write(videos[0] if videos else None))
     sys.excepthook = lambda *info: log_error(info)      # fout in een knop of tabblad: vastleggen en doorgaan
     app = QApplication(sys.argv)
+    # Twee vensters tegelijk delen dezelfde videolijst en zouden dezelfde video's door elkaar verwerken.
+    slot = QLockFile(str(models_dir().parent / "open.lock"))
+    slot.setStaleLockTime(0)               # alleen vrijgeven als het andere programma echt niet meer draait
+    if not slot.tryLock(100):
+        QMessageBox.information(None, "Verkeerstelling", "Verkeerstelling staat al open. Kijk op de taakbalk; daar "
+                                "staat het venster waarin je bezig bent.")
+        sys.exit(0)
     win = MainWindow()
     win.show()
     QTimer.singleShot(1500, win.leren.controleer_model)     # koos een andere pc een ander model? Dan hier vragen

@@ -145,3 +145,33 @@ def test_versie_in_de_titelbalk(tmp_path, monkeypatch):
     w, _ = _venster(tmp_path, monkeypatch)
     assert w.windowTitle() == f"Verkeerstelling {versie()}" and versie() in w.versie_lbl.text()
     w.close()
+
+
+def test_verwerk_alle_zonder_gekozen_video(tmp_path, monkeypatch):
+    """In 1.9.2 liep de lijncontrole stuk als er geen video gekozen was, en begon het verwerken daarna nooit."""
+    w, main = _venster(tmp_path, monkeypatch)
+    monkeypatch.setattr(main, "melding", lambda *a, **k: None)
+    w.add_videos(_videos(tmp_path, 4))
+    w.add_line((20, 120), (300, 120))
+    w.store_setup()
+    w.project = None
+
+    class Draad(main.ProefDraad):
+        def run(self):
+            for p in self.projects:
+                uit = main.instelcheck.Proef()
+                uit.lijnen = main.MainWindow._sig(p)
+                self.klaar.emit(p.video, uit)
+
+    monkeypatch.setattr(main, "ProefDraad", Draad)
+    gestart = []
+    monkeypatch.setattr(w, "confirm_start", lambda todo: True)
+    monkeypatch.setattr(w, "_start", lambda todo, *a: gestart.append(len(todo)))
+    w.proef.clear()
+    w.start_all()
+    for _ in range(200):
+        QTest.qWait(10)
+        if gestart:
+            break
+    assert gestart == [4]
+    w.close()
