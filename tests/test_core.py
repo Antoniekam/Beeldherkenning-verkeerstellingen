@@ -1190,3 +1190,15 @@ def test_aanhangerscore_vraagt_beschrijvingen_en_beeldlaag_samen():
     assert clf.aanhanger(beeld) < 0.1
     clf.trailer_text = None                              # zonder beschrijvingen: nooit samenvoegen
     assert clf.aanhanger(beeld) == 0.0
+
+
+def test_vooruit_klaargezet_beeld_is_gelijk_aan_zelf_uitrekenen():
+    """De leesdraad zet het beeld klaar voor het model; dat moeten precies de getallen zijn die detect zelf maakt."""
+    from verkeerstelling.detector import letterbox, prepare
+    beeld = np.random.default_rng(3).integers(0, 256, (1440, 2560, 3), dtype=np.uint8)
+    doek, schaal, blok, licht = prepare(beeld)
+    doek2, schaal2 = letterbox(beeld)
+    assert schaal == schaal2 and np.array_equal(doek, doek2)
+    assert blok.dtype == np.float32 and np.array_equal(blok, doek2.transpose(2, 0, 1)[None].astype(np.float32))
+    assert np.array_equal(blok.astype(np.float16), doek2.transpose(2, 0, 1)[None].astype(np.float16))
+    assert licht == beeld[::8, ::8].mean()
