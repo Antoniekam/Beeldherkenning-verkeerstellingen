@@ -58,6 +58,22 @@ jobs:
           $out = Get-Content "klein_telling\verwerken.json" -Raw
           Write-Host $out
           if ($p.ExitCode -ne 0 -or $out -notmatch '"klaar": true') { exit 1 }
+      - name: Rooktest werkproces voor een rij (twee video's achter elkaar in hetzelfde proces)
+        run: |
+          python -c "import cv2, numpy as np; [(lambda w: ([w.write(np.full((360, 640, 3), 60, np.uint8)) for i in range(50)], w.release()))(cv2.VideoWriter(n, cv2.VideoWriter_fourcc(*'mp4v'), 25, (640, 360))) for n in ('rij1.mp4', 'rij2.mp4')]"
+          New-Item -ItemType Directory rij | Out-Null
+          New-Item -ItemType File rij\leeft, rij\einde | Out-Null
+          (Get-Item rij\leeft).LastWriteTime = (Get-Date).AddHours(1)   # er is hier geen hoofdprogramma dat het teken van leven ververst
+          [IO.File]::WriteAllText("$PWD\rij\0001.taak", "$PWD\rij1.mp4")
+          [IO.File]::WriteAllText("$PWD\rij\0002.taak", "$PWD\rij2.mp4")
+          $p = Start-Process -FilePath "dist\Verkeerstelling\Verkeerstelling.exe" -ArgumentList "--verwerk-rij", "$PWD\rij", "1" -Wait -PassThru
+          Write-Host "exitcode: $($p.ExitCode)"
+          Get-ChildItem rij | ForEach-Object { Write-Host $_.Name }
+          $een = Get-Content "rij\0001.json" -Raw
+          $twee = Get-Content "rij\0002.json" -Raw
+          Write-Host $een $twee
+          if ($p.ExitCode -ne 0 -or $een -notmatch '"klaar": true' -or $twee -notmatch '"klaar": true') { exit 1 }
+          if (-not (Test-Path rij\0001.af) -or -not (Test-Path rij\0002.af)) { exit 1 }
       - name: Installer maken
         run: |
           choco install innosetup --no-progress -y

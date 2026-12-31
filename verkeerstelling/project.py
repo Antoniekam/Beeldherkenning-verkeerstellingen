@@ -107,7 +107,8 @@ class Project:
     voorwerk: dict = field(default_factory=dict)   # onthouden uitkomsten van de voorbereiding (zie pipeline.run)
     locatie: str = ""              # naam van het kruispunt of wegvak; komt als kolom in de export
     camera: str = ""               # naam of nummer van de camera op die locatie
-    proef_s: float = 0.0           # > 0: alleen de eerste zoveel seconden zijn verwerkt (proefrun)
+    proef_s: float = 0.0           # > 0: alleen de eerste zoveel seconden zijn verwerkt (proefrun, of gestopt)
+    gestopt: bool = False          # het verwerken is onderweg afgebroken; de video moet nog helemaal
 
     @property
     def time_fps(self) -> float:
@@ -143,6 +144,7 @@ class Project:
             "ijking": self.ijking.to_dict() if self.ijking else None,
             "tijd_fps": self.tijd_fps, "tijd_uitleg": self.tijd_uitleg, "lastig": list(self.lastig) if self.lastig else None,
             "voorwerk": self.voorwerk, "locatie": self.locatie, "camera": self.camera, "proef_s": self.proef_s,
+            "gestopt": self.gestopt,
         }
         text = json.dumps(data, ensure_ascii=False, indent=1)
         tmp = self.file.with_suffix(".tmp")
@@ -186,6 +188,7 @@ class Project:
             p.lastig = tuple(d["lastig"]) if d.get("lastig") else None
             p.voorwerk = d.get("voorwerk") or {}
             p.locatie, p.camera, p.proef_s = d.get("locatie", ""), d.get("camera", ""), d.get("proef_s", 0.0)
+            p.gestopt = d.get("gestopt", False)
             for e in p.events:
                 # Telling uit versie 1.x: de oude categorienaam omzetten naar de huidige klasse.
                 e.category, e.category_auto = modern(e.category), modern(e.category_auto)

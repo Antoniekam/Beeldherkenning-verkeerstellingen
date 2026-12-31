@@ -83,7 +83,7 @@ def export_excel(project: Project, path: str | Path) -> Path:
     c = project.ijking
     herkomst = ([("Locatie", project.locatie)] if project.locatie else []) + \
                ([("Camera", project.camera)] if project.camera else []) + \
-               ([("Proefrun", f"alleen de eerste {project.proef_s / 60:.0f} minuten van de video zijn verwerkt")]
+               ([("Gestopt" if project.gestopt else "Proefrun", f"alleen de eerste {project.proef_s / 60:.0f} minuten van de video zijn verwerkt")]
                 if project.proef_s else []) + [("Tijdbasis", project.tijd_uitleg or f"{project.fps:g} beelden per seconde (bestand)"),
                 ("Snelheidsijking", (f"wegmarkering over {c.y_max - c.y_min:.0f} m, {c.controle}; schaalfout "
                                      f"±{c.rel_fout * 196:.1f}% (95%)".replace(".", ",")) if c else "geen (snelheid niet gemeten)")]

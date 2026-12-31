@@ -756,8 +756,10 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         _readers += [ahead, cap]      # eerst de rekendraad stoppen, dan de leesdraad
     t0 = time.time()
     idx = 0
+    afgebroken = False
     while True:
         if should_stop and should_stop():
+            afgebroken = True
             break
         item = ahead.get()
         if item[0] == "fout":
@@ -882,6 +884,11 @@ def _run(project: Project, on_progress=None, should_stop=None, detector: Detecto
         pass                          # alleen voor de controlevideo; de telling mag er niet op stuklopen
     telkeuze.toepassen(project)       # pas hier: strook, route en klasse staan nu vast
     project.processed = True
+    # Onderweg gestopt: wat geteld is blijft na te kijken, maar de video geldt niet als af. Hij staat in de lijst
+    # als gestopt en gaat bij "Verwerk alle" opnieuw mee.
+    project.gestopt = afgebroken
+    if afgebroken:
+        project.proef_s = max(1.0, idx / max(fps, 1e-6))
     project.save()
     speed = idx / max(1e-6, time.time() - t0)
     if on_progress:

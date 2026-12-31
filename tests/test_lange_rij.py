@@ -175,3 +175,27 @@ def test_verwerk_alle_zonder_gekozen_video(tmp_path, monkeypatch):
             break
     assert gestart == [4]
     w.close()
+
+
+def test_gestopte_video_geldt_niet_als_af(tmp_path, monkeypatch):
+    """Onderweg gestopt: wat geteld is blijft staan, maar de video staat als gestopt en gaat bij Verwerk alle weer mee."""
+    from verkeerstelling.counting import CountLine
+    from verkeerstelling.project import Project
+    paden = _videos(tmp_path, 3)
+    for i, pad in enumerate(paden):
+        p = Project(video=pad, lines=[CountLine("Lijn A", (20, 120), (300, 120))], processed=i < 2)
+        p.gestopt, p.proef_s = i == 1, 120.0 if i == 1 else 0.0
+        p.save()
+    w, main = _venster(tmp_path, monkeypatch)
+    monkeypatch.setattr(main, "melding", lambda *a, **k: None)
+    w.add_videos(paden)
+    assert w.projects[paden[1]].gestopt
+    assert "Gestopt na 2 min" in w.video_list.item(1).text() and "Gestopt" not in w.video_list.item(0).text()
+    assert w.run_all_btn.text() == "Verwerk alle 2"
+    gestart = []
+    monkeypatch.setattr(w, "_controleer", lambda todo, verder: verder())
+    monkeypatch.setattr(w, "confirm_start", lambda todo: True)
+    monkeypatch.setattr(w, "_start", lambda todo, *a: gestart.append([q.video for q in todo]))
+    w.start_all()
+    assert gestart == [paden[1:]]
+    w.close()
