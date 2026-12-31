@@ -896,20 +896,21 @@ gedrag = {gedrag!r}
 while True:
     if (rij / "stop").exists():
         sys.exit(0)
-    mijn = None
+    naam = None
     for taak in sorted(rij.glob("*.taak")):
         try:
-            mijn = taak.replace(taak.with_name(taak.stem + ".bezig." + nummer))
-            break
+            with open(taak.with_suffix(".bezig"), "x") as f:
+                f.write(nummer)
         except OSError:
             continue
-    if mijn is None:
+        naam = taak.stem
+        break
+    if naam is None:
         if (rij / "einde").exists():
             sys.exit(0)
         time.sleep(0.02)
         continue
-    naam = mijn.name.split(".")[0]
-    video = Path(mijn.read_text(encoding="utf-8")); folder = video.parent / (video.stem + "_telling")
+    video = Path((rij / (naam + ".taak")).read_text(encoding="utf-8")); folder = video.parent / (video.stem + "_telling")
     teller = folder / "pogingen.txt"
     n = int(teller.read_text()) + 1 if teller.exists() else 1
     teller.write_text(str(n))
@@ -928,7 +929,7 @@ while True:
     d = json.loads((folder / "telling.json").read_text()); d["processed"] = True; d["gestopt"] = gestopt
     (folder / "telling.json").write_text(json.dumps(d))
     (rij / (naam + ".json")).write_text(json.dumps(dict(klaar=True, gestopt=gestopt, apparaat="nep")))
-    mijn.replace(rij / (naam + ".af"))
+    (rij / (naam + ".af")).touch()
 ''', encoding="utf-8")
     return lambda rij, nummer: [sys.executable, str(script), rij, str(nummer)]
 
