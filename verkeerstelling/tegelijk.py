@@ -11,7 +11,10 @@ een groot deel van de tijd aan op.) De rijmap staat op de eigen schijf, niet bij
 naar een Drive-map kost per keer een upload.
 
     0007.taak        een video die klaarstaat (inhoud: het pad); het hoofdprogramma zet er steeds een paar klaar
-    0007.bezig.2     werkproces 2 heeft hem gepakt (hernoemen is ondeelbaar, dus precies één proces krijgt hem)
+    0007.bezig       een werkproces heeft hem gepakt (inhoud: zijn nummer). Het bestand wordt aangemaakt met
+                     "alleen als het nog niet bestaat", dus precies één proces krijgt de video. Hernoemen van de
+                     taak kan dat op Windows niet garanderen: twee processen kunnen hetzelfde bestand na elkaar
+                     hernoemen en dan denken ze allebei dat ze hem hebben.
     0007.af          klaar, gestopt of mislukt; de uitkomst staat in 0007.json
     0007.json        voortgang (beeld, totaal, tempo, geteld, fase, model, apparaat) of de foutmelding
     0007.jpg         het laatste voorbeeldbeeld
@@ -43,6 +46,7 @@ WORKERS = 2          # zoveel video's naast elkaar op een videokaart
 WRITE_EVERY = 0.3    # s tussen twee keer voortgang schrijven
 POLL = 0.2           # s tussen twee keer meelezen
 VOORUIT = 2          # zoveel video's staan hooguit klaar; meer vooraf bewaren houdt het begin van een lange rij op
+MELDINGEN: list[str] = []     # wat omgevallen werkprocessen als laatste meldden, van de laatste keer run_many
 STIL = 60.0          # s zonder teken van het hoofdprogramma waarna een werkproces zichzelf afsluit
 
 
@@ -165,31 +169,26 @@ def child_rij(rij: str, nummer: str) -> int:
                 return 0           # het hoofdprogramma is weg (afgesloten of vastgelopen): niet blijven hangen
         except OSError:
             return 0               # de rijmap is opgeruimd
-        mine = None
+        naam = None
         for taak in sorted(rij.glob("*.taak")):
-            bezig = taak.with_name(f"{taak.stem}.bezig.{nummer}")
             try:
-                taak.replace(bezig)        # ondeelbaar: lukt bij precies één werkproces
+                fd = os.open(str(taak.with_suffix(".bezig")), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except OSError:
-                continue
-            mine = bezig
+                continue                   # een ander werkproces heeft deze al
+            with os.fdopen(fd, "w") as f:
+                f.write(str(nummer))
+            naam = taak.stem
             break
-        if mine is None:
+        if naam is None:
             if (rij / "einde").exists():
                 return 0
             time.sleep(POLL)
             continue
-        naam = mine.name.split(".")[0]
         try:
-            video = mine.read_text(encoding="utf-8")
+            video = (rij / f"{naam}.taak").read_text(encoding="utf-8")
             _verwerk(video, rij / f"{naam}.json", rij / f"{naam}.jpg", _af_en_toe(stop), pools, shared)
         finally:
-            for _ in range(50):
-                try:
-                    mine.replace(rij / f"{naam}.af")
-                    break
-                except OSError:
-                    time.sleep(0.05)
+            (rij / f"{naam}.af").touch()
 
 
 # -------------------------------------------------------------------------------------------- het hoofdprogramma
@@ -230,6 +229,7 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
     andere video's klaar zijn. Geeft de naam van de rekenkern terug die de werkprocessen meldden."""
     from .pipeline import Progress
 
+    MELDINGEN.clear()
     rij = Path(tempfile.mkdtemp(prefix="verkeerstelling-rij-"))
     (rij / "leeft").touch()
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -291,8 +291,7 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
                 again.clear()
                 (rij / "stop").touch()
             names = {f.name for f in rij.iterdir()}
-            waiting = [n for n in tasks if f"{n}.taak" in names]
-            busy = {n: f for n in tasks for f in names if f.startswith(f"{n}.bezig.")}
+            busy = {n for n in tasks if f"{n}.bezig" in names}
             # Uitkomsten en voortgang.
             for naam in list(tasks):
                 if f"{naam}.af" in names:
@@ -328,8 +327,13 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
                     continue
                 del procs[nummer]
                 why = _last_words(rij / f"werk{nummer}.log") or f"gestopt met code {code}"
-                for naam, f in busy.items():
-                    if naam in tasks and f.endswith(f".bezig.{nummer}") and not (rij / f"{naam}.af").exists():
+                MELDINGEN.append(f"werkproces {nummer} stopte met code {code}: {why}")
+                for naam in busy:
+                    try:
+                        owner = (rij / f"{naam}.bezig").read_text(encoding="utf-8").strip()
+                    except OSError:
+                        owner = ""
+                    if naam in tasks and owner == str(nummer) and not (rij / f"{naam}.af").exists():
                         settle(naam, why)
                         solo = None if solo == naam else solo
             if stopping:
