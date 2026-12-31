@@ -1,4 +1,6 @@
 # PyInstaller-recept: bouwt dist/Verkeerstelling/Verkeerstelling.exe met de modellen erbij.
+import os
+
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs
 
 a = Analysis(
@@ -9,6 +11,8 @@ a = Analysis(
     # patroon, zodat een nieuw bestand niet vergeten kan worden (v1.2.0 miste klassen_model.npz).
     datas=[("../verkeerstelling/*.npz", "verkeerstelling"), ("../verkeerstelling/*.json", "verkeerstelling"),
            ("../verkeerstelling/gui/middelen/*", "verkeerstelling/gui/middelen"),     # lettertype en pijltjes
+           # Versienummer voor in de titelbalk; de bouwstraat schrijft dit bestand vlak voor het bouwen.
+           *([("../verkeerstelling/versie.txt", "verkeerstelling")] if os.path.exists(os.path.join(SPECPATH, "../verkeerstelling/versie.txt")) else []),
            ("../build_models/*.onnx", "models"),
            *collect_data_files("imageio_ffmpeg", subdir="binaries"),      # ffmpeg.exe, voor de controlevideo
            # Bijtrainen (tabblad 4. Leren): het startbestand en de broncode die de trainingsomgeving nodig heeft.

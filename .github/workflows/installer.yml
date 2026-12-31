@@ -38,6 +38,8 @@ jobs:
           exportenv\Scripts\pip install torch open_clip_torch onnx --extra-index-url https://download.pytorch.org/whl/cpu
           exportenv\Scripts\python tools/export_clip.py build_models
           exportenv\Scripts\python tools/export_groot.py build_models
+      - name: Versienummer vastleggen (staat in de titelbalk van het programma)
+        run: Set-Content -Path verkeerstelling\versie.txt -Value $env:APP_VERSION -Encoding ascii -NoNewline
       - name: Programma bouwen
         run: pyinstaller installer/verkeerstelling.spec --noconfirm
       - name: Rooktest (start het programma zonder scherm)
@@ -47,6 +49,7 @@ jobs:
           $out = Get-Content "$env:LOCALAPPDATA\Verkeerstelling\zelftest.txt" -Raw
           Write-Host $out
           if ($p.ExitCode -ne 0 -or $out -match "FOUT") { exit 1 }
+          if ($out -notmatch [regex]::Escape("versie: " + $env:APP_VERSION.TrimStart("v"))) { Write-Host "Het versienummer staat niet in het programma"; exit 1 }
       - name: Rooktest twee tegelijk (het verwerkproces per video start vanuit het gebouwde programma)
         run: |
           python -c "import cv2, numpy as np; w = cv2.VideoWriter('klein.mp4', cv2.VideoWriter_fourcc(*'mp4v'), 25, (640, 360)); [w.write(np.full((360, 640, 3), 60, np.uint8)) for i in range(50)]; w.release()"

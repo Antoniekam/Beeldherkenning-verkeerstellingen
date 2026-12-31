@@ -6,6 +6,7 @@ import os
 import re
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -21,12 +22,13 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QSlider, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+from .. import versie
 from .. import bibliotheek, controlevideo, export, instelcheck, klok, pipeline, snelheid, tegelijk, telkeuze, training
 from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS, VEELGEBRUIKT
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
 from ..detector import MODEL_LABELS, MODEL_UITLEG, Detector, models_dir
-from ..project import Project, camera_uit_naam, start_from_filename
+from ..project import Project, camera_uit_naam, find_start, start_from_filename
 from . import stijl
 from .controle import ClipPlayer, ControleTabel, Galerij, to_pixmap
 from .leren import LerenTab
@@ -48,6 +50,28 @@ def beeldmaat(video: str) -> tuple[int, int] | None:
     maat = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
     return maat if all(maat) else None
+
+
+def verken(path: str) -> Project | None:
+    """Kijkt of een video te openen is en maakt er het project bij (begintijd, beelden per seconde, camera).
+    Geeft None als het bestand niet als video te lezen is. Raakt het venster niet aan, dus mag buiten de
+    hoofddraad draaien: bij een lange rij op een netwerk- of Drive-map kost dit per video al gauw seconden."""
+    cap = cv2.VideoCapture(path)
+    try:
+        if not (cap.isOpened() and cap.get(cv2.CAP_PROP_FRAME_COUNT) > 0):
+            return None
+        fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+        p = Project.for_video(path)
+        p.fps = fps
+        if not p.camera:
+            p.camera = camera_uit_naam(path)
+        if not p.camera:
+            cap.set(cv2.CAP_PROP_POS_FRAMES, int(fps))
+            gelezen, beeld = cap.read()
+            p.camera = klok.camera(beeld) if gelezen else ""
+        return p
+    finally:
+        cap.release()
 
 
 def resttijd(sec: float) -> str:
@@ -117,7 +141,10 @@ UITLEG = {
             "van een streepje verderop (streep plus tussenruimte is buiten de bebouwde kom meestal 12 meter). Een "
             "afstand van een luchtfoto of kaart kan ook. Teken er daarna één of twee kantstrepen bij."),
     "tijd": ("Begintijd", "Het tijdstip waarop de opname begint. Alle tijden in Excel rekenen vanaf hier.<br><br>Staat "
-             "er een klok in beeld, dan wordt de begintijd daaruit gelezen."),
+             "de datum en tijd in de bestandsnaam, zoals bij ReoLink, dan komt de begintijd daaruit. Anders wordt de "
+             "klok in beeld gelezen. Onder het vak staat waar de begintijd vandaan komt.<br><br><b>Klok in beeld</b> "
+             "is de klok uit het eerste beeld van de video, om mee te vergelijken. Een seconde verschil is "
+             "gewoon."),
     "opties": ("Meer opties", "<b>Tellen per</b> is de tijd per rij in Excel.<br><br><b>Model</b>: Snel is genoeg voor de "
                "meeste beelden en schakelt zelf over als het beeld donker of lastig is. Onder de keuzelijst staat "
                "voor welk beeld elk model bedoeld is.<br><br><b>Analyse</b>: automatisch bekijkt overdag elk beeld en in het donker "
@@ -420,6 +447,7 @@ class Worker(QThread):
         self.naast_elkaar = naast_elkaar and len(projects) > 1 and not proef_s
         self.stop = False
         self.device = ""
+        self.fouten: list[tuple[str, str]] = []     # (video, reden) van video's die ook de tweede keer niet lukten
 
     def run(self):
         try:
@@ -437,36 +465,62 @@ class Worker(QThread):
                 classifier = Classifier()
             except Exception:
                 classifier = None      # zonder categoriemodel valt het programma terug op eenvoudige regels
+            op_rij = 0
             for i, p in enumerate(self.projects):
                 if self.stop:
                     break
-                s = p.settings
-                # Het model wisselt tijdens het verwerken mee met dag en nacht (zie pipeline.run); de voorraad
-                # geladen modellen wordt tussen de video's gedeeld.
-                if s.model not in detectors:
-                    detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
-                self.device = detectors[s.model].device_label
-                self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
-                grens = int(self.proef_s * (p.fps or 25.0)) if self.proef_s else None
-                pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors,
-                             max_frames=grens)
-                if classifier is not None and not self.stop:
+                # Eén video die niet lukt (bestand even niet bereikbaar op een Drive-map, beschadigd bestand) mag
+                # een lange rij niet stilleggen: één keer opnieuw proberen, anders overslaan en doorgaan.
+                for poging in (1, 2):
                     try:
-                        # Twijfelgevallen en een kleine steekproef klaarzetten om na te kijken (tabblad 4. Leren).
-                        bibliotheek.oogst(p)
-                    except Exception:
-                        pass               # een probleem met de bibliotheek mag de telling niet ophouden
-                if p.settings.controlevideo and not self.stop:
-                    try:
-                        n = sum(e.counted for e in p.events)
-                        controlevideo.maak(p, controlevideo.standaardpad(p), lambda a, b: self.progress.emit(
-                            pipeline.Progress(a, b, 0.0, n, phase="controlevideo")), lambda: self.stop)
-                    except Exception:
-                        pass               # de telling zelf is klaar; het venster meldt dat de video ontbreekt
+                        self._verwerk(i, p, detectors, classifier)
+                        op_rij = 0
+                        break
+                    except Exception as e:  # noqa: BLE001
+                        log_error()
+                        if poging == 1 and not self.stop:
+                            for _ in range(50):
+                                if self.stop:
+                                    break
+                                self.msleep(100)
+                            continue
+                        p.processed = False
+                        self.fouten.append((p.video, str(e) or type(e).__name__))
+                        op_rij += 1
                 self.videoDone.emit(p.video)
+                if op_rij >= 3:
+                    # Drie achter elkaar: dan ligt het niet aan de video's (schijf weg, model laadt niet). Stoppen.
+                    break
             self.done.emit()
         except Exception as e:  # tonen aan de gebruiker in plaats van stil stoppen
+            log_error()
             self.failed.emit(str(e))
+
+    def _verwerk(self, i: int, p: Project, detectors: dict, classifier):
+        s = p.settings
+        # Het model wisselt tijdens het verwerken mee met dag en nacht (zie pipeline.run); de voorraad
+        # geladen modellen wordt tussen de video's gedeeld.
+        if s.model not in detectors:
+            detectors[s.model] = Detector(s.model, conf=min(s.confidence, 0.1))
+        self.device = detectors[s.model].device_label
+        self.videoStarted.emit(i + 1, len(self.projects), Path(p.video).name)
+        p.save()               # pas nu: bij een lange rij kost alles vooraf bewaren op een Drive-map minuten
+        grens = int(self.proef_s * (p.fps or 25.0)) if self.proef_s else None
+        pipeline.run(p, self.progress.emit, lambda: self.stop, classifier=classifier, detectors=detectors,
+                     max_frames=grens)
+        if classifier is not None and not self.stop:
+            try:
+                # Twijfelgevallen en een kleine steekproef klaarzetten om na te kijken (tabblad 4. Leren).
+                bibliotheek.oogst(p)
+            except Exception:
+                pass               # een probleem met de bibliotheek mag de telling niet ophouden
+        if p.settings.controlevideo and not self.stop:
+            try:
+                n = sum(e.counted for e in p.events)
+                controlevideo.maak(p, controlevideo.standaardpad(p), lambda a, b: self.progress.emit(
+                    pipeline.Progress(a, b, 0.0, n, phase="controlevideo")), lambda: self.stop)
+            except Exception:
+                pass               # de telling zelf is klaar; het venster meldt dat de video ontbreekt
 
 
 class VideoDraad(QThread):
@@ -516,7 +570,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         stijl.pas_toe(QApplication.instance())
-        self.setWindowTitle("Verkeerstelling")
+        self.setWindowTitle(f"Verkeerstelling {versie()}")
         self.resize(1360, 820)
         self.project: Project | None = None
         self.worker: Worker | None = None
@@ -531,6 +585,8 @@ class MainWindow(QMainWindow):
         self._video_draad: VideoDraad | None = None
         self._start_unknown = False
         self.follow: dict[str, str] = {}     # video -> video van dezelfde camera waarvan de tellijnen worden gevolgd
+        self._mislukt: dict[str, str] = {}   # video -> reden, van de laatste keer verwerken
+        self._onvolledig: set[str] = set()   # uit een lijst van een oudere versie: begintijd nog niet opgezocht
         self.tabs = QTabWidget()
         self.tabs.setTabBar(Stappenbalk())
         split = QSplitter()
@@ -637,6 +693,8 @@ class MainWindow(QMainWindow):
         stijl.knopicoon(self.add_btn, "plus")
         self.add_btn.clicked.connect(self.open_video_dialog)
         onder.addWidget(self.add_btn, 1)
+        self.versie_lbl = tekstlabel(f"Versie {versie()}", "hint")
+        self.versie_lbl.setToolTip("De versie van het programma dat nu draait.")
         self.rm_btn = QPushButton()
         self.rm_btn.setObjectName("smal")
         self.rm_btn.setFixedWidth(36)
@@ -646,6 +704,8 @@ class MainWindow(QMainWindow):
         self.rm_btn.clicked.connect(self.remove_video)
         onder.addWidget(self.rm_btn)
         lay.addLayout(onder)
+        self.versie_lbl.setContentsMargins(6, 2, 0, 0)
+        lay.addWidget(self.versie_lbl)
         return w
 
     def _lijstmenu(self, pos):
@@ -684,15 +744,69 @@ class MainWindow(QMainWindow):
         return models_dir().parent / "videolijst.json"
 
     def load_list(self):
-        f = self._list_file()
-        if f.exists():
-            for path in json.loads(f.read_text(encoding="utf-8")):
-                if Path(path).exists():
-                    self.add_video(path, select=False)
+        """Zet de lijst van de vorige keer terug zonder de video's te openen: wat bij het toevoegen is gevonden
+        (beelden per seconde, camera, begintijd) staat in de lijst zelf. Honderden video's op een Drive-map openen
+        zou het starten minuten ophouden."""
+        try:
+            data = json.loads(self._list_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = []
+        if isinstance(data, list):         # lijst van versie 1.9.2 en ouder: alleen de paden
+            data = {"videos": [{"pad": q} for q in data if isinstance(q, str)]}
+        for e in data.get("videos", []):
+            path = e.get("pad", "")
+            if not path or path in self.projects or not Path(path).exists():
+                continue
+            p = Project(video=path)
+            if p.file.exists():
+                try:
+                    p = Project.for_video(path)
+                except (OSError, ValueError, TypeError, KeyError):
+                    pass                   # beschadigd tellingbestand: de video blijft in de lijst, opnieuw in te stellen
+            else:
+                p.fps = e.get("fps") or p.fps
+                if "start" in e:
+                    p.start, p.start_bron = e.get("start", ""), e.get("start_bron", "")
+                else:
+                    dt, met_jaar = start_from_filename(path)
+                    if dt is not None and met_jaar:
+                        p.start, p.start_bron = dt.isoformat(), "bestandsnaam+jaar"
+                    else:
+                        self._onvolledig.add(path)     # de klok in beeld lezen kan wachten tot de video nodig is
+            p.camera = p.camera or e.get("camera", "") or camera_uit_naam(path)
+            self.projects[path] = p
+        self.follow = {k: v for k, v in (data.get("volgt") or {}).items() if k in self.projects and v in self.projects}
+        for k, v in self.follow.items():
+            # Een volger wordt niet bij elke wijziging bewaard; hij krijgt de lijnen hier opnieuw van zijn voorbeeld.
+            if not self.projects[k].processed and self.projects[v].lines:
+                self.copy_setup(self.projects[v], self.projects[k])
         self.refresh_list()
 
     def save_list(self):
-        self._list_file().write_text(json.dumps(list(self.projects)), encoding="utf-8")
+        data = {"videos": [{"pad": q, "fps": p.fps, "camera": p.camera, "start": p.start, "start_bron": p.start_bron}
+                           for q, p in self.projects.items() if q not in self._onvolledig]
+                + [{"pad": q} for q in self.projects if q in self._onvolledig],
+                "volgt": self.follow}
+        f = self._list_file()
+        tmp = f.with_suffix(".tmp")
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            tmp.replace(f)
+        except OSError:
+            pass                           # de lijst is een gemak; de tellingen zelf staan bij de video's
+
+    def _vul_aan(self, p: Project):
+        """Begintijd alsnog opzoeken voor een video uit een lijst van een oudere versie."""
+        if p.video in self._onvolledig:
+            self._onvolledig.discard(p.video)
+            if not p.start:
+                dt, p.start_bron = find_start(p.video)
+                p.start = dt.isoformat() if dt else ""
+
+    def _los(self, path: str):
+        """Deze video volgt niet langer de lijnen van een andere."""
+        if self.follow.pop(path, None) is not None:
+            self.save_list()
 
     @staticmethod
     def status_of(p: Project) -> str:
@@ -706,6 +820,7 @@ class MainWindow(QMainWindow):
     def refresh_list(self):
         self.video_list.blockSignals(True)
         current = self.project.video if self.project else None
+        schuif = self.video_list.verticalScrollBar().value()      # bij een lange lijst niet terugspringen naar boven
         self.video_list.clear()
         running = bool(self.worker and self.worker.isRunning())
         busy = getattr(self, "_busy", None) if running else None
@@ -713,14 +828,16 @@ class MainWindow(QMainWindow):
         for path, p in self.projects.items():
             status = (getattr(self, "_busy_tekst", "") or "Bezig met verwerken…" if path == busy
                       else "Wacht op zijn beurt…" if path in waiting
+                      else "Niet gelukt. Verwerk opnieuw." if path in self._mislukt and not p.processed
                       else self.status_of(p))
             it = QListWidgetItem(f"{Path(path).name}\n{status}")
             it.setData(Qt.UserRole, path)
             it.setData(KLEUR_ROL, stijl.ACCENT if path == busy else "#30a14e" if p.processed else "#ff9f0a" if p.lines else "#a9a9af")
-            it.setToolTip(f"{Path(path).name}\n{status}")
+            it.setToolTip(f"{Path(path).name}\n{status}" + (f"\n{self._mislukt[path]}" if path in self._mislukt else ""))
             self.video_list.addItem(it)
             if path == current:
                 self.video_list.setCurrentItem(it)
+        self.video_list.verticalScrollBar().setValue(schuif)
         self.video_list.blockSignals(False)
         ready = sum(1 for p in self.projects.values() if p.lines and not p.processed)
         self.run_all_btn.setText(f"Verwerk alle {ready}")
@@ -739,40 +856,32 @@ class MainWindow(QMainWindow):
     def add_video(self, path: str, select: bool = True):
         path = str(Path(path))
         if path not in self.projects:
-            cap = cv2.VideoCapture(path)
-            ok = cap.isOpened() and cap.get(cv2.CAP_PROP_FRAME_COUNT) > 0
-            fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-            beeld = None
-            if ok:
-                cap.set(cv2.CAP_PROP_POS_FRAMES, int(fps))
-                gelezen, beeld = cap.read()
-                beeld = beeld if gelezen else None
-            cap.release()
-            if not ok:
+            p = verken(path)
+            if p is None:
                 melding(self, "Deze video gaat niet open", f"{Path(path).name} is beschadigd of heeft een indeling die "
                         "het programma niet kent.")
                 return
-            p = Project.for_video(path)
-            p.fps = fps
-            if not p.camera:
-                p.camera = camera_uit_naam(path) or (klok.camera(beeld) if beeld is not None else "")
-            cam = p.camera
-            if not p.lines and not p.processed and cam:
-                # Zelfde camera als een andere video in de lijst: die video volgen. De tellijnen en instellingen
-                # worden overgenomen, ook als ze daar pas later worden getekend of aangepast.
-                for other in self.projects.values():
-                    if other.camera == cam and (other.lines or other.video not in self.follow):
-                        self.follow[path] = self.follow.get(other.video, other.video)
-                        if other.lines:
-                            self.copy_setup(other, p)
-                        break
-            self.projects[path] = p
+            self._neem_op(p)
             self.save_list()
         if select and self.worker and self.worker.isRunning():
             self.refresh_list()         # tijdens het verwerken alleen in de lijst zetten; instellen kan daarna
         elif select:
             self.refresh_list()
             self.open_video(path)
+
+    def _neem_op(self, p: Project):
+        """Zet een bekeken video in de lijst en koppelt hem aan een video van dezelfde camera."""
+        path, cam = p.video, p.camera
+        if not p.lines and not p.processed and cam:
+            # Zelfde camera als een andere video in de lijst: die video volgen. De tellijnen en instellingen
+            # worden overgenomen, ook als ze daar pas later worden getekend of aangepast.
+            for other in self.projects.values():
+                if other.camera == cam and (other.lines or other.video not in self.follow):
+                    self.follow[path] = self.follow.get(other.video, other.video)
+                    if other.lines:
+                        self.copy_setup(other, p)
+                    break
+        self.projects[path] = p
 
     @staticmethod
     def copy_setup(src: Project, dst: Project):
@@ -791,9 +900,9 @@ class MainWindow(QMainWindow):
         for path, leader in self.follow.items():
             q = self.projects.get(path)
             if leader == p.video and q is not None and q is not p and not q.processed:
+                # Alleen in het geheugen: wie wie volgt staat in de lijst, en een volger wordt bewaard zodra hij
+                # aan de beurt is. Honderd volgers bij elke aangepaste lijn wegschrijven zette het venster vast.
                 self.copy_setup(p, q)
-                if q.lines or q.file.exists():
-                    q.save()
 
     def remove_video(self):
         it = self.video_list.currentItem()
@@ -946,8 +1055,10 @@ class MainWindow(QMainWindow):
         self.start_edit.setCalendarPopup(True)
         self.start_edit.dateTimeChanged.connect(self.on_start_edited)
         f.addRow("Begintijd", rij_met_info(self.start_edit, *UITLEG["tijd"]))
+        self.start_bron = tekstlabel("", "hint")
+        f.addRow("", self.start_bron)
         self.clock_img = QLabel()
-        self.clock_img.setToolTip("De klok uit de video, om de begintijd mee te vergelijken.")
+        self.clock_img.setToolTip("De klok uit het eerste beeld van de video, om de begintijd mee te vergelijken.")
         f.addRow("Klok in beeld", self.clock_img)
         self.locatie_edit = QLineEdit()
         self.locatie_edit.setPlaceholderText("Bijvoorbeeld Dorpsstraat – Kerklaan")
@@ -1127,19 +1238,64 @@ class MainWindow(QMainWindow):
         if self.bezig() or not paths:
             return
         self.store_setup()
+        paths = list(dict.fromkeys(str(Path(q)) for q in paths))
         self.canvas.toon_openen(Path(paths[0]).stem if len(paths) == 1 else f"{len(paths)} video's")
         QApplication.processEvents(QEventLoop.ExcludeUserInputEvents)
         try:
-            nieuw = [str(Path(q)) for q in paths if str(Path(q)) not in self.projects]
-            for path in paths:
-                self.add_video(path, select=False)
+            nieuw = [q for q in paths if q not in self.projects]
+            mislukt = []
+            for q, p in zip(nieuw, self._verken_alle(nieuw)):
+                if p is None:
+                    mislukt.append(q)
+                elif p is not False:       # False: afgebroken voordat deze video aan de beurt was
+                    self._neem_op(p)
+            self.save_list()
+            if mislukt:
+                namen = ", ".join(Path(q).name for q in mislukt[:5]) + (" en andere" if len(mislukt) > 5 else "")
+                melding(self, "Deze video gaat niet open" if len(mislukt) == 1 else f"{len(mislukt)} video's gaan niet open",
+                        f"{namen}: beschadigd of een indeling die het programma niet kent.")
             self._zelfde_standpunt([q for q in nieuw if q in self.projects])
+            self.save_list()
             self.refresh_list()
-            eerste = str(Path(paths[0]))
-            if eerste in self.projects:
+            eerste = next((q for q in paths if q in self.projects), None)
+            if eerste:
                 self.open_video(eerste)
         finally:
             self.canvas.toon_openen("")
+
+    def _verken_alle(self, paths: list[str]) -> list:
+        """Bekijkt de video's buiten de hoofddraad, een paar tegelijk, met voortgang en een knop om af te breken.
+        Per video: het project, None als de video niet opengaat, of False als er eerder is afgebroken."""
+        if len(paths) < 4:
+            return [verken(q) for q in paths]
+        venster = QProgressDialog("", "Stoppen", 0, len(paths), self)
+        venster.setWindowTitle("Video's toevoegen")
+        venster.setWindowModality(Qt.WindowModal)
+        venster.setMinimumDuration(400)
+        venster.setAutoClose(False)
+        venster.setAutoReset(False)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            taken = [pool.submit(verken, q) for q in paths]
+            while True:
+                klaar = sum(t.done() for t in taken)
+                venster.setLabelText(f"Video's bekijken: {klaar} van {len(paths)}")
+                venster.setValue(klaar)                # werkt het venster bij en laat de knop Stoppen werken
+                QApplication.processEvents()
+                if klaar == len(taken):
+                    break
+                if venster.wasCanceled():
+                    for t in taken:
+                        t.cancel()                     # wat al loopt maakt zijn video nog af
+                    break
+                QThread.msleep(30)
+        venster.close()
+        uit = []
+        for t in taken:
+            try:
+                uit.append(False if t.cancelled() else t.result())
+            except Exception:  # noqa: BLE001 - één onleesbaar bestand mag de rest niet tegenhouden
+                uit.append(None)
+        return uit
 
     def _zelfde_standpunt(self, nieuw: list[str]):
         """Meerdere video's tegelijk toegevoegd zonder dat de camera te herkennen is: één keer vragen of ze op
@@ -1200,7 +1356,7 @@ class MainWindow(QMainWindow):
                                             f"De lijnen en instellingen van {Path(src.video).name} komen ervoor in de plaats.",
                                             "Vervangen", "Annuleren"):
             return
-        self.follow.pop(self.project.video, None)       # zelf gekozen: niet langer een andere video volgen
+        self._los(self.project.video)       # zelf gekozen: niet langer een andere video volgen
         self.copy_setup(src, self.project)
         self.open_video(self.project.video)
 
@@ -1228,6 +1384,7 @@ class MainWindow(QMainWindow):
             return
         cap = cv2.VideoCapture(path)
         n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        _, eerste = cap.read()             # voor de klok: die hoort bij het begin van de opname, niet bij het getoonde beeld
         cap.set(cv2.CAP_PROP_POS_FRAMES, min(n // 2, 250))
         ok, frame = cap.read()
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
@@ -1238,6 +1395,7 @@ class MainWindow(QMainWindow):
         self._toon_leeg(False)
         self.project = self.projects[path]
         p = self.project
+        self._vul_aan(p)
         self.canvas.gekozen = -1
         secs = n / fps
         length = f"{secs / 60:.0f} min" if secs >= 90 else f"{secs:.0f} s"
@@ -1265,10 +1423,15 @@ class MainWindow(QMainWindow):
         self.start_edit.blockSignals(True)
         self.start_edit.setDateTime(QDateTime(dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second))
         self.start_edit.blockSignals(False)
-        box = klok.tijdvak(frame)      # alleen tijd en datum, groot genoeg om te lezen
+        # De klok uit het eerste beeld, zodat hij naast de begintijd te leggen is. Het getoonde beeld ligt verder
+        # in de video (bij 15 beelden per seconde 17 s) en liet daardoor een latere tijd zien dan de begintijd.
+        klokbeeld = eerste if eerste is not None and klok.tijdvak(eerste) is not None else frame
+        box = klok.tijdvak(klokbeeld)  # alleen tijd en datum, groot genoeg om te lezen
+        later = 0 if klokbeeld is eerste else round(min(n // 2, 250) / fps)
+        self.opname.labelForField(self.clock_img).setText("Klok in beeld" if not later else f"Klok na {later} s")
         if box is not None:
             r0, r1, c0, c1 = box
-            self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(frame[r0:r1, c0:c1])).scaledToHeight(20, Qt.SmoothTransformation))
+            self.clock_img.setPixmap(to_pixmap(np.ascontiguousarray(klokbeeld[r0:r1, c0:c1])).scaledToHeight(20, Qt.SmoothTransformation))
         else:
             self.clock_img.setPixmap(QPixmap())
         # Uit de klok gelezen: dan valt er niets te vergelijken.
@@ -1277,6 +1440,7 @@ class MainWindow(QMainWindow):
                                     "bestandsnaam+jaar": "Uit de bestandsnaam.",
                                     "bestandsnaam": "Uit de bestandsnaam; het jaar staat daar niet in en is geschat."}
                                    .get(p.start_bron, ""))
+        self._toon_bron()
         self.frame_size = (frame.shape[1], frame.shape[0])
         self.canvas.junction = p.settings.junction
         self.canvas.langs = self._langs(p)
@@ -1325,7 +1489,7 @@ class MainWindow(QMainWindow):
 
     def _lijnen_gewijzigd(self):
         """De gebruiker heeft de lijnen van deze video aangepast: niet langer een andere video volgen."""
-        self.follow.pop(self.project.video, None)
+        self._los(self.project.video)
         self.refresh_lines()
 
     def add_line(self, a, b):
@@ -1470,7 +1634,7 @@ class MainWindow(QMainWindow):
             except ValueError as e:
                 fout = str(e)
         self.canvas.ijking = self.project.ijking
-        self.follow.pop(self.project.video, None)
+        self._los(self.project.video)
         self.show_ijk_status()
         if fout:
             self._ijk_tekst(f"<span style='color:{stijl.ROOD}'>De ijking lukt niet</span>", "De ijking lukt niet", fout)
@@ -1546,7 +1710,19 @@ class MainWindow(QMainWindow):
         if self.project:
             self.project.start = self.start_edit.dateTime().toPython().isoformat()
             self.project.start_bron = "hand"
+        self._toon_bron()
         self.refresh_checks()
+
+    def _toon_bron(self):
+        """Zegt onder de begintijd waar die vandaan komt, zodat een verschil met de klok in beeld te plaatsen is."""
+        p = self.project
+        tekst = "" if not p else "Niet gevonden. Vul zelf in." if self._start_unknown else {
+            "klok": "Gelezen uit de klok in beeld",
+            "bestandsnaam+jaar": "Uit de bestandsnaam",
+            "bestandsnaam": "Uit de bestandsnaam, jaar geschat",
+            "hand": "Zelf ingevuld"}.get(p.start_bron, "")
+        self.start_bron.setText(tekst)
+        self.opname.setRowVisible(self.start_bron, bool(tekst))
 
     @staticmethod
     def _sig(p: Project):
@@ -1628,21 +1804,54 @@ class MainWindow(QMainWindow):
         """Kijkt op proefbeelden of de tellijnen goed liggen en roept daarna `daarna` aan."""
         if self.bezig():
             return
-        todo = [p for p in projects if self._proef(p) is None]
+        # Video's die dezelfde lijnen volgen staan op hetzelfde standpunt: één ervan bekijken is genoeg. Bij een
+        # rij van honderden video's zou elk apart bekijken (24 proefbeelden per video) een uur duren.
+        self._proef_groep = {}
+        todo = []
+        for p in projects:
+            if self._proef(p) is not None:
+                continue
+            sleutel = self._standpunt(p)
+            if sleutel not in self._proef_groep:
+                voorbeeld = self.projects.get(sleutel[0])
+                if voorbeeld is None or self._sig(voorbeeld) != sleutel[1]:
+                    voorbeeld = p
+                self._proef_groep[sleutel] = (voorbeeld, [])
+                if self._proef(voorbeeld) is None:
+                    todo.append(voorbeeld)
+            self._proef_groep[sleutel][1].append(p)
+        self._deel_proef()
         if not todo:
             if daarna:
                 daarna()
             return
         self._zet_vast(True)
+        self._proef_n = (0, len(todo))
         self.start_btn.setText("Tellijn controleren…")
         self._proef_draad = ProefDraad(todo, self._proef_det)
         self._proef_draad.klaar.connect(self._proef_klaar)
         self._proef_draad.finished.connect(lambda: self._controle_klaar(daarna))
         self._proef_draad.start()
 
+    def _standpunt(self, p: Project) -> tuple:
+        """Video's met dezelfde uitkomst hier delen één controle: ze volgen dezelfde video en hebben dezelfde lijnen."""
+        return self.follow.get(p.video, p.video), self._sig(p)
+
+    def _deel_proef(self):
+        """Geeft de uitkomst van de bekeken video door aan de video's die dezelfde lijnen volgen."""
+        for voorbeeld, leden in getattr(self, "_proef_groep", {}).values():
+            pr = self._proef(voorbeeld)
+            for q in leden:
+                if pr is not None and q is not voorbeeld:
+                    self.proef[q.video] = pr
+
     def _proef_klaar(self, video: str, uit):
         if isinstance(uit, instelcheck.Proef):       # lukt de controle niet, dan gaat het verwerken gewoon door
             self.proef[video] = uit
+        k, n = self._proef_n
+        self._proef_n = (k + 1, n)
+        if n > 1:
+            self.start_btn.setText(f"Tellijn controleren… {k + 1} van {n}")
 
     def _controle_klaar(self, daarna):
         gestopt = self._proef_draad.stop
@@ -1650,6 +1859,7 @@ class MainWindow(QMainWindow):
         self._zet_vast(False)
         if gestopt:
             return
+        self._deel_proef()
         self.refresh_lines()
         if daarna:
             daarna()
@@ -1662,10 +1872,14 @@ class MainWindow(QMainWindow):
 
     def confirm_start(self, projects: list[Project]) -> bool:
         """Vraagt vóór het verwerken alleen iets als de instelling tellingen kan missen."""
-        punten = []
+        punten, gezien = [], {}
         for p in projects:
-            maat = getattr(self, "frame_size", None) if p is self.project else None
-            punten += [(p, q) for q in self.check_points(p, maat) if q.ernst > 1]
+            # Zelfde standpunt, zelfde lijnen: zelfde aandachtspunten. Niet elke video apart openen.
+            sleutel = self._standpunt(p)
+            if sleutel not in gezien:
+                maat = getattr(self, "frame_size", None) if p is self.project else None
+                gezien[sleutel] = [q for q in self.check_points(p, maat) if q.ernst > 1]
+            punten += [(p, q) for q in gezien[sleutel]]
         if not punten:
             return True
         if len(projects) == 1:
@@ -1731,11 +1945,13 @@ class MainWindow(QMainWindow):
             self._controleer(todo, lambda: self.confirm_start(todo) and self._start(todo))
 
     def _start(self, projects: list[Project], proef_s: float = 0.0):
+        self._mislukt = {}
         for p in projects:
+            self._vul_aan(p)
             p.processed = False
             p.proef_s = proef_s
             p.settings.controlevideo = self.met_video.isChecked()
-            p.save()
+        # Bewaren doet de verwerking zelf, per video op het moment dat hij aan de beurt is.
         self._video_stand = {p.video: self._stempel(controlevideo.standaardpad(p)) for p in projects}
         # Een al verwerkte video die nu niet opnieuw wordt verwerkt, blijft na te kijken tijdens het verwerken.
         review = bool(self.project and self.project.processed)
@@ -1884,7 +2100,17 @@ class MainWindow(QMainWindow):
 
     def on_done(self):
         reviewing = self.tabs.currentIndex() == 2 and self.project is not None and self.project.processed
+        self._mislukt = dict(self.worker.fouten)
         self._after_run()
+        if self._mislukt:
+            namen = "<br>".join(f"{Path(v).name}: {r}" for v, r in list(self._mislukt.items())[:5])
+            n, rest = len(self._mislukt), sum(1 for p in self.worker.projects if not p.processed) - len(self._mislukt)
+            gestopt = (f"<br><br>Na drie mislukte video's achter elkaar is het verwerken gestopt; {rest} video's zijn nog "
+                       "niet aan de beurt geweest. Controleer of de map met de video's bereikbaar is.") if rest > 0 and not self.worker.stop else ""
+            QTimer.singleShot(0, lambda: melding(
+                self, "Eén video is niet gelukt" if n == 1 else f"{n} video's zijn niet gelukt",
+                "De andere video's zijn gewoon verwerkt. De mislukte staan nog in de lijst; met Verwerk gaan ze "
+                f"opnieuw.<br><br>{namen}{'<br>…' if n > 5 else ''}{gestopt}"))
         zonder = [Path(p.video).name for p in self.worker.projects if p.processed and p.settings.controlevideo
                   and self._stempel(controlevideo.standaardpad(p)) == self._video_stand.get(p.video)]
         if zonder and not self.worker.stop:
@@ -2403,7 +2629,7 @@ class MainWindow(QMainWindow):
             return
         self.store_setup()
         if TelkeuzeVenster(p, self.canvas.frame, self).exec():
-            self.follow.pop(p.video, None)
+            self._los(p.video)
             self.sync_followers()
             if p.processed:
                 self.fill_table()
@@ -2647,6 +2873,7 @@ def self_test() -> int:
         lines.append(f"categoriemodel: {clf.provider}, {emb.shape}")
         if clf.head is None:
             raise RuntimeError("klassenlaag (klassen_model.npz) ontbreekt: alleen tekstbeschrijvingen beschikbaar")
+        lines.append(f"versie: {versie()}")
         lines.append(f"klassenlaag: {clf.head[0].shape}, klok-tekens: {len(klok._CHARS)}")
         if not clf.has_fine:
             raise RuntimeError("bijgetrainde beeldlaag ontbreekt in clip_vision.onnx (tools/meten/klassen/beeldlaag.npz)")
