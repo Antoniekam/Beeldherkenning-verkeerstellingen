@@ -978,6 +978,23 @@ def test_tegelijk_lange_rij_door_twee_werkprocessen(tmp_path, monkeypatch):
     assert max(vooruit) <= 5                    # bewaren gebeurt vlak voor de beurt, niet alles vooraf
 
 
+def test_tegelijk_uit_de_wachtrij_en_klaarzetten(tmp_path, monkeypatch):
+    """Een video die onderweg uit de wachtrij is gehaald, wordt niet meer klaargezet; elke andere video krijgt vlak
+    voor zijn beurt de kans om zijn telling van schijf te lezen."""
+    from verkeerstelling import tegelijk
+    from verkeerstelling.project import Project
+
+    monkeypatch.setattr(tegelijk, "POLL", 0.02)
+    projects = [Project(video=str(tmp_path / f"v{n:02d}.mp4")) for n in range(12)]
+    weg = {projects[n].video for n in (7, 9, 11)}
+    klaargezet = []
+    tegelijk.run_many(projects, make_command=_nep_proces(tmp_path, "goed"), prepare=lambda p: klaargezet.append(p.video),
+                      skip=lambda p: p.video in weg)
+    assert [p.processed for p in projects] == [p.video not in weg for p in projects]
+    assert klaargezet == [p.video for p in projects if p.video not in weg]
+    assert not any(Project(video=v).file.exists() for v in weg)
+
+
 def test_tegelijk_herkansing_en_foutmelding(tmp_path, monkeypatch):
     """Een video die naast een andere mislukt, krijgt één herkansing alleen; mislukt die ook, dan volgt de melding."""
     from verkeerstelling import tegelijk

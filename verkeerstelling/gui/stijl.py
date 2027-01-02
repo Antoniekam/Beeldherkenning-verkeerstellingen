@@ -87,6 +87,7 @@ QWidget#zijbalk QPushButton:disabled {{ background: #e5e5ea; }}
 QWidget#zijbalk QPushButton#primary {{ background: {ACCENT}; }}
 QWidget#zijbalk QPushButton#primary:hover {{ background: {ACCENT_OVER}; }}
 QWidget#zijbalk QPushButton#primary:pressed {{ background: {ACCENT_IN}; }}
+QWidget#zijbalk QPushButton#projectknop {{ text-align: left; font-size: 15px; font-weight: 600; padding: 8px 12px; }}
 QMessageBox QPushButton, QDialog QPushButton {{ min-width: 72px; }}
 QMessageBox QLabel#qt_msgbox_label {{ font-size: 15px; min-width: 300px; }}
 QMessageBox QLabel#qt_msgbox_informativelabel {{ color: {TEKST_2}; min-width: 300px; }}
@@ -223,6 +224,12 @@ def _teken(p: QPainter, naam: str):
         lijn(8, 3, 8, 13), lijn(3, 8, 13, 8)
     elif naam == "min":
         lijn(3, 8, 13, 8)
+    elif naam == "omlaag":
+        lijn(4.2, 6.2, 8, 10, 11.8, 6.2)
+    elif naam == "meer":
+        p.setBrush(p.pen().color())
+        for x in (3.2, 8, 12.8):
+            p.drawEllipse(QPointF(x, 8), 0.9, 0.9)
     elif naam == "start":
         pad = QPainterPath(QPointF(5, 3.2))
         pad.lineTo(12.6, 8), pad.lineTo(5, 12.8), pad.closeSubpath()

@@ -109,6 +109,10 @@ class Project:
     camera: str = ""               # naam of nummer van de camera op die locatie
     proef_s: float = 0.0           # > 0: alleen de eerste zoveel seconden zijn verwerkt (proefrun, of gestopt)
     gestopt: bool = False          # het verwerken is onderweg afgebroken; de video moet nog helemaal
+    # Alleen in het geheugen: dit project komt uit de lijst van een projectbestand en de telling bij de video is
+    # nog niet gelezen (zie projecten.uit_regel). `stand` is dan (geteld, nog te controleren) zoals de lijst het onthield.
+    lui: bool = field(default=False, compare=False)
+    stand: tuple = field(default=(0, 0), compare=False)
 
     @property
     def time_fps(self) -> float:
@@ -123,6 +127,31 @@ class Project:
     @property
     def file(self) -> Path:
         return self.folder / "telling.json"
+
+    def aantallen(self) -> tuple[int, int]:
+        """(geteld, nog te controleren). Van een nog niet gelezen telling: wat de lijst ervan onthield."""
+        if self.lui:
+            return self.stand
+        return sum(1 for e in self.events if e.counted), sum(1 for e in self.events if e.open_twijfel)
+
+    def laad(self) -> None:
+        """Leest de telling bij de video alsnog, als dit project alleen uit de lijst bekend was. Staat er geen
+        telling bij de video, dan blijft wat de lijst wist."""
+        if not self.lui:
+            return
+        if self.file.exists():
+            try:
+                vers = Project.for_video(self.video)
+            except (OSError, ValueError, TypeError, KeyError):
+                vers = None                # beschadigd tellingbestand: de video blijft in de lijst, opnieuw in te stellen
+            if vers is not None:
+                vers.camera, vers.locatie = vers.camera or self.camera, vers.locatie or self.locatie
+                self.__dict__.update(vers.__dict__)
+                return
+            self.processed = self.gestopt = False
+        elif self.processed:
+            self.processed = self.gestopt = False      # de telling is weggehaald of de map is verplaatst
+        self.lui = False
 
     def start_dt(self) -> datetime | None:
         return datetime.fromisoformat(self.start) if self.start else None

@@ -19,7 +19,7 @@ from verkeerstelling.project import Project  # noqa: E402
 @pytest.fixture
 def venster(tmp_path, monkeypatch):
     from verkeerstelling.gui import main
-    monkeypatch.setattr(main.MainWindow, "_list_file", staticmethod(lambda: tmp_path / "lijst.json"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "app"))     # eigen projecten en instellingen per test
     monkeypatch.setattr(main.training, "record", lambda *a: None)
     monkeypatch.setattr(main.bibliotheek, "oogst", lambda *a: None)
     from PySide6.QtWidgets import QApplication

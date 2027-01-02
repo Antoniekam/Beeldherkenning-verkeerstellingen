@@ -220,7 +220,7 @@ def _last_words(log: Path) -> str:
 
 
 def run_many(projects: list[Project], on_progress=None, should_stop=None, on_start=None, on_done=None,
-             workers: int = WORKERS, make_command=command) -> str:
+             workers: int = WORKERS, make_command=command, prepare=None, skip=None) -> str:
     """Verwerkt de projecten, `workers` tegelijk, en werkt elk project bij met wat het werkproces heeft bewaard.
 
     on_start(index, project), on_progress(index, Progress), on_done(index, project) worden vanuit deze draad
@@ -254,6 +254,8 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
         nonlocal serial
         serial += 1
         naam = f"{serial:04d}"
+        if prepare:
+            prepare(projects[index])           # telling lezen als alleen de lijst de video kende
         projects[index].save()                 # het werkproces leest tellijnen en instellingen van schijf
         tmp = rij / f"{naam}.tmp"
         tmp.write_text(projects[index].video, encoding="utf-8")
@@ -348,7 +350,9 @@ def run_many(projects: list[Project], on_progress=None, should_stop=None, on_sta
                         solo = offer(again.pop(0))
                 else:
                     while todo and len([n for n in tasks if n not in started]) < max(1, min(VOORUIT, workers)):
-                        offer(todo.pop(0))
+                        index = todo.pop(0)
+                        if not (skip and skip(projects[index])):   # onderweg uit de wachtrij gehaald
+                            offer(index)
             if not tasks and not todo and not again:
                 break
             # Genoeg werkprocessen in leven houden.
