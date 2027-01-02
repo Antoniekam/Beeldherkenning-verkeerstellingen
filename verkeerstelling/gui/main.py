@@ -12,7 +12,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from PySide6.QtCore import QDateTime, QEventLoop, QLockFile, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QDateTime, QEvent, QEventLoop, QLockFile, QPointF, QRectF, QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QDesktopServices, QFont, QFontMetrics, QImage, QKeySequence, QPainter, QPainterPath, QPen, QPixmap, QShortcut,
 )
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import versie
-from .. import bibliotheek, controlevideo, export, instelcheck, klok, pipeline, snelheid, tegelijk, telkeuze, training
+from .. import bibliotheek, controlevideo, export, instelcheck, klok, pipeline, projecten, snelheid, tegelijk, telkeuze, training
 from ..categories import CATEGORIES, DESCRIPTIONS, SHORTCUTS, VEELGEBRUIKT
 from ..counting import BESIDE, CountLine
 from ..classifier import Classifier
@@ -72,6 +72,10 @@ def verken(path: str) -> Project | None:
         return p
     finally:
         cap.release()
+
+
+def aantal_videos(n: int) -> str:
+    return "1 video" if n == 1 else f"{n} video's"
 
 
 def resttijd(sec: float) -> str:
@@ -448,6 +452,19 @@ class Worker(QThread):
         self.stop = False
         self.device = ""
         self.fouten: list[tuple[str, str]] = []     # (video, reden) van video's die ook de tweede keer niet lukten
+        self.overslaan: set[str] = set()   # tijdens het verwerken uit de wachtrij gehaald: niet meer aan beginnen
+        self.controlevideo = None          # voor video's die de verwerking zelf nog moet lezen: controlevideo maken?
+
+    def _klaarzetten(self, p: Project):
+        """Vlak voor de beurt van een video: de telling bij de video lezen als alleen de lijst hem kende. Vooraf
+        alles lezen zou bij een lange rij op een Drive-map minuten kosten."""
+        if not p.lui:
+            return
+        p.laad()
+        p.processed = p.gestopt = False    # wat het venster bij het starten zette, geldt ook na het lezen
+        p.proef_s = self.proef_s
+        if self.controlevideo is not None:
+            p.settings.controlevideo = self.controlevideo
 
     def run(self):
         try:
@@ -457,7 +474,8 @@ class Worker(QThread):
                 self.device = tegelijk.run_many(
                     self.projects, self.progressVan.emit, lambda: self.stop,
                     lambda i, p: self.videoStarted.emit(i + 1, n, Path(p.video).name),
-                    lambda i, p: self.videoDone.emit(p.video)) or self.device
+                    lambda i, p: self.videoDone.emit(p.video), prepare=self._klaarzetten,
+                    skip=lambda p: p.video in self.overslaan) or self.device
                 self.done.emit()
                 return
             detectors: dict[str, Detector] = {}
@@ -469,6 +487,8 @@ class Worker(QThread):
             for i, p in enumerate(self.projects):
                 if self.stop:
                     break
+                if p.video in self.overslaan:
+                    continue
                 # Eén video die niet lukt (bestand even niet bereikbaar op een Drive-map, beschadigd bestand) mag
                 # een lange rij niet stilleggen: één keer opnieuw proberen, anders overslaan en doorgaan.
                 for poging in (1, 2):
@@ -497,6 +517,7 @@ class Worker(QThread):
             self.failed.emit(str(e))
 
     def _verwerk(self, i: int, p: Project, detectors: dict, classifier):
+        self._klaarzetten(p)
         s = p.settings
         # Het model wisselt tijdens het verwerken mee met dag en nacht (zie pipeline.run); de voorraad
         # geladen modellen wordt tussen de video's gedeeld.
@@ -587,6 +608,9 @@ class MainWindow(QMainWindow):
         self.follow: dict[str, str] = {}     # video -> video van dezelfde camera waarvan de tellijnen worden gevolgd
         self._mislukt: dict[str, str] = {}   # video -> reden, van de laatste keer verwerken
         self._onvolledig: set[str] = set()   # uit een lijst van een oudere versie: begintijd nog niet opgezocht
+        self._onbekend: set[str] = set()     # uit een lijst van een oudere versie: stand van de telling nog niet gelezen
+        self._gehad: set[str] = set()        # in deze ronde al aan de beurt geweest (gelukt of niet)
+        self.rij_id = ""                     # het project waarvan de rij open staat (zie projecten.py)
         self.tabs = QTabWidget()
         self.tabs.setTabBar(Stappenbalk())
         split = QSplitter()
@@ -653,6 +677,10 @@ class MainWindow(QMainWindow):
         return any(d is not None and d.isRunning() for d in (self.worker, self._proef_draad))
 
     # ---------------------------------------------------------------- Lijst met video's
+    FILTERS = (("Alle video's", ""), ("Nog instellen", "instellen"), ("Klaar om te verwerken", "klaar"),
+               ("Verwerkt", "verwerkt"), ("Nog te controleren", "controleren"), ("Niet gelukt", "mislukt"))
+    ZOEK_VANAF = 8                         # bij een korte lijst staan zoeken en filteren alleen in de weg
+
     def _build_list(self):
         w = QWidget()
         w.setObjectName("zijbalk")
@@ -661,18 +689,46 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(12, 16, 12, 16)
         lay.setSpacing(8)
-        title = tekstlabel("Video's", "titel")
-        title.setContentsMargins(6, 0, 0, 4)
-        lay.addWidget(title)
+        self.project_btn = QPushButton("")
+        self.project_btn.setLayoutDirection(Qt.RightToLeft)      # het pijltje achteraan
+        stijl.knopicoon(self.project_btn, "omlaag")
+        self.project_btn.setObjectName("projectknop")
+        self.project_btn.setToolTip("Elk project heeft zijn eigen rij video's. Klik om te wisselen of een nieuw project te maken.")
+        self.project_btn.clicked.connect(self._toon_projectmenu)
+        lay.addWidget(self.project_btn)
+        self.telling_lbl = tekstlabel("", "hint")
+        self.telling_lbl.setContentsMargins(6, 0, 0, 0)
+        lay.addWidget(self.telling_lbl)
+        self.zoekrij = QWidget()
+        zoek = QVBoxLayout(self.zoekrij)
+        zoek.setContentsMargins(0, 0, 0, 0)
+        zoek.setSpacing(6)
+        self.zoek = QLineEdit()
+        self.zoek.setPlaceholderText("Zoeken")
+        self.zoek.setClearButtonEnabled(True)
+        self.zoek.setToolTip("Zoekt in de naam van de video, de camera en de locatie.")
+        self.zoek.textChanged.connect(lambda _t: self.refresh_list())
+        zoek.addWidget(self.zoek)
+        self.rijfilter = keuzelijst()
+        for tekst, soort in self.FILTERS:
+            self.rijfilter.addItem(tekst, soort)
+        self.rijfilter.setToolTip("Laat alleen de video's in deze stand zien.")
+        self.rijfilter.currentIndexChanged.connect(lambda _i: self.refresh_list())
+        zoek.addWidget(self.rijfilter)
+        self.zoekrij.hide()
+        lay.addWidget(self.zoekrij)
         self.video_list = QListWidget()
         self.video_list.setObjectName("kaal")
         self.video_list.setItemDelegate(VideoRegel(self.video_list))
         self.video_list.setMouseTracking(True)
         self.video_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.video_list.setSelectionMode(QAbstractItemView.ExtendedSelection)     # Shift en Ctrl: meer tegelijk kiezen
+        self.video_list.setUniformItemSizes(True)
         self.video_list.currentItemChanged.connect(self.on_video_selected)
         lay.addWidget(self.video_list, 1)
         self.video_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.video_list.customContextMenuRequested.connect(self._lijstmenu)
+        self.video_list.installEventFilter(self)       # Delete haalt de gekozen video's uit de lijst
         self.run_all_btn = QPushButton("")
         stijl.knopicoon(self.run_all_btn, "start")
         self.run_all_btn.setToolTip("Verwerkt alle video's met een tellijn, na elkaar.")
@@ -700,26 +756,109 @@ class MainWindow(QMainWindow):
         self.rm_btn.setFixedWidth(36)
         stijl.knopicoon(self.rm_btn, "min")
         self.rm_btn.setAccessibleName("Uit de lijst halen")
-        self.rm_btn.setToolTip("Haal de gekozen video uit de lijst. De video en de telling blijven bewaard.")
+        self.rm_btn.setToolTip("Haal de gekozen video's uit de lijst (Delete). De video's en de tellingen blijven bewaard.\n"
+                               "Meer tegelijk kiezen: Shift of Ctrl ingedrukt houden, of Ctrl+A voor alles.")
         self.rm_btn.clicked.connect(self.remove_video)
         onder.addWidget(self.rm_btn)
+        self.meer_btn = QPushButton()
+        self.meer_btn.setObjectName("smal")
+        self.meer_btn.setFixedWidth(36)
+        stijl.knopicoon(self.meer_btn, "meer")
+        self.meer_btn.setAccessibleName("Rij beheren")
+        self.meer_btn.setToolTip("Rij beheren: leegmaken, opruimen, sorteren.")
+        self.meer_btn.clicked.connect(lambda: self._rijmenu().exec(self.meer_btn.mapToGlobal(self.meer_btn.rect().topLeft())))
+        onder.addWidget(self.meer_btn)
         lay.addLayout(onder)
         self.versie_lbl.setContentsMargins(6, 2, 0, 0)
         lay.addWidget(self.versie_lbl)
         return w
 
+    def eventFilter(self, wat, e):
+        if wat is self.video_list and e.type() in (QEvent.KeyPress, QEvent.ShortcutOverride) and e.key() == Qt.Key_Delete:
+            if e.type() == QEvent.ShortcutOverride:
+                e.accept()                 # in de lijst hoort Delete bij de lijst, niet bij de tellijn of de telling
+            else:
+                self.remove_video()
+            return True
+        return super().eventFilter(wat, e)
+
+    def gekozen(self) -> list[str]:
+        """De video's die in de lijst zijn aangewezen, in de volgorde van de lijst."""
+        kies = {it.data(Qt.UserRole) for it in self.video_list.selectedItems()}
+        it = self.video_list.currentItem()
+        if not kies and it is not None:
+            kies = {it.data(Qt.UserRole)}
+        return [q for q in self.projects if q in kies]
+
+    def _loopt(self) -> bool:
+        return bool(self.worker and self.worker.isRunning())
+
+    def _wachtend(self) -> set[str]:
+        """Video's die in deze ronde nog aan de beurt komen."""
+        if not self._loopt():
+            return set()
+        bezig = {self.worker.projects[i].video for i in getattr(self, "_lopend", set())} | {getattr(self, "_busy", None)}
+        return {q.video for q in self.worker.projects
+                if not q.processed and q.video not in self.worker.overslaan and q.video not in bezig
+                and q.video not in self._gehad}
+
     def _lijstmenu(self, pos):
         it = self.video_list.itemAt(pos)
-        if not it or self.bezig():
+        if not it:
             return
-        self.video_list.setCurrentItem(it)
-        p = self.projects[it.data(Qt.UserRole)]
+        if not it.isSelected():
+            self.video_list.setCurrentItem(it)
+        paden = self.gekozen()
         menu = QMenu(self)
-        if p.lines and p.processed:
-            menu.addAction("Opnieuw verwerken", self.start_processing)
-        menu.addAction("Map openen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(p.video).parent))))
-        menu.addAction("Uit de lijst halen", self.remove_video)
+        if self._loopt():
+            wacht = [q for q in paden if q in self._wachtend()]
+            if not wacht:
+                return
+            menu.addAction("Uit de wachtrij halen" if len(wacht) == 1 else f"{len(wacht)} video's uit de wachtrij halen",
+                           lambda: self._uit_wachtrij(wacht))
+            menu.exec(self.video_list.viewport().mapToGlobal(pos))
+            return
+        if self.bezig():
+            return
+        if len(paden) == 1:
+            p = self.projects[paden[0]]
+            if p.lines and p.processed and self.project is p:
+                menu.addAction("Opnieuw verwerken", self.start_processing)
+            menu.addAction("Map openen", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(p.video).parent))))
+        n = len(paden)
+        andere = [r for r in projecten.overzicht() if r["id"] != self.rij_id]
+        naar = menu.addMenu("Verplaatsen naar project")
+        for r in andere:
+            naar.addAction(r["naam"], lambda r=r: self._verplaats(paden, r["id"]))
+        if andere:
+            naar.addSeparator()
+        naar.addAction("Nieuw project…", lambda: self._verplaats(paden, None))
+        menu.addAction("Uit de lijst halen" if n == 1 else f"{n} video's uit de lijst halen", self.remove_video)
         menu.exec(self.video_list.viewport().mapToGlobal(pos))
+
+    def _rijmenu(self) -> QMenu:
+        """Beheer van de hele rij. Niets hiervan raakt de video's of de tellingen zelf."""
+        menu = QMenu(self)
+        vrij = not self.bezig()
+        n = len(self.projects)
+        verwerkt = [q for q, p in self.projects.items() if p.processed and not p.gestopt]
+        a = menu.addAction(f"Verwerkte video's uit de lijst halen ({len(verwerkt)})", lambda: self._haal_weg(verwerkt))
+        a.setEnabled(vrij and bool(verwerkt))
+        a = menu.addAction("Ontbrekende video's uit de lijst halen", self._ruim_ontbrekend)
+        a.setEnabled(vrij and n > 0)
+        menu.addSeparator()
+        a = menu.addAction("Sorteren op naam", lambda: self._sorteer("naam"))
+        a.setEnabled(vrij and n > 1)
+        a = menu.addAction("Sorteren op begintijd", lambda: self._sorteer("start"))
+        a.setEnabled(vrij and n > 1)
+        a = menu.addAction("Sorteren op camera", lambda: self._sorteer("camera"))
+        a.setEnabled(vrij and n > 1)
+        menu.addSeparator()
+        a = menu.addAction("Alles kiezen", self.video_list.selectAll)
+        a.setEnabled(n > 0)
+        a = menu.addAction(f"Rij leegmaken ({n})", lambda: self._haal_weg(list(self.projects), leeg=True))
+        a.setEnabled(vrij and n > 0)
+        return menu
 
     @staticmethod
     def _instelling(naam: str, standaard):
@@ -741,59 +880,125 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _list_file() -> Path:
+        """De lijst van versie 1.9.5 en ouder; die wordt bij de eerste start het eerste project (zie projecten.py)."""
         return models_dir().parent / "videolijst.json"
 
     def load_list(self):
-        """Zet de lijst van de vorige keer terug zonder de video's te openen: wat bij het toevoegen is gevonden
-        (beelden per seconde, camera, begintijd) staat in de lijst zelf. Honderden video's op een Drive-map openen
-        zou het starten minuten ophouden."""
-        try:
-            data = json.loads(self._list_file().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            data = []
-        if isinstance(data, list):         # lijst van versie 1.9.2 en ouder: alleen de paden
-            data = {"videos": [{"pad": q} for q in data if isinstance(q, str)]}
-        for e in data.get("videos", []):
-            path = e.get("pad", "")
-            if not path or path in self.projects or not Path(path).exists():
+        """Zet de rij van het project klaar zonder ook maar één bestand bij de video's te lezen. Alles wat de lijst
+        toont (begintijd, camera, tellijnen, stand van de telling) staat in het projectbestand op de eigen schijf.
+        De telling zelf wordt pas gelezen als de video wordt geopend of verwerkt. Honderden tellingen van een
+        Drive-map halen hield het starten vijf minuten op."""
+        self.rij_id = projecten.actief()
+        videos, volgt = projecten.lees(self.rij_id)
+        for e in videos:
+            path = e["pad"]
+            if path in self.projects:
                 continue
-            p = Project(video=path)
-            if p.file.exists():
-                try:
-                    p = Project.for_video(path)
-                except (OSError, ValueError, TypeError, KeyError):
-                    pass                   # beschadigd tellingbestand: de video blijft in de lijst, opnieuw in te stellen
-            else:
-                p.fps = e.get("fps") or p.fps
-                if "start" in e:
-                    p.start, p.start_bron = e.get("start", ""), e.get("start_bron", "")
+            p = projecten.uit_regel(e)
+            if "lijnen" not in e:          # lijst van een oudere versie: de stand van de telling staat er niet in
+                self._onbekend.add(path)
+            if e.get("zonder_start") or "start" not in e:
+                dt, met_jaar = start_from_filename(path)
+                if dt is not None and met_jaar:
+                    p.start, p.start_bron = dt.isoformat(), "bestandsnaam+jaar"
                 else:
-                    dt, met_jaar = start_from_filename(path)
-                    if dt is not None and met_jaar:
-                        p.start, p.start_bron = dt.isoformat(), "bestandsnaam+jaar"
-                    else:
-                        self._onvolledig.add(path)     # de klok in beeld lezen kan wachten tot de video nodig is
-            p.camera = p.camera or e.get("camera", "") or camera_uit_naam(path)
+                    self._onvolledig.add(path)         # de klok in beeld lezen kan wachten tot de video nodig is
+            p.camera = p.camera or camera_uit_naam(path)
             self.projects[path] = p
-        self.follow = {k: v for k, v in (data.get("volgt") or {}).items() if k in self.projects and v in self.projects}
-        for k, v in self.follow.items():
-            # Een volger wordt niet bij elke wijziging bewaard; hij krijgt de lijnen hier opnieuw van zijn voorbeeld.
-            if not self.projects[k].processed and self.projects[v].lines:
-                self.copy_setup(self.projects[v], self.projects[k])
+        self.follow = {k: v for k, v in volgt.items() if k in self.projects and v in self.projects}
+        self._toon_project()
         self.refresh_list()
+        if self._onbekend:
+            QTimer.singleShot(0, self._werk_rij_bij)
 
     def save_list(self):
-        data = {"videos": [{"pad": q, "fps": p.fps, "camera": p.camera, "start": p.start, "start_bron": p.start_bron}
-                           for q, p in self.projects.items() if q not in self._onvolledig]
-                + [{"pad": q} for q in self.projects if q in self._onvolledig],
-                "volgt": self.follow}
-        f = self._list_file()
-        tmp = f.with_suffix(".tmp")
-        try:
-            tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-            tmp.replace(f)
-        except OSError:
-            pass                           # de lijst is een gemak; de tellingen zelf staan bij de video's
+        projecten.bewaar(self.rij_id, [self._regel(p) for p in self.projects.values()], self.follow)
+
+    def _regel(self, p: Project) -> dict:
+        return projecten.regel(p, onbekend=p.video in self._onbekend, zonder_start=p.video in self._onvolledig)
+
+    def _werk_rij_bij(self):
+        """Eenmalig na een nieuwe versie: de stand van elke telling ophalen en in het projectbestand zetten. Het
+        venster staat er dan al; dit loopt met een voortgangsbalk en is af te breken (dan gaat het de volgende
+        keer verder)."""
+        todo = [self.projects[q] for q in list(self._onbekend) if q in self.projects]
+        self._laad_alle(todo, "Rij bijwerken", "Tellingen ophalen")
+        for p in todo:
+            if not p.lui:
+                self._onbekend.discard(p.video)
+                self._volg(p)
+        self.save_list()
+        self.refresh_list()
+
+    def _laad_alle(self, todo: list[Project], titel: str, wat: str) -> bool:
+        """Leest de tellingen van deze video's buiten de hoofddraad, een paar tegelijk, met voortgang en een knop om
+        af te breken. Geeft False als er is afgebroken."""
+        todo = [p for p in todo if p.lui]
+        if not todo:
+            return True
+        return self._met_balk([p.laad for p in todo], titel, wat)[1]
+
+    def _met_balk(self, taken: list, titel: str, wat: str) -> tuple[list, bool]:
+        """Voert `taken` (functies zonder argumenten) uit buiten de hoofddraad, acht tegelijk, met een voortgangsbalk.
+        Geeft de uitkomsten (None voor wat niet is gedaan of mislukte) en of alles is afgemaakt."""
+        venster = QProgressDialog("", "Stoppen", 0, len(taken), self)
+        venster.setWindowTitle(titel)
+        venster.setWindowModality(Qt.WindowModal)
+        venster.setMinimumDuration(400)
+        venster.setAutoClose(False)
+        venster.setAutoReset(False)
+        af = True
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            lopend = [pool.submit(t) for t in taken]
+            while True:
+                klaar = sum(t.done() for t in lopend)
+                venster.setLabelText(f"{wat}: {klaar} van {len(lopend)}")
+                venster.setValue(klaar)                # werkt het venster bij en laat de knop Stoppen werken
+                QApplication.processEvents()
+                if klaar == len(lopend):
+                    break
+                if venster.wasCanceled():
+                    af = False
+                    for t in lopend:
+                        t.cancel()                     # wat al loopt maakt zijn video nog af
+                    break
+                QThread.msleep(30)
+        venster.close()
+        uit = []
+        for t in lopend:
+            try:
+                uit.append(None if t.cancelled() else t.result())
+            except Exception:  # noqa: BLE001 - één onleesbaar bestand mag de rest niet tegenhouden
+                uit.append(None)
+        return uit, af
+
+    def _volg(self, p: Project):
+        """Een volger die nog niet verwerkt is, krijgt de lijnen en instellingen van zijn voorbeeld."""
+        leider = self.projects.get(self.follow.get(p.video, ""))
+        if leider is None or leider is p or p.processed:
+            return False
+        if leider.lui:
+            leider.laad()
+            self._onbekend.discard(leider.video)
+        if not leider.lines:
+            return False
+        self.copy_setup(leider, p)
+        return True
+
+    def _laad(self, p: Project) -> Project:
+        """Zorgt dat alles van deze video in het geheugen staat (instellingen, passages). Uit de lijst is alleen
+        bekend wat de lijst toont. Een volger leest niets: die krijgt alles van zijn voorbeeld."""
+        if not p.lui:
+            return p
+        if p.video in self._onbekend:
+            p.laad()
+            self._onbekend.discard(p.video)
+            self._volg(p)
+        elif self._volg(p):
+            p.lui = False
+        else:
+            p.laad()
+        return p
 
     def _vul_aan(self, p: Project):
         """Begintijd alsnog opzoeken voor een video uit een lijst van een oudere versie."""
@@ -811,22 +1016,50 @@ class MainWindow(QMainWindow):
     @staticmethod
     def status_of(p: Project) -> str:
         if p.processed:
-            todo = sum(1 for e in p.events if e.open_twijfel)
-            n = sum(1 for e in p.events if e.counted)
+            n, todo = p.aantallen()
             proef = (f"Gestopt na {p.proef_s / 60:.0f} min: " if p.gestopt
                      else f"Proef {p.proef_s / 60:.0f} min: " if p.proef_s else "")
             return f"{proef}{n} geteld, {todo} te controleren" if todo else f"{proef}{n} geteld, alles gecontroleerd"
         return "Klaar om te verwerken" if p.lines else "Nog tellijnen tekenen"
 
+    def _soort(self, p: Project) -> set[str]:
+        """In welke filters deze video valt."""
+        if p.video in self._mislukt and not p.processed:
+            return {"mislukt", "klaar"} if p.lines else {"mislukt"}
+        if p.processed and not p.gestopt:
+            return {"verwerkt", "controleren"} if p.aantallen()[1] else {"verwerkt"}
+        return {"klaar"} if p.lines else {"instellen"}
+
+    def _zichtbaar(self) -> list[str]:
+        zoek = self.zoek.text().strip().casefold()
+        soort = self.rijfilter.currentData() or ""
+        uit = []
+        for path, p in self.projects.items():
+            if soort and soort not in self._soort(p):
+                continue
+            if zoek and not all(w in f"{Path(path).name} {p.camera} {p.locatie}".casefold() for w in zoek.split()):
+                continue
+            uit.append(path)
+        return uit
+
     def refresh_list(self):
         self.video_list.blockSignals(True)
         current = self.project.video if self.project else None
+        kies = {it.data(Qt.UserRole) for it in self.video_list.selectedItems()}
         schuif = self.video_list.verticalScrollBar().value()      # bij een lange lijst niet terugspringen naar boven
         self.video_list.clear()
-        running = bool(self.worker and self.worker.isRunning())
+        running = self._loopt()
         busy = getattr(self, "_busy", None) if running else None
-        waiting = {q.video for q in self.worker.projects if not q.processed} if running else set()
-        for path, p in self.projects.items():
+        waiting = self._wachtend()
+        veel = len(self.projects) >= self.ZOEK_VANAF
+        if not veel and (self.zoek.text() or self.rijfilter.currentIndex()):
+            self.zoek.blockSignals(True), self.rijfilter.blockSignals(True)
+            self.zoek.clear(), self.rijfilter.setCurrentIndex(0)
+            self.zoek.blockSignals(False), self.rijfilter.blockSignals(False)
+        self.zoekrij.setVisible(veel)
+        zichtbaar = self._zichtbaar()
+        for path in zichtbaar:
+            p = self.projects[path]
             status = (getattr(self, "_busy_tekst", "") or "Bezig met verwerken…" if path == busy
                       else "Wacht op zijn beurt…" if path in waiting
                       else "Niet gelukt. Verwerk opnieuw." if path in self._mislukt and not p.processed
@@ -838,15 +1071,26 @@ class MainWindow(QMainWindow):
             self.video_list.addItem(it)
             if path == current:
                 self.video_list.setCurrentItem(it)
+            elif path in kies:
+                it.setSelected(True)
         self.video_list.verticalScrollBar().setValue(schuif)
         self.video_list.blockSignals(False)
+        n = len(self.projects)
+        klaar = sum(1 for p in self.projects.values() if p.processed and not p.gestopt)
+        if len(zichtbaar) != n:
+            self.telling_lbl.setText(f"{len(zichtbaar)} van {n} video's")
+        elif n:
+            self.telling_lbl.setText(aantal_videos(n) + (f", {klaar} verwerkt" if klaar else ""))
+        else:
+            self.telling_lbl.setText("Nog geen video's")
         ready = sum(1 for p in self.projects.values() if p.lines and (not p.processed or p.gestopt))
         self.run_all_btn.setText(f"Verwerk alle {ready}")
         self.run_all_btn.setVisible(ready > 1 and not self.bezig())
         if ready > 1 and self._gpu is None:
             self._gpu = tegelijk.gpu_available()
         self.tegelijk.setVisible(ready > 1 and not self.bezig() and bool(self._gpu))
-        self.rm_btn.setEnabled(self.project is not None and not self.bezig())
+        self.rm_btn.setEnabled(bool(self.projects) and (not self.bezig() or running))
+        self.project_btn.setEnabled(not self.bezig())
 
     @staticmethod
     def _camera(path: str) -> str:
@@ -880,7 +1124,7 @@ class MainWindow(QMainWindow):
                 if other.camera == cam and (other.lines or other.video not in self.follow):
                     self.follow[path] = self.follow.get(other.video, other.video)
                     if other.lines:
-                        self.copy_setup(other, p)
+                        self.copy_setup(self._laad(other), p)
                     break
         self.projects[path] = p
 
@@ -904,31 +1148,249 @@ class MainWindow(QMainWindow):
                 # Alleen in het geheugen: wie wie volgt staat in de lijst, en een volger wordt bewaard zodra hij
                 # aan de beurt is. Honderd volgers bij elke aangepaste lijn wegschrijven zette het venster vast.
                 self.copy_setup(p, q)
+                if q.video not in self._onbekend:
+                    q.lui = False
 
+    # ---------------------------------------------------------------- Rij beheren
     def remove_video(self):
-        it = self.video_list.currentItem()
-        if not it or self.bezig():
+        """Haalt de gekozen video's uit de lijst; tijdens het verwerken uit de wachtrij van deze ronde."""
+        paden = self.gekozen()
+        if self._loopt():
+            self._uit_wachtrij([q for q in paden if q in self._wachtend()])
+        elif not self.bezig():
+            self._haal_weg(paden)
+
+    def _uit_wachtrij(self, paden: list[str]):
+        """Deze video's komen in deze ronde niet meer aan de beurt. Ze blijven in de lijst staan."""
+        if not paden or not self._loopt():
             return
-        path = it.data(Qt.UserRole)
-        self.projects.pop(path, None)
-        self.follow = {k: v for k, v in self.follow.items() if k != path and v != path}
+        self.worker.overslaan.update(paden)
+        self.refresh_list()
+
+    def _haal_weg(self, paden: list[str], leeg: bool = False) -> bool:
+        """Haalt video's uit de lijst. De video's en de tellingen bij de video's blijven staan."""
+        paden = [q for q in paden if q in self.projects]
+        if not paden or self.bezig():
+            return False
+        n = len(paden)
+        if n > 1 or leeg:
+            kop = "De rij leegmaken?" if leeg else f"{n} video's uit de lijst halen?"
+            if not vraag(self, kop, f"{aantal_videos(n)} {'verdwijnt' if n == 1 else 'verdwijnen'} "
+                         "uit de lijst. De video's zelf en de tellingen blijven bewaard; je kunt ze later weer toevoegen.",
+                         "Leegmaken" if leeg else "Uit de lijst halen"):
+                return False
+        self.store_setup()
+        self._vergeet(paden)
         self.save_list()
-        if self.project and self.project.video == path:
-            self.project = None
-            self.tabs.setTabEnabled(2, False)
-            self.tabs.setCurrentIndex(0)
-            self.player.close_video()
-            rest = list(self.projects)
+        if self.project and self.project.video not in self.projects:
+            self._sluit_video()
+            rest = self._zichtbaar() or list(self.projects)
             if rest:                       # meteen de volgende tonen in plaats van een leeg scherm
                 self.open_video(rest[0])
+        self.refresh_list()
+        return True
+
+    def _vergeet(self, paden: list[str]):
+        """Haalt video's uit het geheugen van de lijst. Volgers van een video die weggaat, volgen voortaan de
+        eerste van hen die blijft; die krijgt de lijnen en instellingen en wordt bewaard."""
+        weg = set(paden)
+        for leider in {v for k, v in self.follow.items() if v in weg and k not in weg}:
+            blijvers = [k for k, v in self.follow.items() if v == leider and k not in weg]
+            nieuw = self.projects[blijvers[0]]
+            if not nieuw.processed:
+                self._laad(nieuw)
+                if nieuw.lines:
+                    try:
+                        nieuw.save()
+                    except OSError:
+                        pass
+            for k in blijvers[1:]:
+                self.follow[k] = nieuw.video
+        for q in weg:
+            self.projects.pop(q, None)
+            self.proef.pop(q, None)
+            self._mislukt.pop(q, None)
+            self._onbekend.discard(q)
+            self._onvolledig.discard(q)
+        self.follow = {k: v for k, v in self.follow.items() if k not in weg and v not in weg}
+
+    def _sluit_video(self):
+        """Geen video meer gekozen: terug naar het lege scherm."""
+        self.project = None
+        self.tabs.setTabEnabled(2, False)
+        self.tabs.setCurrentIndex(0)
+        self.player.close_video()
+        self.canvas.leeg()
+        self._toon_leeg(True)
+
+    def _ruim_ontbrekend(self):
+        """Zoekt video's waarvan het bestand er niet meer is (verplaatst, verwijderd, schijf niet aangesloten)."""
+        paden = list(self.projects)
+        uit, af = self._met_balk([lambda q=q: Path(q).exists() for q in paden], "Rij opruimen", "Video's nakijken")
+        weg = [q for q, er in zip(paden, uit) if er is False]
+        if not weg:
+            if af:
+                melding(self, "Alle video's zijn er nog", "Er staat niets in de lijst waarvan het bestand ontbreekt.")
+            return
+        if len(weg) == len(paden):
+            tekst = ("Geen enkele video in de lijst is te vinden. Is de schijf of de Drive-map wel aangesloten? Dan "
+                     "hoef je niets weg te halen.")
+        else:
+            tekst = "<br>".join(Path(q).name for q in weg[:5]) + ("<br>…" if len(weg) > 5 else "")
+        if vraag(self, f"{aantal_videos(len(weg))} {'is' if len(weg) == 1 else 'zijn'} niet te vinden", tekst,
+                 "Uit de lijst halen", gevaar=len(weg) == len(paden)):
+            self.store_setup()
+            self._vergeet(weg)
+            self.save_list()
+            if self.project and self.project.video not in self.projects:
+                self._sluit_video()
+            self.refresh_list()
+
+    def _sorteer(self, op: str):
+        """Zet de rij in een andere volgorde; in die volgorde wordt ook verwerkt."""
+        if self.bezig():
+            return
+        sleutel = {"naam": lambda p: (Path(p.video).name.casefold(),),
+                   "start": lambda p: (not p.start, p.start, Path(p.video).name.casefold()),
+                   "camera": lambda p: (p.locatie.casefold(), p.camera.casefold(), not p.start, p.start,
+                                        Path(p.video).name.casefold())}[op]
+        self.projects = {p.video: p for p in sorted(self.projects.values(), key=sleutel)}
+        self.save_list()
+        self.refresh_list()
+
+    # ---------------------------------------------------------------- Projecten
+    def _toon_project(self):
+        naam = projecten.naam(self.rij_id) or projecten.STANDAARD
+        self.project_btn.setText(naam)
+        self.project_btn.setAccessibleName(f"Project {naam}")
+
+    def _toon_projectmenu(self):
+        menu = QMenu(self)
+        for r in projecten.overzicht():
+            n = len(self.projects) if r["id"] == self.rij_id else r.get("aantal", 0)
+            a = menu.addAction(f"{r['naam']}   ({n})", lambda r=r: self.wissel_project(r["id"]))
+            a.setCheckable(True)
+            a.setChecked(r["id"] == self.rij_id)
+        menu.addSeparator()
+        menu.addAction("Nieuw project…", self._nieuw_project)
+        menu.addAction("Nieuw project van een map…", self._project_van_map)
+        menu.addSeparator()
+        menu.addAction("Naam wijzigen…", self._hernoem_project)
+        menu.addAction("Dit project verwijderen…", self._verwijder_project)
+        menu.exec(self.project_btn.mapToGlobal(self.project_btn.rect().bottomLeft()))
+
+    def _vraag_naam(self, kop: str, naam: str = "") -> str:
+        tekst, ok = QInputDialog.getText(self, "Verkeerstelling", kop, QLineEdit.Normal, naam)
+        return tekst.strip() if ok else ""
+
+    def wissel_project(self, id_: str) -> bool:
+        """Opent een ander project: de rij van nu wordt bewaard en die van het andere project komt ervoor terug."""
+        if self.bezig():
+            return False
+        if id_ == self.rij_id:
+            return True
+        self.store_setup()
+        self.save_list()
+        self._open_project(id_)
+        return True
+
+    def _open_project(self, id_: str):
+        projecten.zet_actief(id_)
+        self.projects, self.follow, self.proef, self._mislukt = {}, {}, {}, {}
+        self._onbekend, self._onvolledig = set(), set()
+        self.zoek.blockSignals(True), self.rijfilter.blockSignals(True)
+        self.zoek.clear(), self.rijfilter.setCurrentIndex(0)
+        self.zoek.blockSignals(False), self.rijfilter.blockSignals(False)
+        self._sluit_video()
+        self.load_list()
+
+    def _nieuw_project(self) -> bool:
+        if self.bezig():
+            return False
+        naam = self._vraag_naam("Naam van het nieuwe project")
+        return bool(naam) and self.wissel_project(projecten.nieuw(naam))
+
+    def _project_van_map(self):
+        """Eén stap voor een nieuwe telling: kies de map met de opnamen, het project krijgt de naam van de map en
+        alle video's erin komen in de rij."""
+        if self.bezig():
+            return
+        map_ = QFileDialog.getExistingDirectory(self, "Map met video's kiezen")
+        if not map_:
+            return
+        videos = sorted(str(f) for f in Path(map_).iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXT)
+        if not videos:
+            videos = sorted(str(f) for f in Path(map_).rglob("*") if f.is_file() and f.suffix.lower() in VIDEO_EXT)
+        if not videos:
+            melding(self, "In deze map staan geen video's", "Kies de map waarin de opnamen staan.")
+            return
+        self.wissel_project(projecten.nieuw(Path(map_).name or "Nieuw project"))
+        self.add_videos(videos)
+
+    def _hernoem_project(self):
+        naam = self._vraag_naam("Naam van het project", projecten.naam(self.rij_id))
+        if naam:
+            projecten.hernoem(self.rij_id, naam)
+            self._toon_project()
+
+    def _verwijder_project(self):
+        if self.bezig():
+            return
+        n = len(self.projects)
+        if not vraag(self, f"Project {projecten.naam(self.rij_id)} verwijderen?",
+                     (f"De rij met {aantal_videos(n)} verdwijnt. " if n else "") +
+                     "De video's zelf en de tellingen blijven bewaard.", "Verwijderen", gevaar=True):
+            return
+        self.store_setup()
+        projecten.verwijder(self.rij_id)
+        self._open_project(projecten.actief())         # is er geen project meer, dan komt er een leeg voor terug
+
+    def _verplaats(self, paden: list[str], doel: str | None):
+        """Zet video's over naar een ander project (of een nieuw), met hun lijnen en wie wie volgt."""
+        paden = [q for q in paden if q in self.projects]
+        if not paden or self.bezig():
+            return
+        if doel is None:
+            naam = self._vraag_naam("Naam van het nieuwe project")
+            if not naam:
+                return
+            doel = projecten.nieuw(naam)
+        self.store_setup()
+        # Wie zijn voorbeeld achterlaat, volgt in het andere project de eerste van de groep die meegaat. Die krijgt
+        # de lijnen en instellingen en wordt bewaard, zodat hij daar zelf het voorbeeld kan zijn.
+        mee, volgt, nieuw = set(paden), {}, {}
+        for q in paden:
+            leider = self.follow.get(q)
+            if leider is None or leider in mee:
+                if leider:
+                    volgt[q] = leider
+                continue
+            if leider not in nieuw:
+                nieuw[leider] = q
+                p = self.projects[q]
+                if not p.processed:
+                    self._laad(p)
+                    if p.lines:
+                        try:
+                            p.save()
+                        except OSError:
+                            pass
             else:
-                self.canvas.leeg()
-                self._toon_leeg(True)
+                volgt[q] = nieuw[leider]
+        projecten.voeg_toe(doel, [self._regel(self.projects[q]) for q in paden], volgt)
+        self._vergeet(paden)
+        self.save_list()
+        if self.project and self.project.video not in self.projects:
+            self._sluit_video()
+            if self.projects:
+                self.open_video(next(iter(self.projects)))
         self.refresh_list()
 
     def on_video_selected(self, item, _prev=None):
         if not item:
             return
+        if QApplication.keyboardModifiers() & (Qt.ShiftModifier | Qt.ControlModifier):
+            return                         # meer video's aanwijzen om te beheren: niet elke aangeklikte video openen
         path = item.data(Qt.UserRole)
         if self.worker and self.worker.isRunning():
             # Tijdens het verwerken: een video die al klaar is kun je nakijken, de rest toont de voortgang.
@@ -1358,7 +1820,7 @@ class MainWindow(QMainWindow):
                                             "Vervangen", "Annuleren"):
             return
         self._los(self.project.video)       # zelf gekozen: niet langer een andere video volgen
-        self.copy_setup(src, self.project)
+        self.copy_setup(self._laad(src), self.project)
         self.open_video(self.project.video)
 
     def store_setup(self):
@@ -1394,7 +1856,7 @@ class MainWindow(QMainWindow):
             melding(self, "Deze video gaat niet open", f"{Path(path).name} is verplaatst, verwijderd of beschadigd.")
             return
         self._toon_leeg(False)
-        self.project = self.projects[path]
+        self.project = self._laad(self.projects[path])
         p = self.project
         self._vul_aan(p)
         self.canvas.gekozen = -1
@@ -1817,6 +2279,7 @@ class MainWindow(QMainWindow):
                 voorbeeld = self.projects.get(sleutel[0])
                 if voorbeeld is None or self._sig(voorbeeld) != sleutel[1]:
                     voorbeeld = p
+                self._laad(voorbeeld)      # het model voor de proefbeelden hangt van zijn instellingen af
                 self._proef_groep[sleutel] = (voorbeeld, [])
                 if self._proef(voorbeeld) is None:
                     todo.append(voorbeeld)
@@ -1868,7 +2331,8 @@ class MainWindow(QMainWindow):
 
     def _zet_vast(self, vast: bool):
         self.setFocus()  # anders springt de focus naar het eerstvolgende onderdeel dat nog aan staat
-        for onderdeel in (self.canvas, self.scroll, self.start_btn, self.video_list, self.add_btn, self.rm_btn, self.copy_btn):
+        for onderdeel in (self.canvas, self.scroll, self.start_btn, self.video_list, self.add_btn, self.rm_btn, self.meer_btn,
+                          self.project_btn, self.copy_btn):
             onderdeel.setEnabled(not vast)
         self.tabs.tabBar().setEnabled(not vast)
 
@@ -1948,8 +2412,12 @@ class MainWindow(QMainWindow):
 
     def _start(self, projects: list[Project], proef_s: float = 0.0):
         self._mislukt = {}
+        self._gehad = set()
         for p in projects:
             self._vul_aan(p)
+            if p.lui and p.video in self.follow:
+                self._laad(p)              # een volger leest niets van schijf: hij krijgt alles van zijn voorbeeld
+            # De andere video's die alleen uit de lijst bekend zijn, leest de verwerking zelf op hun beurt.
             p.processed = False
             p.proef_s = proef_s
             p.gestopt = False
@@ -1979,6 +2447,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(True)
         self.preview.setFocus()                        # niet op Stoppen: een spatie zou het verwerken afbreken
         self.worker = Worker(projects, proef_s, self.tegelijk.isChecked() and bool(self._gpu))
+        self.worker.controlevideo = self.met_video.isChecked()
         self.worker.progress.connect(self.on_progress)
         self.worker.progressVan.connect(self.on_progress_van)
         self._lopend = set()
@@ -2066,6 +2535,8 @@ class MainWindow(QMainWindow):
             self.preview.toon(to_pixmap(pr.preview))
 
     def on_video_done(self, video):
+        self._gehad.add(video)
+        self.save_list()                   # de stand in het projectbestand loopt mee, ook als het programma omvalt
         if self.worker and self.worker.naast_elkaar:
             self._lopend -= {i for i, p in enumerate(self.worker.projects) if p.video == video}
         self.refresh_list()
@@ -2105,6 +2576,7 @@ class MainWindow(QMainWindow):
         reviewing = self.tabs.currentIndex() == 2 and self.project is not None and self.project.processed
         self._mislukt = dict(self.worker.fouten)
         self._after_run()
+        self.save_list()
         if self._mislukt:
             namen = "<br>".join(f"{Path(v).name}: {r}" for v, r in list(self._mislukt.items())[:5])
             n, rest = len(self._mislukt), sum(1 for p in self.worker.projects if not p.processed) - len(self._mislukt)
@@ -2823,6 +3295,9 @@ class MainWindow(QMainWindow):
         done = [p for p in self.projects.values() if p.processed]
         if not done:
             return
+        if not self._laad_alle(done, "Ruwe data van alle video's", "Tellingen ophalen"):
+            return
+        done = [p for p in done if p.processed]
         folder = self.project.folder.parent if self.project else Path(done[0].video).parent
         path, _ = QFileDialog.getSaveFileName(self, "Ruwe data van alle video's", str(folder / "Alle video's.xlsx"),
                                               "Excel (*.xlsx);;CSV (*.csv)")
@@ -2849,6 +3324,7 @@ class MainWindow(QMainWindow):
             self._video_draad.stop = True
             self._video_draad.wait(15000)
         self.store_setup()
+        self.save_list()
         if self.worker and self.worker.isRunning():
             self.worker.stop = True
             if not self.worker.wait(15000):

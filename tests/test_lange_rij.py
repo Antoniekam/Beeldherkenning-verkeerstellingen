@@ -72,9 +72,13 @@ def test_lijst_van_oudere_versie_wordt_gelezen(tmp_path, monkeypatch):
     paden = _videos(tmp_path, 3)
     (tmp_path / "app" / "Verkeerstelling").mkdir(parents=True)
     (tmp_path / "app" / "Verkeerstelling" / "videolijst.json").write_text(json.dumps(paden + [str(tmp_path / "weg.avi")]))
-    w, _ = _venster(tmp_path, monkeypatch)
-    assert list(w.projects) == paden
+    w, main = _venster(tmp_path, monkeypatch)
+    # Een video die er niet meer is blijft staan: is de Drive-map even niet aangesloten, dan mag de rij niet leeg raken.
+    assert list(w.projects) == paden + [str(tmp_path / "weg.avi")]
     assert w.projects[paden[1]].start_bron == "bestandsnaam+jaar"
+    monkeypatch.setattr(main, "melding", lambda *a, **k: None)
+    w._ruim_ontbrekend()                   # opruimen doe je zelf, via het menu van de rij
+    assert list(w.projects) == paden
     w.close()
 
 
